@@ -34,6 +34,8 @@ interface PlayerState {
     shufflePointer: number; // pointer in shuffleOrder
     volume: number;
     lastError: string | null;
+    /** User toggle to allow idle auto-stop of TrackPlayer */
+    idleStopEnabled: boolean;
 }
 
 interface PlayerStore {
@@ -42,6 +44,13 @@ interface PlayerStore {
 
     // Init
     initTrackPlayer: () => Promise<void>;
+
+    // Power/cleanup
+    scheduleBackgroundStop: () => void;
+    cancelBackgroundStop: () => void;
+
+    // Settings
+    setIdleStopEnabled: (enabled: boolean) => void;
 
     // Playback actions
     setCurrentSong: (song: Song | null) => void;
@@ -118,6 +127,10 @@ async function getResolvedUri(song: Song, startDownload: boolean = true): Promis
 // Track the last song that started downloading to prevent race conditions
 let lastTriggeredSongId: string | null = null;
 
+// Background idle shutdown timer to avoid keeping the service alive forever
+const BACKGROUND_IDLE_STOP_MS = 120_000; // 2 min of inactivity in background
+let backgroundStopTimeout: ReturnType<typeof setTimeout> | null = null;
+
 // ---- Store ----
 
 export const usePlayerStore = create<PlayerStore>((set, get) => ({
@@ -135,8 +148,60 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         shufflePointer: 0,
         volume: 1.0,
         lastError: null,
+        idleStopEnabled: true,
     },
     isTrackPlayerReady: false,
+
+    // ── Background idle stop helpers ──
+    scheduleBackgroundStop: () => {
+        // Clear any previous timeout
+        if (backgroundStopTimeout) {
+            clearTimeout(backgroundStopTimeout);
+            backgroundStopTimeout = null;
+        }
+
+        // Schedule a stop only when not actively playing and user allows it
+        const { player } = get();
+        if (player.isPlaying || !player.idleStopEnabled) return;
+
+        backgroundStopTimeout = setTimeout(async () => {
+            try {
+                await TrackPlayer.stop();
+                await TrackPlayer.reset();
+                console.log('[TrackPlayer] Stopped after idle timeout');
+            } catch (e) {
+                console.warn('[TrackPlayer] Idle stop error:', e);
+            } finally {
+                backgroundStopTimeout = null;
+            }
+        }, BACKGROUND_IDLE_STOP_MS);
+    },
+
+    cancelBackgroundStop: () => {
+        if (backgroundStopTimeout) {
+            clearTimeout(backgroundStopTimeout);
+            backgroundStopTimeout = null;
+        }
+    },
+
+    setIdleStopEnabled: (enabled: boolean) => {
+        set((state) => ({
+            player: { ...state.player, idleStopEnabled: enabled },
+        }));
+        if (!enabled) {
+            // If user disables idle stop, clear any pending timeout
+            if (backgroundStopTimeout) {
+                clearTimeout(backgroundStopTimeout);
+                backgroundStopTimeout = null;
+            }
+        } else {
+            // If enabling and currently paused, schedule stop respecting flag
+            const { player } = get();
+            if (!player.isPlaying) {
+                get().scheduleBackgroundStop();
+            }
+        }
+    },
 
     initTrackPlayer: async () => {
         const { isTrackPlayerReady } = get();
@@ -183,6 +248,14 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                 set((state) => ({
                     player: { ...state.player, isPlaying },
                 }));
+
+                // Reset idle stop when user resumes
+                if (isPlaying) {
+                    get().cancelBackgroundStop();
+                } else {
+                    // Schedule a stop only if there's no active playback
+                    get().scheduleBackgroundStop();
+                }
 
                 const { player } = get();
                 if (player.currentSong) {
@@ -326,6 +399,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                 if (player.repeatMode === 'all' && player.queue.length > 0) {
                     await TrackPlayer.skip(0);
                     await TrackPlayer.play();
+                } else {
+                    // Queue finished, schedule idle stop to release service
+                    get().scheduleBackgroundStop();
                 }
             });
 
@@ -514,8 +590,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             if (repeatMode === 'all') {
                 nextIndex = 0;
                 await TrackPlayer.skip(nextIndex);
+                get().cancelBackgroundStop();
             } else {
                 await TrackPlayer.pause();
+                get().scheduleBackgroundStop();
                 set((state) => ({
                     player: { ...state.player, isPlaying: false },
                 }));
@@ -523,6 +601,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             }
         } else {
             await TrackPlayer.skipToNext();
+            get().cancelBackgroundStop();
         }
 
         const nextSong = queue[nextIndex];
@@ -557,8 +636,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
         if (player.isPlaying) {
             TrackPlayer.pause();
+            get().scheduleBackgroundStop();
         } else {
             TrackPlayer.play();
+            get().cancelBackgroundStop();
         }
 
         set((state) => ({
@@ -799,6 +880,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         }
 
         await get().loadAndPlaySong(song);
+        get().cancelBackgroundStop();
 
         // ── Pre-fetch n+1 on manual play ──
         const currentQueue = queue || get().player.queue;

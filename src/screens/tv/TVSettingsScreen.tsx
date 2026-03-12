@@ -1,5 +1,5 @@
 import React, { useState, useCallback, memo } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLibraryStore, useThemeStore, useConfigStore, usePlayerStore } from '../../store';
 
@@ -93,7 +93,7 @@ const FocusableThemeItem = memo(({ theme, onPress, isFocused, onFocus, isSelecte
 
 export const TVSettingsScreen = ({ navigation }: any) => {
     const { currentTheme, installedThemes, setTheme } = useThemeStore();
-    const { player } = usePlayerStore();
+    const { player, idleStopEnabled, setIdleStopEnabled } = usePlayerStore();
     const colors = currentTheme.colors;
 
     const [focusedItem, setFocusedItem] = useState('settings');
@@ -171,6 +171,22 @@ export const TVSettingsScreen = ({ navigation }: any) => {
                 <Text style={[styles.subtitle, { color: colors.textSecondary }]}>Selecciona un tema para cambiar la apariencia de la pantalla de reproducción y la interfaz.</Text>
 
                 <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+                    <View style={styles.card}>
+                        <Text style={[styles.cardTitle, { color: colors.text }]}>Batería y servicio en segundo plano</Text>
+                        <View style={styles.rowBetween}>
+                            <View style={{ flex: 1, paddingRight: 12 }}>
+                                <Text style={[styles.rowTitle, { color: colors.text }]}>Apagar reproducción inactiva</Text>
+                                <Text style={[styles.rowSubtitle, { color: colors.textSecondary }]}>Detiene el servicio de música tras 2 minutos sin reproducir (reduce calor/CPU).</Text>
+                            </View>
+                            <Switch
+                                value={idleStopEnabled}
+                                onValueChange={setIdleStopEnabled}
+                                thumbColor={idleStopEnabled ? colors.primary : '#888'}
+                                trackColor={{ false: colors.surface, true: colors.primary + '55' }}
+                            />
+                        </View>
+                    </View>
+
                     <View style={styles.themeList}>
                         {installedThemes.map((theme) => (
                             <FocusableThemeItem
@@ -216,6 +232,31 @@ const styles = StyleSheet.create({
     mainContent: {
         flex: 1,
         padding: 50,
+    },
+    card: {
+        backgroundColor: '#00000055',
+        borderRadius: 16,
+        padding: 20,
+        marginBottom: 24,
+    },
+    cardTitle: {
+        fontSize: 20,
+        fontWeight: '700',
+        marginBottom: 12,
+    },
+    rowBetween: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+    },
+    rowTitle: {
+        fontSize: 16,
+        fontWeight: '600',
+    },
+    rowSubtitle: {
+        fontSize: 14,
+        marginTop: 4,
     },
     title: {
         fontSize: 48,
