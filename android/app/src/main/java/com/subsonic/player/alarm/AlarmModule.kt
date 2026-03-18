@@ -193,6 +193,26 @@ class AlarmModule(reactContext: ReactApplicationContext) :
     }
 
     /**
+     * Open the system screen to grant the exact alarm permission (Android 12+).
+     * This does not grant automatically; it only launches Settings so the user can enable it.
+     */
+    @ReactMethod
+    fun openExactAlarmSettings(promise: Promise) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                reactApplicationContext.startActivity(intent)
+            }
+            promise.resolve(true)
+        } catch (e: Exception) {
+            Log.e(NAME, "Error opening exact alarm settings", e)
+            promise.reject("ALARM_ERROR", e.message, e)
+        }
+    }
+
+    /**
      * Check if the app has the USE_FULL_SCREEN_INTENT permission.
      * On Android 14+ (API 34), this is a runtime permission that must be granted
      * by the user in Settings for non-phone/alarm apps.

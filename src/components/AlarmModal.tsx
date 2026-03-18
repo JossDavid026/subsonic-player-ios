@@ -16,6 +16,7 @@ import {
     Alert,
     Platform,
     FlatList,
+    KeyboardAvoidingView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useThemeStore, useAlarmStore, useLibraryStore } from '../store';
@@ -39,6 +40,30 @@ const DAY_FULL_LABELS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 // Generate arrays for scroll pickers
 const HOURS = Array.from({ length: 12 }, (_, i) => i + 1); // 1-12
 const MINUTES = Array.from({ length: 60 }, (_, i) => i);
+
+const getNowTimeIndices = () => {
+    const now = new Date();
+    let h = now.getHours();
+    const m = now.getMinutes();
+    const am = h < 12;
+    if (h === 0) h = 12;
+    else if (h > 12) h -= 12;
+    return { hourIndex: h - 1, minuteIndex: m, isAM: am };
+};
+
+type AlarmDraft = {
+    hourIndex: number;
+    minuteIndex: number;
+    isAM: boolean;
+    days: boolean[];
+    name: string;
+    mode: AlarmMode;
+    playlistId?: string;
+    soundEnabled: boolean;
+    snoozeEnabled: boolean;
+    snoozeMinutes: number;
+    vibrationEnabled: boolean;
+};
 
 // ======================== WHEEL PICKER ========================
 const WheelPicker: React.FC<{
@@ -214,15 +239,16 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
     const { alarms, addAlarm, updateAlarm, deleteAlarm, toggleAlarm } = useAlarmStore();
     const { playlists, fetchPlaylists } = useLibraryStore();
     const customPlaylistImages = useLibraryStore(state => state.customPlaylistImages);
+    const lastDraftRef = useRef<AlarmDraft | null>(null);
 
     // "list" = alarm list, "edit" = create/edit form
     const [screen, setScreen] = useState<'list' | 'edit'>('list');
     const [editingAlarmId, setEditingAlarmId] = useState<string | null>(null);
 
     // ---- Edit form state ----
-    const [selectedHourIndex, setSelectedHourIndex] = useState(5);
-    const [selectedMinuteIndex, setSelectedMinuteIndex] = useState(30);
-    const [isAM, setIsAM] = useState(true);
+    const [selectedHourIndex, setSelectedHourIndex] = useState(() => getNowTimeIndices().hourIndex);
+    const [selectedMinuteIndex, setSelectedMinuteIndex] = useState(() => getNowTimeIndices().minuteIndex);
+    const [isAM, setIsAM] = useState(() => getNowTimeIndices().isAM);
     const [selectedDays, setSelectedDays] = useState<boolean[]>([false, true, true, true, true, true, false]);
     const [alarmName, setAlarmName] = useState('');
     const [selectedMode, setSelectedMode] = useState<AlarmMode>('all_random');
@@ -249,25 +275,47 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
         }
     }, [visible]);
 
+    useEffect(() => {
+        lastDraftRef.current = {
+            hourIndex: selectedHourIndex,
+            minuteIndex: selectedMinuteIndex,
+            isAM,
+            days: selectedDays,
+            name: alarmName,
+            mode: selectedMode,
+            playlistId: selectedPlaylistId,
+            soundEnabled,
+            snoozeEnabled,
+            snoozeMinutes,
+            vibrationEnabled,
+        };
+    }, [selectedHourIndex, selectedMinuteIndex, isAM, selectedDays, alarmName, selectedMode, selectedPlaylistId, soundEnabled, snoozeEnabled, snoozeMinutes, vibrationEnabled]);
+
     const openCreateForm = () => {
         setEditingAlarmId(null);
-        const now = new Date();
-        let h = now.getHours();
-        const m = now.getMinutes();
-        const am = h < 12;
-        if (h === 0) h = 12;
-        else if (h > 12) h -= 12;
-        setSelectedHourIndex(h - 1);
-        setSelectedMinuteIndex(m);
-        setIsAM(am);
-        setSelectedDays([false, true, true, true, true, true, false]);
-        setAlarmName('');
-        setSelectedMode('all_random');
-        setSelectedPlaylistId(undefined);
-        setSoundEnabled(true);
-        setSnoozeEnabled(true);
-        setSnoozeMinutes(5);
-        setVibrationEnabled(true);
+        const draft = lastDraftRef.current ?? {
+            ...getNowTimeIndices(),
+            days: [false, true, true, true, true, true, false],
+            name: '',
+            mode: 'all_random' as AlarmMode,
+            playlistId: undefined,
+            soundEnabled: true,
+            snoozeEnabled: true,
+            snoozeMinutes: 5,
+            vibrationEnabled: true,
+        };
+
+        setSelectedHourIndex(draft.hourIndex);
+        setSelectedMinuteIndex(draft.minuteIndex);
+        setIsAM(draft.isAM);
+        setSelectedDays(draft.days);
+        setAlarmName(draft.name);
+        setSelectedMode(draft.mode);
+        setSelectedPlaylistId(draft.playlistId);
+        setSoundEnabled(draft.soundEnabled);
+        setSnoozeEnabled(draft.snoozeEnabled);
+        setSnoozeMinutes(draft.snoozeMinutes);
+        setVibrationEnabled(draft.vibrationEnabled);
         setScreen('edit');
     };
 
@@ -312,7 +360,7 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                         'Necesitas permitir "Alarmas y recordatorios" en la configuración.',
                         [
                             { text: 'Cancelar', style: 'cancel' },
-                            { text: 'Abrir Configuración', onPress: () => AlarmModule.canScheduleExactAlarms().catch(console.warn) },
+                            { text: 'Abrir Configuración', onPress: () => AlarmModule.openExactAlarmSettings?.().catch(console.warn) },
                         ]
                     );
                     return;
@@ -493,215 +541,223 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                 </TouchableOpacity>
             </View>
 
-            <ScrollView
-                style={styles.scrollContainer}
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={styles.scrollContentContainer}
+            <KeyboardAvoidingView
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                style={styles.keyboardAvoider}
             >
-                {/* Time Picker */}
-                <View style={pickerStyles.timePickerArea}>
-                    <View style={pickerStyles.timePickerRow}>
-                        <WheelPicker
-                            data={HOURS}
-                            selectedIndex={selectedHourIndex}
-                            onValueChange={setSelectedHourIndex}
-                            formatValue={(v) => v.toString()}
-                            primaryColor={colors.primary}
-                            textColor={colors.text}
-                            textSecondaryColor={colors.textSecondary}
-                        />
-                        <Text style={[pickerStyles.colonText, { color: colors.text }]}>:</Text>
-                        <WheelPicker
-                            data={MINUTES}
-                            selectedIndex={selectedMinuteIndex}
-                            onValueChange={setSelectedMinuteIndex}
-                            formatValue={(v) => v.toString().padStart(2, '0')}
-                            primaryColor={colors.primary}
-                            textColor={colors.text}
-                            textSecondaryColor={colors.textSecondary}
-                        />
-                        <View style={pickerStyles.ampmContainer}>
-                            <TouchableOpacity
-                                style={[pickerStyles.ampmButton, isAM && { backgroundColor: colors.primary + '22' }]}
-                                onPress={() => setIsAM(true)}
-                            >
-                                <Text style={[pickerStyles.ampmText, { color: isAM ? colors.primary : colors.textSecondary }, isAM && pickerStyles.ampmTextActive]}>a.m.</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={[pickerStyles.ampmButton, !isAM && { backgroundColor: colors.primary + '22' }]}
-                                onPress={() => setIsAM(false)}
-                            >
-                                <Text style={[pickerStyles.ampmText, { color: !isAM ? colors.primary : colors.textSecondary }, !isAM && pickerStyles.ampmTextActive]}>p.m.</Text>
-                            </TouchableOpacity>
-                        </View>
-                    </View>
-                </View>
-
-                {/* Settings Card */}
-                <View style={[styles.settingsCard, { backgroundColor: colors.surface }]}>
-                    {/* Days selector */}
-                    <View style={styles.settingSection}>
-                        <View style={styles.settingRowSpaced}>
-                            <Text style={[styles.daysText, { color: colors.textSecondary }]}>{getSelectedDaysText()}</Text>
-                            <Ionicons name="calendar-outline" size={20} color={colors.textSecondary} />
-                        </View>
-                        <View style={styles.daysRow}>
-                            {DAY_LABELS.map((label, index) => (
+                <ScrollView
+                    style={styles.scrollContainer}
+                    showsVerticalScrollIndicator={false}
+                    contentContainerStyle={styles.scrollContentContainer}
+                    keyboardShouldPersistTaps="handled"
+                    keyboardDismissMode="on-drag"
+                    contentInsetAdjustmentBehavior="never"
+                >
+                    {/* Time Picker */}
+                    <View style={pickerStyles.timePickerArea}>
+                        <View style={pickerStyles.timePickerRow}>
+                            <WheelPicker
+                                data={HOURS}
+                                selectedIndex={selectedHourIndex}
+                                onValueChange={setSelectedHourIndex}
+                                formatValue={(v) => v.toString()}
+                                primaryColor={colors.primary}
+                                textColor={colors.text}
+                                textSecondaryColor={colors.textSecondary}
+                            />
+                            <Text style={[pickerStyles.colonText, { color: colors.text }]}>:</Text>
+                            <WheelPicker
+                                data={MINUTES}
+                                selectedIndex={selectedMinuteIndex}
+                                onValueChange={setSelectedMinuteIndex}
+                                formatValue={(v) => v.toString().padStart(2, '0')}
+                                primaryColor={colors.primary}
+                                textColor={colors.text}
+                                textSecondaryColor={colors.textSecondary}
+                            />
+                            <View style={pickerStyles.ampmContainer}>
                                 <TouchableOpacity
-                                    key={index}
-                                    style={[styles.dayChip, selectedDays[index] ? { backgroundColor: colors.primary } : { backgroundColor: 'transparent' }]}
-                                    onPress={() => toggleDay(index)}
+                                    style={[pickerStyles.ampmButton, isAM && { backgroundColor: colors.primary + '22' }]}
+                                    onPress={() => setIsAM(true)}
                                 >
-                                    <Text style={[styles.dayChipText, {
-                                        color: selectedDays[index] ? colors.black : (index === 0 ? '#FF6B6B' : colors.textSecondary),
-                                        fontWeight: selectedDays[index] ? '700' : '500',
-                                    }]}>{label}</Text>
+                                    <Text style={[pickerStyles.ampmText, { color: isAM ? colors.primary : colors.textSecondary }, isAM && pickerStyles.ampmTextActive]}>a.m.</Text>
                                 </TouchableOpacity>
-                            ))}
-                        </View>
-                    </View>
-
-                    <View style={[styles.divider, { backgroundColor: colors.black + '40' }]} />
-
-                    {/* Name */}
-                    <View style={styles.settingSection}>
-                        <TextInput
-                            style={[styles.nameInput, { color: colors.text, borderBottomColor: colors.textSecondary + '40' }]}
-                            placeholder="Nombre de alarma"
-                            placeholderTextColor={colors.textSecondary}
-                            value={alarmName}
-                            onChangeText={setAlarmName}
-                        />
-                    </View>
-
-                    <View style={[styles.divider, { backgroundColor: colors.black + '40' }]} />
-
-                    {/* Music */}
-                    <View style={styles.settingSection}>
-                        <View style={styles.settingRowSpaced}>
-                            <View>
-                                <Text style={[styles.settingLabel, { color: colors.text }]}>Música de alarma</Text>
-                                <Text style={[styles.settingSubLabel, { color: colors.primary }]}>{getModeLabel()}</Text>
-                            </View>
-                            <Switch value={soundEnabled} onValueChange={setSoundEnabled} thumbColor={soundEnabled ? colors.primary : '#888'} trackColor={{ false: '#555', true: colors.primary + '55' }} />
-                        </View>
-
-                        {soundEnabled && (
-                            <View style={styles.musicOptions}>
                                 <TouchableOpacity
-                                    style={[styles.musicOptionRow, {
-                                        backgroundColor: selectedMode === 'all_random' ? colors.primary + '20' : 'transparent',
-                                        borderColor: selectedMode === 'all_random' ? colors.primary : colors.textSecondary + '30',
-                                    }]}
-                                    onPress={() => setSelectedMode('all_random')}
+                                    style={[pickerStyles.ampmButton, !isAM && { backgroundColor: colors.primary + '22' }]}
+                                    onPress={() => setIsAM(false)}
                                 >
-                                    <View style={[styles.musicOptionIcon, { backgroundColor: colors.primary + '22' }]}>
-                                        <Ionicons name="shuffle" size={20} color={colors.primary} />
-                                    </View>
-                                    <View style={styles.musicOptionInfo}>
-                                        <Text style={[styles.musicOptionTitle, { color: colors.text }]}>Aleatorio</Text>
-                                        <Text style={[styles.musicOptionSub, { color: colors.textSecondary }]}>Toda tu música</Text>
-                                    </View>
-                                    {selectedMode === 'all_random' && <Ionicons name="checkmark-circle" size={22} color={colors.primary} />}
+                                    <Text style={[pickerStyles.ampmText, { color: !isAM ? colors.primary : colors.textSecondary }, !isAM && pickerStyles.ampmTextActive]}>p.m.</Text>
                                 </TouchableOpacity>
-
-                                <TouchableOpacity
-                                    style={[styles.musicOptionRow, {
-                                        backgroundColor: selectedMode === 'playlist' ? colors.primary + '20' : 'transparent',
-                                        borderColor: selectedMode === 'playlist' ? colors.primary : colors.textSecondary + '30',
-                                    }]}
-                                    onPress={() => setSelectedMode('playlist')}
-                                >
-                                    <View style={[styles.musicOptionIcon, { backgroundColor: colors.primary + '22' }]}>
-                                        <Ionicons name="list" size={20} color={colors.primary} />
-                                    </View>
-                                    <View style={styles.musicOptionInfo}>
-                                        <Text style={[styles.musicOptionTitle, { color: colors.text }]}>Playlist</Text>
-                                        <Text style={[styles.musicOptionSub, { color: colors.textSecondary }]}>Selecciona una playlist</Text>
-                                    </View>
-                                    {selectedMode === 'playlist' && <Ionicons name="checkmark-circle" size={22} color={colors.primary} />}
-                                </TouchableOpacity>
-
-                                {selectedMode === 'playlist' && playlists.length > 0 && (
-                                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.playlistScrollRow} contentContainerStyle={styles.playlistScrollContent}>
-                                        {playlists.map(pl => (
-                                            <TouchableOpacity
-                                                key={pl.id}
-                                                style={[styles.playlistCard, { borderColor: selectedPlaylistId === pl.id ? colors.primary : 'transparent', backgroundColor: colors.black + '60' }]}
-                                                onPress={() => setSelectedPlaylistId(pl.id)}
-                                            >
-                                                {customPlaylistImages[pl.id] ? (
-                                                    <Image source={{ uri: customPlaylistImages[pl.id] }} style={styles.playlistCardImage} />
-                                                ) : (
-                                                    <View style={[styles.playlistCardPlaceholder, { backgroundColor: colors.primary + '20' }]}>
-                                                        <Ionicons name="musical-notes" size={24} color={colors.primary} />
-                                                    </View>
-                                                )}
-                                                <Text style={[styles.playlistCardName, { color: selectedPlaylistId === pl.id ? colors.primary : colors.text }]} numberOfLines={2}>{pl.name}</Text>
-                                                {selectedPlaylistId === pl.id && (
-                                                    <View style={[styles.playlistCardCheck, { backgroundColor: colors.primary }]}>
-                                                        <Ionicons name="checkmark" size={12} color={colors.black} />
-                                                    </View>
-                                                )}
-                                            </TouchableOpacity>
-                                        ))}
-                                    </ScrollView>
-                                )}
                             </View>
-                        )}
-                    </View>
-
-                    <View style={[styles.divider, { backgroundColor: colors.black + '40' }]} />
-
-                    {/* Vibration */}
-                    <View style={styles.settingSection}>
-                        <View style={styles.settingRowSpaced}>
-                            <Text style={[styles.settingLabel, { color: colors.text }]}>Vibración</Text>
-                            <Switch value={vibrationEnabled} onValueChange={setVibrationEnabled} thumbColor={vibrationEnabled ? colors.primary : '#888'} trackColor={{ false: '#555', true: colors.primary + '55' }} />
                         </View>
                     </View>
 
-                    <View style={[styles.divider, { backgroundColor: colors.black + '40' }]} />
-
-                    {/* Snooze */}
-                    <View style={styles.settingSection}>
-                        <View style={styles.settingRowSpaced}>
-                            <View>
-                                <Text style={[styles.settingLabel, { color: colors.text }]}>Aplazar</Text>
-                                <Text style={[styles.settingSubLabel, { color: colors.primary }]}>{snoozeMinutes} minutos</Text>
+                    {/* Settings Card */}
+                    <View style={[styles.settingsCard, { backgroundColor: colors.surface }]}>
+                        {/* Days selector */}
+                        <View style={styles.settingSection}>
+                            <View style={styles.settingRowSpaced}>
+                                <Text style={[styles.daysText, { color: colors.textSecondary }]}>{getSelectedDaysText()}</Text>
+                                <Ionicons name="calendar-outline" size={20} color={colors.textSecondary} />
                             </View>
-                            <Switch value={snoozeEnabled} onValueChange={setSnoozeEnabled} thumbColor={snoozeEnabled ? colors.primary : '#888'} trackColor={{ false: '#555', true: colors.primary + '55' }} />
+                            <View style={styles.daysRow}>
+                                {DAY_LABELS.map((label, index) => (
+                                    <TouchableOpacity
+                                        key={index}
+                                        style={[styles.dayChip, selectedDays[index] ? { backgroundColor: colors.primary } : { backgroundColor: 'transparent' }]}
+                                        onPress={() => toggleDay(index)}
+                                    >
+                                        <Text style={[styles.dayChipText, {
+                                            color: selectedDays[index] ? colors.black : (index === 0 ? '#FF6B6B' : colors.textSecondary),
+                                            fontWeight: selectedDays[index] ? '700' : '500',
+                                        }]}>{label}</Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
                         </View>
-                        {snoozeEnabled && (
-                            <View style={styles.snoozeAdjust}>
-                                <TouchableOpacity style={[styles.snoozeBtn, { borderColor: colors.textSecondary + '40' }]} onPress={() => setSnoozeMinutes(Math.max(1, snoozeMinutes - 1))}>
-                                    <Ionicons name="remove" size={18} color={colors.textSecondary} />
-                                </TouchableOpacity>
-                                <Text style={[styles.snoozeValue, { color: colors.text }]}>{snoozeMinutes} min</Text>
-                                <TouchableOpacity style={[styles.snoozeBtn, { borderColor: colors.textSecondary + '40' }]} onPress={() => setSnoozeMinutes(Math.min(30, snoozeMinutes + 1))}>
-                                    <Ionicons name="add" size={18} color={colors.textSecondary} />
-                                </TouchableOpacity>
+
+                        <View style={[styles.divider, { backgroundColor: colors.black + '40' }]} />
+
+                        {/* Name */}
+                        <View style={styles.settingSection}>
+                            <TextInput
+                                style={[styles.nameInput, { color: colors.text, borderBottomColor: colors.textSecondary + '40' }]}
+                                placeholder="Nombre de alarma"
+                                placeholderTextColor={colors.textSecondary}
+                                value={alarmName}
+                                onChangeText={setAlarmName}
+                            />
+                        </View>
+
+                        <View style={[styles.divider, { backgroundColor: colors.black + '40' }]} />
+
+                        {/* Music */}
+                        <View style={styles.settingSection}>
+                            <View style={styles.settingRowSpaced}>
+                                <View>
+                                    <Text style={[styles.settingLabel, { color: colors.text }]}>Música de alarma</Text>
+                                    <Text style={[styles.settingSubLabel, { color: colors.primary }]}>{getModeLabel()}</Text>
+                                </View>
+                                <Switch value={soundEnabled} onValueChange={setSoundEnabled} thumbColor={soundEnabled ? colors.primary : '#888'} trackColor={{ false: '#555', true: colors.primary + '55' }} />
                             </View>
-                        )}
+
+                            {soundEnabled && (
+                                <View style={styles.musicOptions}>
+                                    <TouchableOpacity
+                                        style={[styles.musicOptionRow, {
+                                            backgroundColor: selectedMode === 'all_random' ? colors.primary + '20' : 'transparent',
+                                            borderColor: selectedMode === 'all_random' ? colors.primary : colors.textSecondary + '30',
+                                        }]}
+                                        onPress={() => setSelectedMode('all_random')}
+                                    >
+                                        <View style={[styles.musicOptionIcon, { backgroundColor: colors.primary + '22' }]}>
+                                            <Ionicons name="shuffle" size={20} color={colors.primary} />
+                                        </View>
+                                        <View style={styles.musicOptionInfo}>
+                                            <Text style={[styles.musicOptionTitle, { color: colors.text }]}>Aleatorio</Text>
+                                            <Text style={[styles.musicOptionSub, { color: colors.textSecondary }]}>Toda tu música</Text>
+                                        </View>
+                                        {selectedMode === 'all_random' && <Ionicons name="checkmark-circle" size={22} color={colors.primary} />}
+                                    </TouchableOpacity>
+
+                                    <TouchableOpacity
+                                        style={[styles.musicOptionRow, {
+                                            backgroundColor: selectedMode === 'playlist' ? colors.primary + '20' : 'transparent',
+                                            borderColor: selectedMode === 'playlist' ? colors.primary : colors.textSecondary + '30',
+                                        }]}
+                                        onPress={() => setSelectedMode('playlist')}
+                                    >
+                                        <View style={[styles.musicOptionIcon, { backgroundColor: colors.primary + '22' }]}>
+                                            <Ionicons name="list" size={20} color={colors.primary} />
+                                        </View>
+                                        <View style={styles.musicOptionInfo}>
+                                            <Text style={[styles.musicOptionTitle, { color: colors.text }]}>Playlist</Text>
+                                            <Text style={[styles.musicOptionSub, { color: colors.textSecondary }]}>Selecciona una playlist</Text>
+                                        </View>
+                                        {selectedMode === 'playlist' && <Ionicons name="checkmark-circle" size={22} color={colors.primary} />}
+                                    </TouchableOpacity>
+
+                                    {selectedMode === 'playlist' && playlists.length > 0 && (
+                                        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.playlistScrollRow} contentContainerStyle={styles.playlistScrollContent}>
+                                            {playlists.map(pl => (
+                                                <TouchableOpacity
+                                                    key={pl.id}
+                                                    style={[styles.playlistCard, { borderColor: selectedPlaylistId === pl.id ? colors.primary : 'transparent', backgroundColor: colors.black + '60' }]}
+                                                    onPress={() => setSelectedPlaylistId(pl.id)}
+                                                >
+                                                    {customPlaylistImages[pl.id] ? (
+                                                        <Image source={{ uri: customPlaylistImages[pl.id] }} style={styles.playlistCardImage} />
+                                                    ) : (
+                                                        <View style={[styles.playlistCardPlaceholder, { backgroundColor: colors.primary + '20' }]}>
+                                                            <Ionicons name="musical-notes" size={24} color={colors.primary} />
+                                                        </View>
+                                                    )}
+                                                    <Text style={[styles.playlistCardName, { color: selectedPlaylistId === pl.id ? colors.primary : colors.text }]} numberOfLines={2}>{pl.name}</Text>
+                                                    {selectedPlaylistId === pl.id && (
+                                                        <View style={[styles.playlistCardCheck, { backgroundColor: colors.primary }]}>
+                                                            <Ionicons name="checkmark" size={12} color={colors.black} />
+                                                        </View>
+                                                    )}
+                                                </TouchableOpacity>
+                                            ))}
+                                        </ScrollView>
+                                    )}
+                                </View>
+                            )}
+                        </View>
+
+                        <View style={[styles.divider, { backgroundColor: colors.black + '40' }]} />
+
+                        {/* Vibration */}
+                        <View style={styles.settingSection}>
+                            <View style={styles.settingRowSpaced}>
+                                <Text style={[styles.settingLabel, { color: colors.text }]}>Vibración</Text>
+                                <Switch value={vibrationEnabled} onValueChange={setVibrationEnabled} thumbColor={vibrationEnabled ? colors.primary : '#888'} trackColor={{ false: '#555', true: colors.primary + '55' }} />
+                            </View>
+                        </View>
+
+                        <View style={[styles.divider, { backgroundColor: colors.black + '40' }]} />
+
+                        {/* Snooze */}
+                        <View style={styles.settingSection}>
+                            <View style={styles.settingRowSpaced}>
+                                <View>
+                                    <Text style={[styles.settingLabel, { color: colors.text }]}>Aplazar</Text>
+                                    <Text style={[styles.settingSubLabel, { color: colors.primary }]}>{snoozeMinutes} minutos</Text>
+                                </View>
+                                <Switch value={snoozeEnabled} onValueChange={setSnoozeEnabled} thumbColor={snoozeEnabled ? colors.primary : '#888'} trackColor={{ false: '#555', true: colors.primary + '55' }} />
+                            </View>
+                            {snoozeEnabled && (
+                                <View style={styles.snoozeAdjust}>
+                                    <TouchableOpacity style={[styles.snoozeBtn, { borderColor: colors.textSecondary + '40' }]} onPress={() => setSnoozeMinutes(Math.max(1, snoozeMinutes - 1))}>
+                                        <Ionicons name="remove" size={18} color={colors.textSecondary} />
+                                    </TouchableOpacity>
+                                    <Text style={[styles.snoozeValue, { color: colors.text }]}>{snoozeMinutes} min</Text>
+                                    <TouchableOpacity style={[styles.snoozeBtn, { borderColor: colors.textSecondary + '40' }]} onPress={() => setSnoozeMinutes(Math.min(30, snoozeMinutes + 1))}>
+                                        <Ionicons name="add" size={18} color={colors.textSecondary} />
+                                    </TouchableOpacity>
+                                </View>
+                            )}
+                        </View>
                     </View>
-                </View>
 
-                {/* Delete button (only when editing) */}
-                {editingAlarmId && (
-                    <TouchableOpacity
-                        style={styles.deleteButton}
-                        onPress={() => {
-                            deleteAlarm(editingAlarmId);
-                            setScreen('list');
-                        }}
-                    >
-                        <Ionicons name="trash-outline" size={18} color="#FF6B6B" />
-                        <Text style={styles.deleteButtonText}>Eliminar alarma</Text>
-                    </TouchableOpacity>
-                )}
+                    {/* Delete button (only when editing) */}
+                    {editingAlarmId && (
+                        <TouchableOpacity
+                            style={styles.deleteButton}
+                            onPress={() => {
+                                deleteAlarm(editingAlarmId);
+                                setScreen('list');
+                            }}
+                        >
+                            <Ionicons name="trash-outline" size={18} color="#FF6B6B" />
+                            <Text style={styles.deleteButtonText}>Eliminar alarma</Text>
+                        </TouchableOpacity>
+                    )}
 
-                <View style={{ height: 40 }} />
-            </ScrollView>
+                    <View style={{ height: 40 }} />
+                </ScrollView>
+            </KeyboardAvoidingView>
         </ThemedContainer>
     );
 
@@ -771,6 +827,7 @@ const styles = StyleSheet.create({
         paddingBottom: 12,
     },
     topBarText: { fontSize: 17, fontWeight: '600' },
+    keyboardAvoider: { flex: 1 },
     scrollContainer: { flex: 1 },
     scrollContentContainer: { paddingHorizontal: 16 },
 

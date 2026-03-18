@@ -44,6 +44,7 @@ interface PlayerStore {
 
     // Init
     initTrackPlayer: () => Promise<void>;
+    ensureNativeQueueSynced: () => Promise<void>;
 
     // Power/cleanup
     scheduleBackgroundStop: () => void;
@@ -134,6 +135,42 @@ let backgroundStopTimeout: ReturnType<typeof setTimeout> | null = null;
 // ---- Store ----
 
 export const usePlayerStore = create<PlayerStore>((set, get) => ({
+    // Ensure the native TrackPlayer queue is hydrated from our Zustand state when the
+    // service has been killed or reset (common after background/OS reclaim). Without
+    // this, pause/resume or skip can silently fail because the native queue is empty.
+    // NOTE: keep this helper inside the store to access get/set.
+    ensureNativeQueueSynced: async () => {
+        const { player } = get();
+
+        if (player.queue.length === 0) return;
+
+        const tpQueue = await TrackPlayer.getQueue();
+        if (tpQueue.length > 0) return;
+
+        try {
+            await TrackPlayer.reset();
+
+            const tracks = await Promise.all(
+                player.queue.map(async (s) => {
+                    const uri = await getResolvedUri(s, s.id === player.currentSong?.id);
+                    return buildTrack(s, uri);
+                })
+            );
+
+            if (tracks.length === 0) return;
+
+            await TrackPlayer.add(tracks);
+            const targetIndex = player.currentIndex >= 0 ? Math.min(player.currentIndex, tracks.length - 1) : 0;
+            await TrackPlayer.skip(targetIndex);
+        } catch (err) {
+            console.error('[TrackPlayer] Rehydrate queue failed:', err);
+            set((state) => ({
+                player: { ...state.player, lastError: 'No se pudo restaurar la cola de reproducción.' },
+            }));
+            notifyError('No se pudo restaurar la cola de reproducción.');
+        }
+    },
+
     player: {
         currentSong: null,
         queue: [],
@@ -252,6 +289,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                 // Reset idle stop when user resumes
                 if (isPlaying) {
                     get().cancelBackgroundStop();
+                    // On some OEMs the native queue can be empty after service reclaim; rehydrate defensively
+                    get().ensureNativeQueueSynced();
                 } else {
                     // Schedule a stop only if there's no active playback
                     get().scheduleBackgroundStop();
@@ -612,10 +651,26 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
     playPrevious: async () => {
         const { player } = get();
-        const { queue, currentIndex } = player;
+        const { queue, currentIndex, position } = player;
 
         if (queue.length === 0) return;
 
+        // Regla solicitada:
+        // - Primera pulsación: si posición > 10s y no se ha rebobinado, reinicia a 0.
+        // - Si la posición <= 10s o segunda pulsación inmediata, retrocede a la pista anterior.
+
+        const TEN_SECONDS_MS = 10_000;
+
+        // Si hay más de 10s reproducidos, solo rebobina al inicio.
+        if (position > TEN_SECONDS_MS) {
+            await TrackPlayer.seekTo(0);
+            set((state) => ({
+                player: { ...state.player, position: 0 },
+            }));
+            return;
+        }
+
+        // Si estamos en los primeros 10s, ir a la pista anterior.
         let prevIndex = currentIndex - 1;
 
         if (prevIndex < 0) {
@@ -627,12 +682,15 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
         const prevSong = queue[prevIndex];
         set((state) => ({
-            player: { ...state.player, currentSong: prevSong, currentIndex: prevIndex },
+            player: { ...state.player, currentSong: prevSong, currentIndex: prevIndex, position: 0 },
         }));
     },
 
     togglePlay: () => {
         const { player } = get();
+
+        // Defensive: if native queue got cleared (service reclaim), restore it before toggling
+        get().ensureNativeQueueSynced().catch(console.warn);
 
         if (player.isPlaying) {
             TrackPlayer.pause();
@@ -827,6 +885,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                 const track = buildTrack(song, finalUri);
                 await TrackPlayer.add(track);
             } else {
+                // Defensive: ensure native queue exists before trying to skip
+                await get().ensureNativeQueueSynced();
+
                 const trackIndex = player.queue.findIndex(s => s.id === song.id);
                 if (trackIndex >= 0) {
                     await TrackPlayer.skip(trackIndex);
@@ -878,6 +939,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                 },
             }));
         }
+
+        // Defensive: if native queue was reclaimed, rebuild it before playing
+        await get().ensureNativeQueueSynced();
 
         await get().loadAndPlaySong(song);
         get().cancelBackgroundStop();

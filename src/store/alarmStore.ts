@@ -300,6 +300,8 @@ export const useAlarmStore = create<AlarmStore>()(
                     console.log('⏰ PASO 5/8: Iniciando TrackPlayer después del despertar nativo...');
                     const { initTrackPlayer } = usePlayerStore.getState();
                     await initTrackPlayer();
+                    // Ensure native queue exists so play/pause/skip don't hang after cold boot
+                    await usePlayerStore.getState().ensureNativeQueueSynced();
                     await TrackPlayer.setVolume(1.0);
                     console.log('⏰ PASO 6/8: TrackPlayer listo y volumen al 100%.');
 
