@@ -1,4 +1,4 @@
-import { create } from 'zustand/react';
+eimport { create } from 'zustand/react';
 import TrackPlayer, {
     State,
     Capability,
@@ -62,7 +62,7 @@ interface PlayerStore {
     reorderQueue: (fromIndex: number, toIndex: number) => Promise<void>;
     playNext: () => Promise<void>;
     playPrevious: () => Promise<void>;
-    togglePlay: () => void;
+    togglePlay: () => Promise<void>;
     setIsPlaying: (playing: boolean) => void;
     setPosition: (position: number) => void;
     setDuration: (duration: number) => void;
@@ -125,8 +125,17 @@ async function getResolvedUri(song: Song, startDownload: boolean = true): Promis
     return CacheManager.getPlaybackUri(song, remoteUrl, startDownload);
 }
 
+// Guard to prevent concurrent togglePlay calls
+let isTogglePlayRunning = false;
+
 // Track the last song that started downloading to prevent race conditions
 let lastTriggeredSongId: string | null = null;
+
+// Progressive queue loading constants and state
+const INITIAL_BATCH_SIZE = 15;   // Songs loaded before playback starts
+const BACKGROUND_BATCH_SIZE = 20; // Songs per background batch
+const BATCH_DELAY_MS = 300;       // Pause between background batches to avoid overwhelming
+let queueLoadSessionId = 0;       // Incremented on every playSong call; background loader checks this to cancel
 
 // Background idle shutdown timer to avoid keeping the service alive forever
 const BACKGROUND_IDLE_STOP_MS = 120_000; // 2 min of inactivity in background
@@ -147,6 +156,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         const tpQueue = await TrackPlayer.getQueue();
         if (tpQueue.length > 0) return;
 
+        // Save the current position so we can restore it after rehydration
+        const savedPosition = player.position; // in ms
+
         try {
             await TrackPlayer.reset();
 
@@ -162,6 +174,11 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             await TrackPlayer.add(tracks);
             const targetIndex = player.currentIndex >= 0 ? Math.min(player.currentIndex, tracks.length - 1) : 0;
             await TrackPlayer.skip(targetIndex);
+
+            // Restore the playback position so resume doesn't restart from zero
+            if (savedPosition > 0) {
+                await TrackPlayer.seekTo(savedPosition / 1000);
+            }
         } catch (err) {
             console.error('[TrackPlayer] Rehydrate queue failed:', err);
             set((state) => ({
@@ -281,18 +298,22 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
             // Listen for playback state changes
             TrackPlayer.addEventListener(Event.PlaybackState, (event) => {
+                // Only update isPlaying for definitive states to avoid flickering
+                // during transient states like Buffering, Connecting, etc.
                 const isPlaying = event.state === State.Playing;
-                set((state) => ({
-                    player: { ...state.player, isPlaying },
-                }));
+                const isPaused = event.state === State.Paused || event.state === State.Stopped || event.state === State.None || event.state === State.Ended || event.state === State.Error;
+
+                if (isPlaying || isPaused) {
+                    set((state) => ({
+                        player: { ...state.player, isPlaying },
+                    }));
+                }
 
                 // Reset idle stop when user resumes
                 if (isPlaying) {
                     get().cancelBackgroundStop();
-                    // On some OEMs the native queue can be empty after service reclaim; rehydrate defensively
-                    get().ensureNativeQueueSynced();
-                } else {
-                    // Schedule a stop only if there's no active playback
+                } else if (isPaused) {
+                    // Schedule a stop only if playback is definitively paused/stopped
                     get().scheduleBackgroundStop();
                 }
 
@@ -581,12 +602,18 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     },
 
     reorderQueue: async (fromIndex: number, toIndex: number) => {
-        try {
-            await TrackPlayer.move(fromIndex, toIndex);
-        } catch (e) {
-            console.error(e);
+        const { player } = get();
+
+        // Validate indices against the JS queue to prevent out-of-bounds crashes
+        if (
+            fromIndex < 0 || fromIndex >= player.queue.length ||
+            toIndex < 0 || toIndex >= player.queue.length
+        ) {
+            console.warn('[reorderQueue] Invalid indices:', { fromIndex, toIndex, queueLength: player.queue.length });
+            return;
         }
 
+        // Update JS state first (synchronous, always safe)
         set((state) => {
             const newQueue = [...state.player.queue];
             const [item] = newQueue.splice(fromIndex, 1);
@@ -615,6 +642,67 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                 },
             };
         });
+
+        // Now sync the native queue safely
+        try {
+            const tpQueue = await TrackPlayer.getQueue();
+            if (fromIndex < tpQueue.length && toIndex < tpQueue.length) {
+                await TrackPlayer.move(fromIndex, toIndex);
+            } else {
+                // Native queue is out of sync — rebuild it entirely
+                console.warn('[reorderQueue] Native queue out of sync, rebuilding...');
+                const updatedPlayer = get().player;
+                await TrackPlayer.reset();
+                const tracks = await Promise.all(
+                    updatedPlayer.queue.map(async (s) => {
+                        const uri = await getResolvedUri(s, s.id === updatedPlayer.currentSong?.id);
+                        return buildTrack(s, uri);
+                    })
+                );
+                if (tracks.length > 0) {
+                    await TrackPlayer.add(tracks);
+                    const targetIndex = updatedPlayer.currentIndex >= 0
+                        ? Math.min(updatedPlayer.currentIndex, tracks.length - 1)
+                        : 0;
+                    await TrackPlayer.skip(targetIndex);
+                    if (updatedPlayer.position > 0) {
+                        await TrackPlayer.seekTo(updatedPlayer.position / 1000);
+                    }
+                    if (updatedPlayer.isPlaying) {
+                        await TrackPlayer.play();
+                    }
+                }
+            }
+        } catch (e) {
+            console.error('[reorderQueue] Native move failed:', e);
+            // Attempt full rebuild as fallback
+            try {
+                const updatedPlayer = get().player;
+                await TrackPlayer.reset();
+                const tracks = await Promise.all(
+                    updatedPlayer.queue.map(async (s) => {
+                        const uri = await getResolvedUri(s, s.id === updatedPlayer.currentSong?.id);
+                        return buildTrack(s, uri);
+                    })
+                );
+                if (tracks.length > 0) {
+                    await TrackPlayer.add(tracks);
+                    const targetIndex = updatedPlayer.currentIndex >= 0
+                        ? Math.min(updatedPlayer.currentIndex, tracks.length - 1)
+                        : 0;
+                    await TrackPlayer.skip(targetIndex);
+                    if (updatedPlayer.position > 0) {
+                        await TrackPlayer.seekTo(updatedPlayer.position / 1000);
+                    }
+                    if (updatedPlayer.isPlaying) {
+                        await TrackPlayer.play();
+                    }
+                }
+            } catch (rebuildErr) {
+                console.error('[reorderQueue] Rebuild also failed:', rebuildErr);
+                notifyError('No se pudo reordenar la cola de reproducción.');
+            }
+        }
     },
 
     playNext: async () => {
@@ -686,23 +774,40 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         }));
     },
 
-    togglePlay: () => {
-        const { player } = get();
+    togglePlay: async () => {
+        // Guard against concurrent calls (e.g. rapid button presses)
+        if (isTogglePlayRunning) return;
+        isTogglePlayRunning = true;
 
-        // Defensive: if native queue got cleared (service reclaim), restore it before toggling
-        get().ensureNativeQueueSynced().catch(console.warn);
+        try {
+            const { player } = get();
 
-        if (player.isPlaying) {
-            TrackPlayer.pause();
-            get().scheduleBackgroundStop();
-        } else {
-            TrackPlayer.play();
-            get().cancelBackgroundStop();
+            // Defensive: if native queue got cleared (service reclaim), restore it
+            // BEFORE toggling so play/pause operates on a valid queue.
+            try {
+                await get().ensureNativeQueueSynced();
+            } catch (err) {
+                console.warn('[togglePlay] ensureNativeQueueSynced failed:', err);
+            }
+
+            // Re-read state after async operation (it may have changed)
+            const currentState = get().player;
+
+            if (currentState.isPlaying) {
+                await TrackPlayer.pause();
+                get().scheduleBackgroundStop();
+            } else {
+                await TrackPlayer.play();
+                get().cancelBackgroundStop();
+            }
+
+            // Let the PlaybackState event listener handle the isPlaying state update
+            // to avoid conflicts between optimistic updates and native state events.
+        } catch (err) {
+            console.warn('[togglePlay] Error:', err);
+        } finally {
+            isTogglePlayRunning = false;
         }
-
-        set((state) => ({
-            player: { ...state.player, isPlaying: !player.isPlaying },
-        }));
     },
 
     setIsPlaying: (playing: boolean) => {
@@ -908,28 +1013,158 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     },
 
     playSong: async (song: Song, queue?: Song[]) => {
+        // Increment session ID to cancel any previous background loading
+        const sessionId = ++queueLoadSessionId;
+
         if (queue) {
             await TrackPlayer.reset();
 
-            const tracks = await Promise.all(queue.map(async (s) => {
-                const isCurrentlyPlaying = s.id === song.id;
-                const finalUri = await getResolvedUri(s, isCurrentlyPlaying);
-                return buildTrack(s, finalUri);
-            }));
-
-            await TrackPlayer.add(tracks);
-
             const songIndex = queue.findIndex((s) => s.id === song.id);
+            const startIndex = songIndex >= 0 ? songIndex : 0;
+
+            // Store the full queue in Zustand state immediately so the UI is correct
             set((state) => ({
                 player: {
                     ...state.player,
                     queue,
                     originalQueue: queue,
-                    currentIndex: songIndex >= 0 ? songIndex : 0,
+                    currentIndex: startIndex,
                     currentSong: song,
                     shuffleMode: false,
                 },
             }));
+
+            // ── Progressive loading strategy ──
+            // Slice the initial batch starting from the selected song
+            const initialEnd = Math.min(startIndex + INITIAL_BATCH_SIZE, queue.length);
+            const initialBatch = queue.slice(startIndex, initialEnd);
+
+            // Resolve URIs and add initial batch
+            const initialTracks = await Promise.all(
+                initialBatch.map(async (s) => {
+                    const uri = await getResolvedUri(s, s.id === song.id);
+                    return buildTrack(s, uri);
+                })
+            );
+
+            // Check cancellation before adding
+            if (queueLoadSessionId !== sessionId) return;
+
+            await TrackPlayer.add(initialTracks);
+            // The song is at index 0 of the native queue since we sliced from startIndex
+            await TrackPlayer.skip(0);
+            await TrackPlayer.play();
+            get().cancelBackgroundStop();
+
+            setTimeout(() => {
+                subsonicApi.scrobble(song.id);
+            }, Math.min(30000, (song.duration * 1000) / 2));
+
+            // ── Background loading of remaining songs ──
+            // Two segments to load: songs AFTER the initial batch, then songs BEFORE startIndex
+            const remainingAfter = queue.slice(initialEnd);
+            const remainingBefore = queue.slice(0, startIndex);
+            const remaining = [...remainingAfter, ...remainingBefore];
+
+            if (remaining.length > 0) {
+                console.log(`[ProgressiveLoad] Initial batch: ${initialBatch.length} songs. Remaining: ${remaining.length} songs. Loading in background...`);
+
+                // Fire-and-forget background loading
+                (async () => {
+                    for (let i = 0; i < remaining.length; i += BACKGROUND_BATCH_SIZE) {
+                        // Check cancellation
+                        if (queueLoadSessionId !== sessionId) {
+                            console.log('[ProgressiveLoad] Cancelled — new session started.');
+                            return;
+                        }
+
+                        const batch = remaining.slice(i, i + BACKGROUND_BATCH_SIZE);
+                        try {
+                            const batchTracks = await Promise.all(
+                                batch.map(async (s) => {
+                                    const uri = await getResolvedUri(s, false);
+                                    return buildTrack(s, uri);
+                                })
+                            );
+
+                            // Check cancellation again after resolving URIs
+                            if (queueLoadSessionId !== sessionId) {
+                                console.log('[ProgressiveLoad] Cancelled after URI resolution.');
+                                return;
+                            }
+
+                            await TrackPlayer.add(batchTracks);
+                            console.log(`[ProgressiveLoad] Added batch ${Math.floor(i / BACKGROUND_BATCH_SIZE) + 1}: ${batchTracks.length} songs`);
+                        } catch (err) {
+                            console.warn('[ProgressiveLoad] Batch error:', err);
+                            // Continue with next batch on error
+                        }
+
+                        // Small delay between batches to avoid overwhelming the system
+                        if (i + BACKGROUND_BATCH_SIZE < remaining.length) {
+                            await new Promise((resolve) => setTimeout(resolve, BATCH_DELAY_MS));
+                        }
+                    }
+
+                    if (queueLoadSessionId === sessionId) {
+                        console.log(`[ProgressiveLoad] Complete. Total songs in queue: ${queue.length}`);
+
+                        // Now the native queue order is:
+                        // [startIndex..end, end+1..last, 0..startIndex-1]
+                        // We need to update currentIndex in Zustand to match the native order:
+                        // The song is at native index 0.
+                        // Note: currentIndex in Zustand refers to the JS queue (original order),
+                        // but the native queue order is now different.
+                        // To keep everything consistent, rebuild the native queue in the correct order
+                        // now that all tracks are loaded.
+                        try {
+                            if (queueLoadSessionId !== sessionId) return;
+
+                            const currentPlayer = get().player;
+                            const currentPos = currentPlayer.position;
+                            const wasPlaying = currentPlayer.isPlaying;
+
+                            await TrackPlayer.reset();
+
+                            const allTracks = await Promise.all(
+                                queue.map(async (s) => {
+                                    const uri = await getResolvedUri(s, false);
+                                    return buildTrack(s, uri);
+                                })
+                            );
+
+                            if (queueLoadSessionId !== sessionId) return;
+
+                            await TrackPlayer.add(allTracks);
+                            await TrackPlayer.skip(startIndex);
+                            if (currentPos > 0) {
+                                await TrackPlayer.seekTo(currentPos / 1000);
+                            }
+                            if (wasPlaying) {
+                                await TrackPlayer.play();
+                            }
+                            console.log('[ProgressiveLoad] Native queue reordered to match JS queue.');
+                        } catch (rebuildErr) {
+                            console.warn('[ProgressiveLoad] Final reorder failed:', rebuildErr);
+                        }
+                    }
+                })();
+            }
+
+            // ── Pre-fetch n+1 ──
+            if (initialBatch.length > 1) {
+                const nextSong = initialBatch[1];
+                const nextLocal = CacheManager.getLocalUri(nextSong.id, nextSong.suffix);
+                if (!nextLocal) {
+                    CacheManager.isCached(nextSong.id).then((alreadyCached) => {
+                        if (!alreadyCached) {
+                            console.log(`[Pre-fetch] Descargando en background: ${nextSong.title}`);
+                            getResolvedUri(nextSong, true)
+                                .catch((err) => console.warn('[Pre-fetch] Error:', err));
+                        }
+                    }).catch((err) => console.warn('[Pre-fetch] Check error:', err));
+                }
+            }
         } else {
             set((state) => ({
                 player: {
@@ -938,34 +1173,33 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                     originalQueue: state.player.originalQueue.find(s => s.id === song.id) ? state.player.originalQueue : [...state.player.originalQueue, song]
                 },
             }));
-        }
 
-        // Defensive: if native queue was reclaimed, rebuild it before playing
-        await get().ensureNativeQueueSynced();
+            // Defensive: if native queue was reclaimed, rebuild it before playing
+            await get().ensureNativeQueueSynced();
 
-        await get().loadAndPlaySong(song);
-        get().cancelBackgroundStop();
+            await get().loadAndPlaySong(song);
+            get().cancelBackgroundStop();
 
-        // ── Pre-fetch n+1 on manual play ──
-        const currentQueue = queue || get().player.queue;
-        const idx = currentQueue.findIndex((s) => s.id === song.id);
-        const nextIdx = idx + 1;
-        if (nextIdx < currentQueue.length) {
-            const nextSong = currentQueue[nextIdx];
-            // Check local file directly first — avoids async index lookup
-            const nextLocal = CacheManager.getLocalUri(nextSong.id, nextSong.suffix);
-            if (!nextLocal) {
-                CacheManager.isCached(nextSong.id).then((alreadyCached) => {
-                    if (!alreadyCached) {
-                        console.log(`[Pre-fetch] Descargando en background: ${nextSong.title}`);
-                        getResolvedUri(nextSong, true)
-                            .catch((err) => console.warn('[Pre-fetch] Error:', err));
-                    } else {
-                        console.log(`[Pre-fetch] Ya en caché: ${nextSong.title}`);
-                    }
-                }).catch((err) => console.warn('[Pre-fetch] Check error:', err));
-            } else {
-                console.log(`[Pre-fetch] Ya en local: ${nextSong.title}`);
+            // ── Pre-fetch n+1 on manual play ──
+            const currentQueue = get().player.queue;
+            const idx = currentQueue.findIndex((s) => s.id === song.id);
+            const nextIdx = idx + 1;
+            if (nextIdx < currentQueue.length) {
+                const nextSong = currentQueue[nextIdx];
+                const nextLocal = CacheManager.getLocalUri(nextSong.id, nextSong.suffix);
+                if (!nextLocal) {
+                    CacheManager.isCached(nextSong.id).then((alreadyCached) => {
+                        if (!alreadyCached) {
+                            console.log(`[Pre-fetch] Descargando en background: ${nextSong.title}`);
+                            getResolvedUri(nextSong, true)
+                                .catch((err) => console.warn('[Pre-fetch] Error:', err));
+                        } else {
+                            console.log(`[Pre-fetch] Ya en caché: ${nextSong.title}`);
+                        }
+                    }).catch((err) => console.warn('[Pre-fetch] Check error:', err));
+                } else {
+                    console.log(`[Pre-fetch] Ya en local: ${nextSong.title}`);
+                }
             }
         }
     },

@@ -222,6 +222,52 @@ export const starrySunriseTheme: Theme = {
     }
 };
 
+export const starryWineRedTheme: Theme = {
+    id: 'starry-wine-red',
+    name: 'StarryNight - Wine Red',
+    colors: {
+        primary: '#ffb3b3',
+        background: 'transparent',
+        surface: 'rgba(0, 0, 0, 0.4)',
+        text: '#FFFFFF',
+        textSecondary: '#ffc1c1',
+        black: '#000000',
+    },
+    flags: {
+        useBackgroundImage: false,
+        useGlassmorphism: true,
+        animatedBackground: {
+            type: 'starry',
+            topColor: '#4E070C',
+            bottomColor: '#FF0000',
+            starColor: '#FFFFFF'
+        },
+    }
+};
+
+export const starryGoldTheme: Theme = {
+    id: 'starry-gold',
+    name: 'StarryNight - Gold',
+    colors: {
+        primary: '#fff2a3',
+        background: 'transparent',
+        surface: 'rgba(0, 0, 0, 0.4)',
+        text: '#FFFFFF',
+        textSecondary: '#ffe066',
+        black: '#000000',
+    },
+    flags: {
+        useBackgroundImage: false,
+        useGlassmorphism: true,
+        animatedBackground: {
+            type: 'starry',
+            topColor: '#000000',
+            bottomColor: '#FFD700',
+            starColor: '#FFFFFF'
+        },
+    }
+};
+
 interface ThemeState {
     currentTheme: Theme;
     installedThemes: Theme[];
@@ -243,7 +289,9 @@ export const useThemeStore = create<ThemeState>()(
                 starryGalaxyTheme,
                 starryOrangeTheme,
                 starrySkyTheme,
-                starrySunriseTheme
+                starrySunriseTheme,
+                starryWineRedTheme,
+                starryGoldTheme
             ],
 
             setTheme: (themeId: string) => {
@@ -286,6 +334,40 @@ export const useThemeStore = create<ThemeState>()(
         {
             name: 'subsonic-theme-storage',
             storage: createJSONStorage(() => AsyncStorage),
+            merge: (persistedState: unknown, currentState: ThemeState): ThemeState => {
+                const persisted = persistedState as Partial<ThemeState> | undefined;
+                // All themes defined in code — always present
+                const builtInThemes: Theme[] = [
+                    defaultTheme,
+                    spicetifyCatTheme,
+                    starryBaseTheme,
+                    starryCottonCandyTheme,
+                    starryForestTheme,
+                    starryGalaxyTheme,
+                    starryOrangeTheme,
+                    starrySkyTheme,
+                    starrySunriseTheme,
+                    starryWineRedTheme,
+                    starryGoldTheme,
+                ];
+                const builtInIds = new Set(builtInThemes.map(t => t.id));
+
+                // Start with the latest built-in themes, then append any user-installed ones
+                const mergedThemes = [...builtInThemes];
+                if (persisted?.installedThemes) {
+                    for (const theme of persisted.installedThemes) {
+                        if (!builtInIds.has(theme.id)) {
+                            mergedThemes.push(theme);
+                        }
+                    }
+                }
+
+                return {
+                    ...currentState,
+                    ...persisted,
+                    installedThemes: mergedThemes,
+                };
+            },
         }
     )
 );
