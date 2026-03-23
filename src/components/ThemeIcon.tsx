@@ -17,14 +17,11 @@ export const ThemeIcon: React.FC<ThemeIconProps> = ({ name, size, color, style }
     const useSpicetify = currentTheme.flags?.useSpicetifyIcons;
 
     if (useSpicetify) {
-        if (name === 'play' || name === 'pause' || name === 'play-skip-back' || name === 'play-skip-forward') {
-            const isPlaySkipBack = name === 'play-skip-back';
-            const isPlaySkipForward = name === 'play-skip-forward';
-            const rotation = isPlaySkipBack ? '-90deg' : isPlaySkipForward ? '90deg' : '0deg';
+        if (name === 'play' || name === 'pause') {
             return (
                 <Image
                     source={require('../../assets/SpicetifyCat/assets/Paw.svg')}
-                    style={[{ width: size, height: size, transform: [{ rotate: rotation }] }, style]}
+                    style={[{ width: size, height: size }, style]}
                     tintColor={color}
                     contentFit="contain"
                 />

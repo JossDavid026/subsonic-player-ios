@@ -829,7 +829,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
               </TouchableOpacity>
               <TouchableOpacity style={styles.playButton} onPress={togglePlay}>
                 <View style={[styles.playButtonBackground, { backgroundColor: currentTheme.colors.text }]}>
-                  <ThemeIcon name={isPlaying ? 'pause' : 'play'} size={40} color={currentTheme.colors.background} style={isPlaying ? {} : { marginLeft: 4 }} />
+                  <ThemeIcon name={isPlaying ? 'pause' : 'play'} size={40} color={currentTheme.colors.background === 'transparent' ? currentTheme.colors.black : currentTheme.colors.background} style={isPlaying ? {} : { marginLeft: 4 }} />
                 </View>
               </TouchableOpacity>
               <TouchableOpacity style={styles.mainControl} onPress={playNext}>
@@ -892,7 +892,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
             </TouchableOpacity>
             <TouchableOpacity style={styles.playButton} onPress={togglePlay}>
               <View style={[styles.playButtonBackground, { backgroundColor: currentTheme.colors.text }]}>
-                <ThemeIcon name={isPlaying ? 'pause' : 'play'} size={40} color={currentTheme.colors.background} style={isPlaying ? {} : { marginLeft: 4 }} />
+                <ThemeIcon name={isPlaying ? 'pause' : 'play'} size={40} color={currentTheme.colors.background === 'transparent' ? currentTheme.colors.black : currentTheme.colors.background} style={isPlaying ? {} : { marginLeft: 4 }} />
               </View>
             </TouchableOpacity>
             <TouchableOpacity style={styles.mainControl} onPress={playNext}>
