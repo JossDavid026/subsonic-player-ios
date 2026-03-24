@@ -1,203 +1,77 @@
-import React, { useState, useCallback, memo } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch } from 'react-native';
+import React, { useState, useCallback, memo, useRef } from 'react';
+import { View, Text, StyleSheet, ScrollView, Switch, findNodeHandle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLibraryStore, useThemeStore, useConfigStore, usePlayerStore } from '../../store';
+import { TVFocusable, TVSidebar } from '../../components';
 
-// ── Standalone Components (Outside render to avoid focus loss) ──
-
-const TVMenuButton = memo(({
-    id,
-    icon,
-    label,
-    onPress,
-    isFocused,
-    onFocus,
-    colors,
-    hasTVPreferredFocus
-}: any) => {
-    return (
-        <TouchableOpacity
-            focusable={true}
-            accessible={true}
-            accessibilityRole="button"
-            style={[
-                styles.menuButton,
-                isFocused && { backgroundColor: colors.primary }
-            ]}
-            onFocus={() => onFocus(id)}
-            onPress={onPress}
-            hasTVPreferredFocus={hasTVPreferredFocus}
-            activeOpacity={0.7}
-        >
-            <Ionicons name={icon} size={28} color={isFocused ? colors.black : colors.textSecondary} />
-            <Text style={[
-                styles.menuLabel,
-                { color: isFocused ? colors.black : colors.textSecondary, fontWeight: isFocused ? 'bold' : 'normal' }
-            ]}>
-                {label}
-            </Text>
-        </TouchableOpacity>
-    );
-});
-
-const FocusableThemeItem = memo(({ theme, onPress, isFocused, onFocus, isSelected, colors }: any) => {
-    return (
-        <TouchableOpacity
-            focusable={true}
-            accessible={true}
-            accessibilityRole="button"
-            onFocus={() => onFocus(`theme-${theme.id}`)}
-            onPress={onPress}
-            activeOpacity={0.7}
-            style={[
-                styles.themeItem,
-                { backgroundColor: colors.surface },
-                isFocused && {
-                    backgroundColor: colors.primary + '20',
-                    transform: [{ scale: 1.02 }],
-                    borderColor: colors.primary,
-                    shadowColor: colors.primary,
-                    shadowOffset: { width: 0, height: 10 },
-                    shadowOpacity: 0.8,
-                    shadowRadius: 20,
-                    elevation: 10,
-                },
-                isSelected && !isFocused && {
-                    borderColor: colors.primary,
-                    borderWidth: 2,
-                }
-            ]}
-        >
-            {isFocused && (
-                <View style={{
-                    ...StyleSheet.absoluteFillObject,
-                    borderWidth: 4,
-                    borderColor: colors.primary,
-                    borderRadius: 16,
-                    zIndex: 10,
-                    margin: -4
-                }} />
-            )}
-            <View style={styles.themeInfo}>
-                <View style={[styles.colorPreview, { backgroundColor: theme.colors.primary }]} />
-                <Text style={[styles.themeItemName, { color: isFocused ? colors.primary : colors.text }]}>
-                    {theme.name}
-                </Text>
-            </View>
-            {isSelected && (
-                <Ionicons name="checkmark-circle" size={28} color={colors.primary} />
-            )}
-        </TouchableOpacity>
-    );
-});
+const FocusableThemeItem = memo(({ theme, onPress, isSelected, colors }: any) => (
+    <TVFocusable
+        onPress={onPress}
+        primaryColor={colors.primary}
+        borderRadius={12}
+        borderWidth={4}
+        solidHighlight
+        style={[styles.themeItem, { backgroundColor: colors.surface }]}
+    >
+        <View style={styles.themeInfo}>
+            <View style={[styles.colorPreview, { backgroundColor: theme.colors.primary }]} />
+            <Text style={[styles.themeItemName, { color: colors.text }]}>{theme.name}</Text>
+        </View>
+        {isSelected && <Ionicons name="checkmark-circle" size={28} color={colors.primary} />}
+    </TVFocusable>
+));
 
 export const TVSettingsScreen = ({ navigation }: any) => {
     const { currentTheme, installedThemes, setTheme } = useThemeStore();
-    const { player, idleStopEnabled, setIdleStopEnabled } = usePlayerStore();
+    const { player } = usePlayerStore();
     const colors = currentTheme.colors;
 
-    const [focusedItem, setFocusedItem] = useState('settings');
+    const homeButtonRef = useRef<any>(null);
+    const firstThemeRef = useRef<any>(null);
+    const [homeNodeHandle, setHomeNodeHandle] = useState<number | undefined>(undefined);
+    const [firstThemeNodeHandle, setFirstThemeNodeHandle] = useState<number | undefined>(undefined);
 
-    const handleFocusItem = useCallback((id: string) => {
-        setFocusedItem(id);
+    React.useEffect(() => {
+        const timer = setTimeout(() => {
+            if (homeButtonRef.current) setHomeNodeHandle(findNodeHandle(homeButtonRef.current) ?? undefined);
+            if (firstThemeRef.current) setFirstThemeNodeHandle(findNodeHandle(firstThemeRef.current) ?? undefined);
+        }, 400);
+        return () => clearTimeout(timer);
     }, []);
-
-    const handleThemeSelect = useCallback((themeId: string) => {
-        setTheme(themeId);
-    }, [setTheme]);
 
     return (
         <View style={styles.container}>
-            {/* Sidebar */}
-            <View style={[styles.sidebar, { backgroundColor: colors.surface + '90' }]}>
-                <View style={{ marginBottom: 60, alignItems: 'center' }}>
-                    <Ionicons name="musical-notes" size={60} color={colors.primary} />
-                </View>
-                <TVMenuButton
-                    id="home"
-                    icon="home"
-                    label="Inicio"
-                    onPress={() => navigation.navigate('TVHome')}
-                    isFocused={focusedItem === 'home'}
-                    onFocus={handleFocusItem}
-                    colors={colors}
-                />
-                <TVMenuButton
-                    id="search"
-                    icon="search"
-                    label="Buscar"
-                    onPress={() => navigation.navigate('TVSearch')}
-                    isFocused={focusedItem === 'search'}
-                    onFocus={handleFocusItem}
-                    colors={colors}
-                />
-                <TVMenuButton
-                    id="library"
-                    icon="library"
-                    label="Biblioteca"
-                    onPress={() => navigation.navigate('TVLibrary')}
-                    isFocused={focusedItem === 'library'}
-                    onFocus={handleFocusItem}
-                    colors={colors}
-                />
-                <TVMenuButton
-                    id="settings"
-                    icon="settings"
-                    label="Temas"
-                    onPress={() => { }}
-                    isFocused={focusedItem === 'settings'}
-                    onFocus={handleFocusItem}
-                    colors={colors}
-                    hasTVPreferredFocus={true}
-                />
-
-                {player.currentSong && (
-                    <View style={{ marginTop: 'auto', marginBottom: 20 }}>
-                        <TVMenuButton
-                            id="player"
-                            icon="play-circle"
-                            label="Reproduciendo"
-                            onPress={() => navigation.navigate('TVPlayer')}
-                            isFocused={focusedItem === 'player'}
-                            onFocus={handleFocusItem}
-                            colors={colors}
-                        />
-                    </View>
-                )}
-            </View>
+            <TVSidebar homeButtonRef={homeButtonRef} firstContentNodeHandle={firstThemeNodeHandle} />
 
             <View style={styles.mainContent}>
                 <Text style={[styles.title, { color: colors.text }]}>Temas de la aplicación</Text>
-                <Text style={[styles.subtitle, { color: colors.textSecondary }]}>Selecciona un tema para cambiar la apariencia de la pantalla de reproducción y la interfaz.</Text>
+                <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+                    Selecciona un tema para cambiar la apariencia de la interfaz.
+                </Text>
 
                 <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
-                    <View style={styles.card}>
-                        <Text style={[styles.cardTitle, { color: colors.text }]}>Batería y servicio en segundo plano</Text>
-                        <View style={styles.rowBetween}>
-                            <View style={{ flex: 1, paddingRight: 12 }}>
-                                <Text style={[styles.rowTitle, { color: colors.text }]}>Apagar reproducción inactiva</Text>
-                                <Text style={[styles.rowSubtitle, { color: colors.textSecondary }]}>Detiene el servicio de música tras 2 minutos sin reproducir (reduce calor/CPU).</Text>
-                            </View>
-                            <Switch
-                                value={idleStopEnabled}
-                                onValueChange={setIdleStopEnabled}
-                                thumbColor={idleStopEnabled ? colors.primary : '#888'}
-                                trackColor={{ false: colors.surface, true: colors.primary + '55' }}
-                            />
-                        </View>
-                    </View>
-
                     <View style={styles.themeList}>
-                        {installedThemes.map((theme) => (
-                            <FocusableThemeItem
+                        {installedThemes.map((theme, idx) => (
+                            <TVFocusable
                                 key={theme.id}
-                                theme={theme}
-                                isSelected={currentTheme.id === theme.id}
-                                isFocused={focusedItem === `theme-${theme.id}`}
-                                onFocus={handleFocusItem}
-                                onPress={() => handleThemeSelect(theme.id)}
-                                colors={colors}
-                            />
+                                btnRef={idx === 0 ? firstThemeRef : undefined}
+                                onPress={() => setTheme(theme.id)}
+                                primaryColor={colors.primary}
+                                focusScale={1.05}
+                                borderRadius={12}
+                                borderWidth={3}
+                                solidHighlight
+                                nextFocusLeft={homeNodeHandle}
+                                style={[styles.themeItem, { backgroundColor: colors.surface }]}
+                            >
+                                <View style={styles.themeInfo}>
+                                    <View style={[styles.colorPreview, { backgroundColor: theme.colors.primary }]} />
+                                    <Text style={[styles.themeItemName, { color: colors.text }]}>{theme.name}</Text>
+                                </View>
+                                {currentTheme.id === theme.id && (
+                                    <Ionicons name="checkmark-circle" size={28} color={colors.primary} />
+                                )}
+                            </TVFocusable>
                         ))}
                     </View>
                     <View style={{ height: 100 }} />
@@ -211,27 +85,13 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         flexDirection: 'row',
-    },
-    sidebar: {
-        width: 250,
-        paddingTop: 60,
-        paddingHorizontal: 20,
-    },
-    menuButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingVertical: 18,
-        paddingHorizontal: 20,
-        borderRadius: 12,
-        marginBottom: 15,
-    },
-    menuLabel: {
-        fontSize: 20,
-        marginLeft: 15,
+        padding: 27,
+        overflow: 'hidden',
     },
     mainContent: {
         flex: 1,
-        padding: 50,
+        padding: 30,
+        paddingLeft: 40,
     },
     card: {
         backgroundColor: '#00000055',
@@ -259,24 +119,24 @@ const styles = StyleSheet.create({
         marginTop: 4,
     },
     title: {
-        fontSize: 48,
+        fontSize: 32,
         fontWeight: 'bold',
         marginBottom: 10,
     },
     subtitle: {
-        fontSize: 18,
-        marginBottom: 40,
+        fontSize: 14,
+        marginBottom: 20,
     },
     themeList: {
         marginTop: 10,
-        gap: 15,
+        gap: 10,
     },
     themeItem: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingVertical: 20,
-        paddingHorizontal: 30,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
         borderRadius: 12,
         borderWidth: 2,
         borderColor: 'transparent',
@@ -286,13 +146,13 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
     colorPreview: {
-        width: 30,
-        height: 30,
-        borderRadius: 15,
-        marginRight: 20,
+        width: 20,
+        height: 20,
+        borderRadius: 10,
+        marginRight: 12,
     },
     themeItemName: {
-        fontSize: 24,
+        fontSize: 16,
         fontWeight: '600',
     },
 });

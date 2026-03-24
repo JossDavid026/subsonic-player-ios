@@ -1,17 +1,17 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ImageBackground, findNodeHandle } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, ImageBackground, Dimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import { usePlayerStore, useThemeStore } from '../../store';
-import { VinylDisc, AnimatedBackground, AlbumArt } from '../../components';
+import { VinylDisc, AnimatedBackground, AlbumArt, TVFocusable } from '../../components';
 
-// ── Standalone focusable button for TV (defined outside to avoid re-mounts) ──
+// ── Standalone focusable control button for TV ──
 const TVFocusButton = React.memo(({
     id,
     icon,
     onPress,
     size = 36,
     isPrimary = false,
-    isFocused = false,
     onFocusChange,
     primaryColor,
     hasTVPreferredFocus,
@@ -22,73 +22,42 @@ const TVFocusButton = React.memo(({
     onPress: () => void;
     size?: number;
     isPrimary?: boolean;
-    isFocused?: boolean;
     onFocusChange?: (id: string) => void;
     primaryColor: string;
     hasTVPreferredFocus?: boolean;
     isActive?: boolean;
-}) => {
-    return (
-        <TouchableOpacity
-            focusable={true}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel={id}
-            hasTVPreferredFocus={hasTVPreferredFocus}
-            onFocus={() => onFocusChange?.(id)}
-            onPress={onPress}
-            activeOpacity={0.7}
-            style={[
-                styles.iconBtn,
-                isPrimary && {
-                    backgroundColor: primaryColor,
-                    width: 80,
-                    height: 80,
-                    borderRadius: 40,
-                },
-                isFocused && isPrimary && {
-                    backgroundColor: '#fff',
-                    transform: [{ scale: 1.25 }],
-                    borderWidth: 3,
-                    borderColor: primaryColor,
-                    shadowColor: primaryColor,
-                    shadowOffset: { width: 0, height: 0 },
-                    shadowOpacity: 1,
-                    shadowRadius: 25,
-                    elevation: 20,
-                },
-                isFocused && !isPrimary && {
-                    backgroundColor: primaryColor + '40',
-                    borderWidth: 3,
-                    borderColor: primaryColor,
-                    transform: [{ scale: 1.3 }],
-                    shadowColor: primaryColor,
-                    shadowOffset: { width: 0, height: 0 },
-                    shadowOpacity: 1,
-                    shadowRadius: 20,
-                    elevation: 15,
-                },
-            ]}
-        >
-            <Ionicons
-                name={icon as any}
-                size={isFocused ? size + 4 : size}
-                color={
-                    isPrimary
-                        ? (isFocused ? '#000' : '#fff')
-                        : (isFocused ? '#fff' : 'rgba(255,255,255,0.7)')
-                }
-                style={!isActive && !isFocused ? { opacity: 0.4 } : {}}
-            />
-        </TouchableOpacity>
-    );
-});
+}) => (
+    <TVFocusable
+        onPress={onPress}
+        onFocus={() => onFocusChange?.(id)}
+        hasTVPreferredFocus={hasTVPreferredFocus}
+        primaryColor={primaryColor}
+        focusScale={1.15}
+        borderRadius={isPrimary ? 30 : 20}
+        borderWidth={3}
+        style={[
+            styles.iconBtn,
+            isPrimary ? {
+                backgroundColor: primaryColor,
+                width: 60,
+                height: 60,
+                borderRadius: 30,
+            } : undefined,
+        ].filter(Boolean) as any}
+    >
+        <Ionicons
+            name={icon as any}
+            size={size}
+            color={isPrimary ? '#fff' : 'rgba(255,255,255,0.85)'}
+            style={!isActive ? { opacity: 0.4 } : undefined}
+        />
+    </TVFocusable>
+));
 
 // ── Standalone queue item for TV ──
 const TVQueueItem = React.memo(({
     song,
     index,
-    isFocused,
     onFocusChange,
     onPress,
     primaryColor,
@@ -96,84 +65,29 @@ const TVQueueItem = React.memo(({
 }: {
     song: any;
     index: number;
-    isFocused: boolean;
     onFocusChange: (id: string) => void;
     onPress: () => void;
     primaryColor: string;
     formatDuration: (s: number) => string;
-}) => {
-    const songId = `queue-${index}`;
-    return (
-        <TouchableOpacity
-            focusable={true}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel={`Reproducir ${song.title}`}
-            onFocus={() => onFocusChange(songId)}
-            onPress={onPress}
-            activeOpacity={0.7}
-            style={[
-                styles.queueItem,
-                isFocused && {
-                    backgroundColor: primaryColor + '25',
-                    borderRadius: 12,
-                    borderWidth: 2,
-                    borderColor: primaryColor,
-                    transform: [{ scale: 1.04 }],
-                    shadowColor: primaryColor,
-                    shadowOffset: { width: 0, height: 0 },
-                    shadowOpacity: 0.8,
-                    shadowRadius: 15,
-                    elevation: 10,
-                    marginVertical: 2,
-                },
-            ]}
-        >
-            {isFocused && (
-                <View style={[styles.focusIndicator, { backgroundColor: primaryColor }]} />
-            )}
-            <AlbumArt
-                coverArtId={song.coverArt}
-                size={isFocused ? 52 : 44}
-                borderRadius={isFocused ? 8 : 6}
-                iconSize={20}
-            />
-            <View style={styles.queueItemInfo}>
-                <Text
-                    style={[
-                        styles.queueItemTitle,
-                        isFocused && { color: '#fff', fontSize: 17, fontWeight: 'bold' },
-                    ]}
-                    numberOfLines={1}
-                >
-                    {song.title}
-                </Text>
-                <Text
-                    style={[
-                        styles.queueItemArtist,
-                        isFocused && { color: 'rgba(255,255,255,0.7)' },
-                    ]}
-                    numberOfLines={1}
-                >
-                    {song.artist}
-                </Text>
-            </View>
-            <Text
-                style={[
-                    styles.queueItemDuration,
-                    isFocused && { color: 'rgba(255,255,255,0.7)' },
-                ]}
-            >
-                {formatDuration(song.duration)}
-            </Text>
-            {isFocused && (
-                <View style={[styles.playIndicator, { backgroundColor: primaryColor }]}>
-                    <Ionicons name="play" size={18} color="#fff" />
-                </View>
-            )}
-        </TouchableOpacity>
-    );
-});
+}) => (
+    <TVFocusable
+        onFocus={() => onFocusChange(`queue-${index}`)}
+        onPress={onPress}
+        primaryColor={primaryColor}
+        focusScale={1.05}
+        borderRadius={12}
+        borderWidth={3}
+        solidHighlight
+        style={styles.queueItem}
+    >
+        <AlbumArt coverArtId={song.coverArt} size={32} borderRadius={6} iconSize={16} />
+        <View style={styles.queueItemInfo}>
+            <Text style={styles.queueItemTitle} numberOfLines={1}>{song.title}</Text>
+            <Text style={styles.queueItemArtist} numberOfLines={1}>{song.artist}</Text>
+        </View>
+        <Text style={styles.queueItemDuration}>{formatDuration(song.duration)}</Text>
+    </TVFocusable>
+));
 
 // ── Main TV Player Screen ──
 export const TVPlayerScreen = ({ navigation }: any) => {
@@ -191,17 +105,9 @@ export const TVPlayerScreen = ({ navigation }: any) => {
     const { currentTheme } = useThemeStore();
     const primaryColor = currentTheme.colors.primary;
 
-    const [focusedBtn, setFocusedBtn] = useState('play');
-
-    const handleFocusChange = useCallback((id: string) => {
-        setFocusedBtn(id);
-    }, []);
-
     // Return to home if nothing is playing
     useEffect(() => {
-        if (!currentSong) {
-            navigation.goBack();
-        }
+        if (!currentSong) navigation.goBack();
     }, [currentSong]);
 
     if (!currentSong) return null;
@@ -215,28 +121,17 @@ export const TVPlayerScreen = ({ navigation }: any) => {
         return `${mins}:${secs.toString().padStart(2, '0')}`;
     };
 
-    const formatSongDuration = useCallback((seconds: number): string => {
+    const formatSongDuration = (seconds: number): string => {
         const mins = Math.floor(seconds / 60);
         const secs = seconds % 60;
         return `${mins}:${secs.toString().padStart(2, '0')}`;
-    }, []);
+    };
 
-    // Next songs in queue (up to 10 after current)
     const upcomingSongs = queue.slice(currentIndex + 1, currentIndex + 11);
 
-    const handleQueueSongPress = useCallback((song: any) => {
-        playSong(song, queue);
-    }, [playSong, queue]);
+    const handleQueueSongPress = (song: any) => playSong(song, queue);
+    const handleRepeatPress = () => setRepeatMode(repeatMode === 'none' ? 'all' : repeatMode === 'all' ? 'one' : 'none');
 
-    const handleRepeatPress = useCallback(() => {
-        setRepeatMode(repeatMode === 'none' ? 'all' : repeatMode === 'all' ? 'one' : 'none');
-    }, [repeatMode, setRepeatMode]);
-
-    const handleGoBack = useCallback(() => {
-        navigation.goBack();
-    }, [navigation]);
-
-    // Theme background rendering (same as mobile ImmersiveView)
     const renderBackground = () => {
         if (currentTheme.flags?.animatedBackground) {
             return <AnimatedBackground {...currentTheme.flags.animatedBackground} />;
@@ -244,7 +139,11 @@ export const TVPlayerScreen = ({ navigation }: any) => {
         if (currentTheme.flags?.useBackgroundImage) {
             return (
                 <ImageBackground
-                    source={require('../../../assets/fondo.jpg')}
+                    source={
+                        currentTheme.flags.backgroundImageName === 'spicetify-cat'
+                            ? require('../../../assets/SpicetifyCat/assets/Purple/background.png')
+                            : require('../../../assets/fondo.jpg')
+                    }
                     style={StyleSheet.absoluteFill}
                     resizeMode="cover"
                 >
@@ -256,54 +155,31 @@ export const TVPlayerScreen = ({ navigation }: any) => {
         return <View style={[StyleSheet.absoluteFill, { backgroundColor: bg }]} />;
     };
 
-    const isBackFocused = focusedBtn === 'back';
-
     return (
         <View style={styles.container}>
             {/* Background */}
-            <View style={StyleSheet.absoluteFill}>
-                {renderBackground()}
-            </View>
+            <View style={StyleSheet.absoluteFill}>{renderBackground()}</View>
 
             {/* Full layout: Left = Vinyl | Right = Controls + Queue */}
             <View style={styles.mainLayout}>
                 {/* Back button */}
-                <TouchableOpacity
-                    focusable={true}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Volver"
-                    onFocus={() => handleFocusChange('back')}
-                    onPress={handleGoBack}
-                    activeOpacity={0.7}
-                    style={[
-                        styles.backButton,
-                        isBackFocused && {
-                            backgroundColor: primaryColor,
-                            transform: [{ scale: 1.2 }],
-                            borderWidth: 3,
-                            borderColor: '#fff',
-                            shadowColor: primaryColor,
-                            shadowOffset: { width: 0, height: 0 },
-                            shadowOpacity: 1,
-                            shadowRadius: 20,
-                            elevation: 15,
-                        },
-                    ]}
+                <TVFocusable
+                    onPress={() => navigation.goBack()}
+                    primaryColor={primaryColor}
+                    focusScale={1.15}
+                    borderRadius={24}
+                    borderWidth={3}
+                    style={styles.backButton}
                 >
-                    <Ionicons
-                        name="chevron-down"
-                        size={isBackFocused ? 34 : 30}
-                        color={isBackFocused ? '#000' : '#fff'}
-                    />
-                </TouchableOpacity>
+                    <Ionicons name="chevron-down" size={30} color="#fff" />
+                </TVFocusable>
 
                 {/* Left panel: Vinyl disc */}
                 <View style={styles.leftPanel}>
                     <View style={styles.artWrapper}>
                         <VinylDisc
                             coverArtId={currentSong.coverArt}
-                            size={420}
+                            size={280}
                             isPlaying={isPlaying}
                             primaryColor={primaryColor}
                         />
@@ -311,294 +187,132 @@ export const TVPlayerScreen = ({ navigation }: any) => {
                 </View>
 
                 {/* Right panel: Controls + Queue */}
-                <View style={styles.rightPanel}>
-                    {/* Song info */}
-                    <View style={styles.songInfo}>
-                        <Text style={styles.songTitle} numberOfLines={2}>
-                            {currentSong.title}
-                        </Text>
-                        <Text style={styles.songArtist} numberOfLines={1}>
-                            {currentSong.artist} • {currentSong.album}
-                        </Text>
-                    </View>
-
-                    {/* Progress Bar */}
-                    <View style={styles.progressSection}>
-                        <View style={styles.progressBarBg}>
-                            <View
-                                style={[
-                                    styles.progressBarFill,
-                                    {
-                                        width: `${(position / displayDuration) * 100}%`,
-                                        backgroundColor: primaryColor,
-                                    },
-                                ]}
-                            />
+                <BlurView 
+                    intensity={currentTheme.flags?.useGlassmorphism ? 60 : 0} 
+                    tint="dark" 
+                    style={styles.rightPanel}
+                >
+                    <View style={[currentTheme.flags?.useGlassmorphism ? null : styles.solidBgFallback, { flex: 1 }]}>
+                        {/* Song info */}
+                        <View style={styles.songInfo}>
+                            <Text style={styles.songTitle} numberOfLines={2}>{currentSong.title}</Text>
+                            <Text style={styles.songArtist} numberOfLines={1}>
+                                {currentSong.artist} • {currentSong.album}
+                            </Text>
                         </View>
-                        <View style={styles.timeRow}>
-                            <Text style={styles.timeText}>{formatTime(position)}</Text>
-                            <Text style={styles.timeText}>{formatTime(displayDuration)}</Text>
-                        </View>
-                    </View>
 
-                    {/* Controls Row — each button is a stable, standalone component */}
-                    <View style={styles.playbackRow}>
-                        <TVFocusButton
-                            id="shuffle"
-                            icon="shuffle"
-                            size={24}
-                            onPress={toggleShuffle}
-                            isFocused={focusedBtn === 'shuffle'}
-                            onFocusChange={handleFocusChange}
-                            primaryColor={primaryColor}
-                            isActive={shuffleMode}
-                        />
-                        <TVFocusButton
-                            id="prev"
-                            icon="play-skip-back"
-                            size={32}
-                            onPress={playPrevious}
-                            isFocused={focusedBtn === 'prev'}
-                            onFocusChange={handleFocusChange}
-                            primaryColor={primaryColor}
-                        />
-                        <TVFocusButton
-                            id="play"
-                            icon={isPlaying ? 'pause' : 'play'}
-                            size={42}
-                            isPrimary={true}
-                            onPress={togglePlay}
-                            isFocused={focusedBtn === 'play'}
-                            onFocusChange={handleFocusChange}
-                            primaryColor={primaryColor}
-                            hasTVPreferredFocus={true}
-                        />
-                        <TVFocusButton
-                            id="next"
-                            icon="play-skip-forward"
-                            size={32}
-                            onPress={playNext}
-                            isFocused={focusedBtn === 'next'}
-                            onFocusChange={handleFocusChange}
-                            primaryColor={primaryColor}
-                        />
-                        <TVFocusButton
-                            id="repeat"
-                            icon="repeat"
-                            size={24}
-                            onPress={handleRepeatPress}
-                            isFocused={focusedBtn === 'repeat'}
-                            onFocusChange={handleFocusChange}
-                            primaryColor={primaryColor}
-                            isActive={repeatMode !== 'none'}
-                        />
-                    </View>
-
-                    {/* Queue Section */}
-                    {upcomingSongs.length > 0 && (
-                        <View style={styles.queueSection}>
-                            <View style={styles.queueHeader}>
-                                <Ionicons name="list" size={18} color="rgba(255,255,255,0.5)" />
-                                <Text style={styles.queueTitle}>Siguiente en la cola</Text>
+                        {/* Progress Bar */}
+                        <View style={styles.progressSection}>
+                            <View style={styles.progressBarBg}>
+                                <View style={[styles.progressBarFill, {
+                                    width: `${(position / displayDuration) * 100}%`,
+                                    backgroundColor: primaryColor,
+                                }]} />
                             </View>
-                            <ScrollView
-                                style={styles.queueList}
-                                showsVerticalScrollIndicator={false}
-                                nestedScrollEnabled
-                            >
-                                {upcomingSongs.map((song, idx) => (
-                                    <TVQueueItem
-                                        key={`${song.id}-${idx}`}
-                                        song={song}
-                                        index={idx}
-                                        isFocused={focusedBtn === `queue-${idx}`}
-                                        onFocusChange={handleFocusChange}
-                                        onPress={() => handleQueueSongPress(song)}
-                                        primaryColor={primaryColor}
-                                        formatDuration={formatSongDuration}
-                                    />
-                                ))}
-                            </ScrollView>
+                            <View style={styles.timeRow}>
+                                <Text style={styles.timeText}>{formatTime(position)}</Text>
+                                <Text style={styles.timeText}>{formatTime(displayDuration)}</Text>
+                            </View>
                         </View>
-                    )}
-                </View>
+
+                        {/* Controls Row */}
+                        <View style={styles.playbackRow}>
+                            <TVFocusButton id="shuffle" icon="shuffle" size={18} onPress={toggleShuffle}
+                                primaryColor={primaryColor} isActive={shuffleMode} />
+                            <TVFocusButton id="prev" icon="play-skip-back" size={24} onPress={playPrevious}
+                                primaryColor={primaryColor} />
+                            <TVFocusButton id="play" icon={isPlaying ? 'pause' : 'play'} size={32}
+                                isPrimary onPress={togglePlay} primaryColor={primaryColor} hasTVPreferredFocus />
+                            <TVFocusButton id="next" icon="play-skip-forward" size={24} onPress={playNext}
+                                primaryColor={primaryColor} />
+                            <TVFocusButton id="repeat" icon="repeat" size={18} onPress={handleRepeatPress}
+                                primaryColor={primaryColor} isActive={repeatMode !== 'none'} />
+                        </View>
+
+                        {/* Queue Section */}
+                        {upcomingSongs.length > 0 && (
+                            <View style={styles.queueSection}>
+                                <View style={styles.queueHeader}>
+                                    <Ionicons name="list" size={20} color="rgba(255,255,255,0.7)" />
+                                    <Text style={styles.queueTitle}>Siguiente en la cola</Text>
+                                </View>
+                                <ScrollView style={styles.queueList} showsVerticalScrollIndicator={false} nestedScrollEnabled>
+                                    {upcomingSongs.map((song, idx) => (
+                                        <TVQueueItem
+                                            key={`${song.id}-${idx}`}
+                                            song={song}
+                                            index={idx}
+                                            onFocusChange={() => { }}
+                                            onPress={() => handleQueueSongPress(song)}
+                                            primaryColor={primaryColor}
+                                            formatDuration={formatSongDuration}
+                                        />
+                                    ))}
+                                </ScrollView>
+                            </View>
+                        )}
+                    </View>
+                </BlurView>
             </View>
         </View>
     );
 };
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: '#000',
-    },
-    mainLayout: {
-        flex: 1,
-        flexDirection: 'row',
-        width: '100%',
-        height: '100%',
-    },
+    container: { flex: 1, backgroundColor: '#000', padding: 27, overflow: 'hidden' },
+    mainLayout: { flex: 1, flexDirection: 'row', width: '100%', height: '100%' },
     backButton: {
-        position: 'absolute',
-        top: 16,
-        left: 16,
-        zIndex: 10,
-        width: 48,
-        height: 48,
-        borderRadius: 24,
+        position: 'absolute', top: 16, left: 16, zIndex: 10,
+        width: 36, height: 36, borderRadius: 18,
         backgroundColor: 'rgba(255,255,255,0.12)',
-        justifyContent: 'center',
-        alignItems: 'center',
+        justifyContent: 'center', alignItems: 'center',
     },
-    leftPanel: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        padding: 10,
-    },
+    leftPanel: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 10 },
     artWrapper: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 20 },
-        shadowOpacity: 0.8,
-        shadowRadius: 30,
-        elevation: 20,
+        shadowColor: '#000', shadowOffset: { width: 0, height: 20 },
+        shadowOpacity: 0.8, shadowRadius: 30, elevation: 20,
     },
     rightPanel: {
-        flex: 1,
-        justifyContent: 'center',
-        paddingHorizontal: 40,
-        backgroundColor: 'rgba(0,0,0,0.3)',
+        flex: 1, justifyContent: 'center',
+        paddingHorizontal: 30, paddingVertical: 20,
+        borderRadius: 30, overflow: 'hidden', marginLeft: 20,
     },
-    songInfo: {
-        marginBottom: 24,
-        alignItems: 'center',
-    },
-    songTitle: {
-        color: '#fff',
-        fontSize: 36,
-        fontWeight: 'bold',
-        marginBottom: 8,
-        textAlign: 'center',
-    },
-    songArtist: {
-        color: 'rgba(255,255,255,0.6)',
-        fontSize: 18,
-        textAlign: 'center',
-    },
-    progressSection: {
-        marginBottom: 20,
-    },
-    progressBarBg: {
-        height: 6,
-        backgroundColor: 'rgba(255,255,255,0.15)',
-        borderRadius: 3,
-        overflow: 'hidden',
-    },
-    progressBarFill: {
-        height: '100%',
-        borderRadius: 3,
-    },
-    timeRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        marginTop: 8,
-    },
-    timeText: {
-        color: 'rgba(255,255,255,0.45)',
-        fontSize: 13,
-    },
+    solidBgFallback: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 30, paddingTop: 10, paddingBottom: 10 },
+    songInfo: { marginBottom: 20, alignItems: 'center' },
+    songTitle: { color: '#fff', fontSize: 26, fontWeight: 'bold', marginBottom: 8, textAlign: 'center' },
+    songArtist: { color: 'rgba(255,255,255,0.8)', fontSize: 14, textAlign: 'center' },
+    progressSection: { marginBottom: 15 },
+    progressBarBg: { height: 6, backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 3, overflow: 'hidden' },
+    progressBarFill: { height: '100%', borderRadius: 3 },
+    timeRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
+    timeText: { color: 'rgba(255,255,255,0.6)', fontSize: 12 },
     playbackRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 20,
-        marginBottom: 28,
+        flexDirection: 'row', alignItems: 'center',
+        justifyContent: 'center', gap: 16, marginBottom: 15,
     },
     iconBtn: {
-        width: 56,
-        height: 56,
-        borderRadius: 28,
-        justifyContent: 'center',
-        alignItems: 'center',
+        width: 40, height: 40, borderRadius: 20,
+        justifyContent: 'center', alignItems: 'center',
         backgroundColor: 'transparent',
     },
-    repeatBadge: {
-        position: 'absolute',
-        bottom: 8,
-        right: 8,
-        borderRadius: 6,
-        width: 14,
-        height: 14,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    repeatBadgeText: {
-        fontSize: 8,
-        fontWeight: 'bold',
-        color: '#fff',
-    },
-    // Queue styles
     queueSection: {
-        flex: 1,
-        maxHeight: 260,
-        borderTopWidth: 1,
-        borderTopColor: 'rgba(255,255,255,0.08)',
-        paddingTop: 16,
+        flex: 1, maxHeight: 300,
+        borderTopWidth: 2, borderTopColor: 'rgba(255,255,255,0.15)', paddingTop: 10,
     },
-    queueHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        marginBottom: 12,
-    },
+    queueHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
     queueTitle: {
-        color: 'rgba(255,255,255,0.5)',
-        fontSize: 14,
-        fontWeight: '600',
-        textTransform: 'uppercase',
-        letterSpacing: 1,
+        color: 'rgba(255,255,255,0.7)', fontSize: 12,
+        fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: 1,
     },
-    queueList: {
-        flex: 1,
-    },
+    queueList: { flex: 1 },
     queueItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingVertical: 8,
-        paddingHorizontal: 10,
-        marginBottom: 2,
+        flexDirection: 'row', alignItems: 'center',
+        paddingVertical: 6, paddingHorizontal: 8, marginBottom: 2, borderRadius: 8,
     },
-    queueItemInfo: {
-        flex: 1,
-        marginLeft: 12,
-    },
-    queueItemTitle: {
-        color: 'rgba(255,255,255,0.85)',
-        fontSize: 15,
-        fontWeight: '500',
-        marginBottom: 2,
-    },
-    queueItemArtist: {
-        color: 'rgba(255,255,255,0.4)',
-        fontSize: 13,
-    },
-    queueItemDuration: {
-        color: 'rgba(255,255,255,0.35)',
-        fontSize: 13,
-        marginLeft: 10,
-    },
-    focusIndicator: {
-        width: 4,
-        height: '80%',
-        borderRadius: 2,
-        marginRight: 8,
-    },
-    playIndicator: {
-        width: 32,
-        height: 32,
-        borderRadius: 16,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginLeft: 10,
-    },
+    queueItemInfo: { flex: 1, marginLeft: 10 },
+    queueItemTitle: { color: 'rgba(255,255,255,0.85)', fontSize: 12, fontWeight: '500', marginBottom: 2 },
+    queueItemArtist: { color: 'rgba(255,255,255,0.4)', fontSize: 10 },
+    queueItemDuration: { color: 'rgba(255,255,255,0.35)', fontSize: 10, marginLeft: 8 },
 });
+
+export default TVPlayerScreen;

@@ -1,90 +1,41 @@
-import React, { useState, useCallback, useRef, memo } from 'react';
-import { View, Text, TextInput, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useState, useCallback, useRef, memo, useEffect } from 'react';
+import { View, Text, TextInput, StyleSheet, ScrollView, findNodeHandle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLibraryStore, useThemeStore, useConfigStore, usePlayerStore } from '../../store';
-import { AlbumCard, ArtistCard } from '../../components';
+import { AlbumCard, ArtistCard, TVFocusable, TVSidebar } from '../../components';
+const FocusableCard = memo(({ children, onPress, colors, nextFocusLeft }: any) => (
+    <TVFocusable
+        onPress={onPress}
+        primaryColor={colors.primary}
+        borderRadius={12}
+        borderWidth={4}
+        nextFocusLeft={nextFocusLeft}
+        style={styles.cardWrapper}
+    >
+        {children}
+    </TVFocusable>
+));
 
-// ── Standalone Components (Outside render to avoid focus loss) ──
-
-const TVMenuButton = memo(({
-    id,
-    icon,
-    label,
-    onPress,
-    isFocused,
-    onFocus,
-    colors,
-    hasTVPreferredFocus
-}: any) => {
-    return (
-        <TouchableOpacity
-            focusable={true}
-            accessible={true}
-            accessibilityRole="button"
-            style={[
-                styles.menuButton,
-                isFocused && { backgroundColor: colors.primary }
-            ]}
-            onFocus={() => onFocus(id)}
-            onPress={onPress}
-            hasTVPreferredFocus={hasTVPreferredFocus}
-            activeOpacity={0.7}
-        >
-            <Ionicons name={icon} size={28} color={isFocused ? colors.black : colors.textSecondary} />
-            <Text style={[
-                styles.menuLabel,
-                { color: isFocused ? colors.black : colors.textSecondary, fontWeight: isFocused ? 'bold' : 'normal' }
-            ]}>
-                {label}
-            </Text>
-        </TouchableOpacity>
-    );
-});
-
-const FocusableWrapper = memo(({ children, onPress, colors, scaleTo = 1.05 }: any) => {
-    const [isFocused, setIsFocused] = useState(false);
-    return (
-        <TouchableOpacity
-            focusable={true}
-            accessible={true}
-            accessibilityRole="button"
-            onFocus={() => setIsFocused(true)}
-            onBlur={() => setIsFocused(false)}
-            onPress={onPress}
-            activeOpacity={0.7}
-            style={{
-                marginRight: 20,
-                transform: [{ scale: isFocused ? scaleTo : 1 }],
-                shadowColor: isFocused ? colors.primary : 'transparent',
-                shadowOffset: { width: 0, height: 10 },
-                shadowOpacity: 0.8,
-                shadowRadius: 20,
-                elevation: isFocused ? 10 : 0,
-                borderRadius: 12,
-            }}
-        >
-            {isFocused && (
-                <View style={{
-                    ...StyleSheet.absoluteFillObject,
-                    borderWidth: 4,
-                    borderColor: colors.primary,
-                    borderRadius: 16,
-                    zIndex: 10,
-                    margin: -4
-                }} />
-            )}
-            {children}
-        </TouchableOpacity>
-    );
-});
+const FocusableSongCard = memo(({ song, onPress, colors, nextFocusLeft }: any) => (
+    <TVFocusable
+        onPress={onPress}
+        primaryColor={colors.primary}
+        borderRadius={12}
+        borderWidth={3}
+        nextFocusLeft={nextFocusLeft}
+        solidHighlight
+        style={[styles.songCard, { backgroundColor: colors.surface }]}
+    >
+        <Text style={[styles.songTitle, { color: colors.text }]} numberOfLines={1}>{song.title}</Text>
+        <Text style={[styles.songArtist, { color: colors.textSecondary }]} numberOfLines={1}>{song.artist}</Text>
+    </TVFocusable>
+));
 
 export const TVSearchScreen = ({ navigation }: any) => {
     const [query, setQuery] = useState('');
     const [isSearching, setIsSearching] = useState(false);
     const [searchResults, setSearchResults] = useState<{ artists: any[]; albums: any[]; songs: any[] }>({
-        artists: [],
-        albums: [],
-        songs: []
+        artists: [], albums: [], songs: []
     });
 
     const { currentTheme } = useThemeStore();
@@ -93,11 +44,17 @@ export const TVSearchScreen = ({ navigation }: any) => {
     const { isConfigured } = useConfigStore();
     const colors = currentTheme.colors;
 
-    const [focusedTab, setFocusedTab] = useState('input');
     const inputRef = useRef<TextInput>(null);
+    const homeButtonRef = useRef<any>(null);
+    const [homeNodeHandle, setHomeNodeHandle] = useState<number | undefined>(undefined);
+    const [inputNodeHandle, setInputNodeHandle] = useState<number | undefined>(undefined);
 
-    const handleFocusTab = useCallback((id: string) => {
-        setFocusedTab(id);
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            if (homeButtonRef.current) setHomeNodeHandle(findNodeHandle(homeButtonRef.current) ?? undefined);
+            if (inputRef.current) setInputNodeHandle(findNodeHandle(inputRef.current) ?? undefined);
+        }, 400);
+        return () => clearTimeout(timer);
     }, []);
 
     const handleSearch = useCallback(async () => {
@@ -119,52 +76,11 @@ export const TVSearchScreen = ({ navigation }: any) => {
 
     return (
         <View style={styles.container}>
-            {/* Sidebar */}
-            <View style={[styles.sidebar, { backgroundColor: colors.surface + '90' }]}>
-                <View style={{ marginBottom: 60, alignItems: 'center' }}>
-                    <Ionicons name="musical-notes" size={60} color={colors.primary} />
-                </View>
-                <TVMenuButton
-                    id="home"
-                    icon="home"
-                    label="Inicio"
-                    onPress={() => navigation.navigate('TVHome')}
-                    isFocused={focusedTab === 'home'}
-                    onFocus={handleFocusTab}
-                    colors={colors}
-                />
-                <TVMenuButton
-                    id="search"
-                    icon="search"
-                    label="Buscar"
-                    onPress={() => { }}
-                    isFocused={focusedTab === 'search'}
-                    onFocus={handleFocusTab}
-                    colors={colors}
-                />
-                <TVMenuButton
-                    id="library"
-                    icon="library"
-                    label="Biblioteca"
-                    onPress={() => navigation.navigate('TVLibrary')}
-                    isFocused={focusedTab === 'library'}
-                    onFocus={handleFocusTab}
-                    colors={colors}
-                />
-                <TVMenuButton
-                    id="settings"
-                    icon="color-palette"
-                    label="Temas"
-                    onPress={() => navigation.navigate('TVSettings')}
-                    isFocused={focusedTab === 'settings'}
-                    onFocus={handleFocusTab}
-                    colors={colors}
-                />
-            </View>
+            <TVSidebar homeButtonRef={homeButtonRef} firstContentNodeHandle={inputNodeHandle} />
 
             <View style={styles.mainContent}>
-                <View style={styles.searchHeader}>
-                    <Ionicons name="search" size={32} color={colors.textSecondary} style={{ marginRight: 15 }} />
+                <View style={[styles.searchHeader, { borderBottomColor: 'rgba(255,255,255,0.1)' }]}>
+                    <Ionicons name="search" size={24} color={colors.textSecondary} style={{ marginRight: 10 }} />
                     <TextInput
                         ref={inputRef}
                         style={[styles.searchInput, { color: colors.text }]}
@@ -174,7 +90,6 @@ export const TVSearchScreen = ({ navigation }: any) => {
                         onChangeText={setQuery}
                         onSubmitEditing={handleSearch}
                         returnKeyType="search"
-                        onFocus={() => handleFocusTab('input')}
                     />
                 </View>
 
@@ -182,87 +97,73 @@ export const TVSearchScreen = ({ navigation }: any) => {
                     <Text style={[styles.message, { color: colors.textSecondary }]}>Buscando...</Text>
                 ) : (
                     <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
-                        {/* Songs */}
                         {searchResults.songs.length > 0 && (
                             <>
                                 <Text style={[styles.sectionTitle, { color: colors.text }]}>Canciones</Text>
                                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalRow}>
                                     {searchResults.songs.map((song) => (
-                                        <FocusableWrapper
-                                            key={song.id}
-                                            colors={colors}
+                                        <FocusableSongCard key={song.id} song={song} colors={colors}
                                             onPress={() => playSong(song, searchResults.songs)}
-                                        >
-                                            <View pointerEvents="none" style={[styles.songCard, { backgroundColor: colors.surface }]}>
-                                                <Text style={[styles.songTitle, { color: colors.text }]} numberOfLines={1}>{song.title}</Text>
-                                                <Text style={[styles.songArtist, { color: colors.textSecondary }]} numberOfLines={1}>{song.artist}</Text>
-                                            </View>
-                                        </FocusableWrapper>
+                                            nextFocusLeft={homeNodeHandle} />
                                     ))}
                                 </ScrollView>
                             </>
                         )}
-
-                        {/* Albums */}
                         {searchResults.albums.length > 0 && (
                             <>
                                 <Text style={[styles.sectionTitle, { color: colors.text }]}>Álbumes</Text>
                                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalRow}>
                                     {searchResults.albums.map((album) => (
-                                        <FocusableWrapper
-                                            key={album.id}
-                                            colors={colors}
+                                        <FocusableCard key={album.id} colors={colors}
                                             onPress={() => navigation.navigate('TVAlbumDetail', { albumId: album.id, albumName: album.name })}
-                                        >
+                                            nextFocusLeft={homeNodeHandle}>
                                             <View pointerEvents="none">
-                                                <AlbumCard album={album} size={220} onPress={() => { }} />
+                                                <AlbumCard album={album} size={90} onPress={() => { }} />
                                             </View>
-                                        </FocusableWrapper>
+                                        </FocusableCard>
                                     ))}
                                 </ScrollView>
                             </>
                         )}
-
-                        {/* Artists */}
                         {searchResults.artists.length > 0 && (
                             <>
                                 <Text style={[styles.sectionTitle, { color: colors.text }]}>Artistas</Text>
                                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalRow}>
                                     {searchResults.artists.map((artist) => (
-                                        <FocusableWrapper
-                                            key={artist.id}
-                                            colors={colors}
+                                        <FocusableCard key={artist.id} colors={colors}
                                             onPress={() => navigation.navigate('TVArtistDetail', { artistId: artist.id, artistName: artist.name })}
-                                        >
+                                            nextFocusLeft={homeNodeHandle}>
                                             <View pointerEvents="none">
-                                                <ArtistCard artist={artist} size={180} onPress={() => { }} />
+                                                <ArtistCard artist={artist} size={80} onPress={() => { }} />
                                             </View>
-                                        </FocusableWrapper>
+                                        </FocusableCard>
                                     ))}
                                 </ScrollView>
                             </>
                         )}
-
                         <View style={{ height: 100 }} />
                     </ScrollView>
                 )}
             </View>
         </View>
     );
-}
+};
 
 const styles = StyleSheet.create({
-    container: { flex: 1, flexDirection: 'row' },
-    sidebar: { width: 250, paddingTop: 60, paddingHorizontal: 20 },
-    menuButton: { flexDirection: 'row', alignItems: 'center', paddingVertical: 18, paddingHorizontal: 20, borderRadius: 12, marginBottom: 15 },
-    menuLabel: { fontSize: 20, marginLeft: 15 },
-    mainContent: { flex: 1, padding: 50 },
-    searchHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 40, borderBottomWidth: 2, borderBottomColor: 'rgba(255,255,255,0.1)', paddingBottom: 15 },
-    searchInput: { flex: 1, fontSize: 32, fontWeight: 'bold' },
-    message: { fontSize: 24, marginTop: 40, textAlign: 'center' },
-    sectionTitle: { fontSize: 28, fontWeight: 'bold', marginBottom: 25, marginTop: 20 },
-    horizontalRow: { marginBottom: 50, paddingBottom: 25, paddingTop: 10, paddingLeft: 4 },
-    songCard: { width: 300, padding: 20, borderRadius: 12, justifyContent: 'center' },
-    songTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 8 },
-    songArtist: { fontSize: 16 }
+    container: { flex: 1, flexDirection: 'row', padding: 27, overflow: 'hidden' },
+    mainContent: { flex: 1, padding: 30, paddingLeft: 40 },
+    searchHeader: {
+        flexDirection: 'row', alignItems: 'center',
+        marginBottom: 20, borderBottomWidth: 2, paddingBottom: 10,
+    },
+    searchInput: { flex: 1, fontSize: 18, fontWeight: 'bold' },
+    message: { fontSize: 18, marginTop: 40, textAlign: 'center' },
+    sectionTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 15, marginTop: 10 },
+    horizontalRow: { marginBottom: 30, paddingBottom: 15, paddingTop: 5, paddingLeft: 4 },
+    cardWrapper: { marginRight: 15, borderRadius: 12 },
+    songCard: { width: 160, padding: 12, borderRadius: 12, justifyContent: 'center', marginRight: 15 },
+    songTitle: { fontSize: 14, fontWeight: 'bold', marginBottom: 4 },
+    songArtist: { fontSize: 12 },
 });
+
+export default TVSearchScreen;

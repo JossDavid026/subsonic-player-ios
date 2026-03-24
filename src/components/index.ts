@@ -18,3 +18,5 @@ export { VinylDisc } from './VinylDisc';
 export { AlarmRingingScreen } from './AlarmRingingScreen';
 export { LocalMetadataEditModal } from './LocalMetadataEditModal';
 export type { EditTarget } from './LocalMetadataEditModal';
+export { TVFocusable } from './TVFocusable';
+export { TVSidebar } from './TVSidebar';

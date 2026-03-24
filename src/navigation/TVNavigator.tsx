@@ -12,6 +12,7 @@ import { TVSearchScreen } from '../screens/tv/TVSearchScreen';
 import { TVConnectScreen } from '../screens/tv/TVConnectScreen';
 import { TVAlbumDetailScreen } from '../screens/tv/TVAlbumDetailScreen';
 import { TVArtistDetailScreen } from '../screens/tv/TVArtistDetailScreen';
+import { TVPlaylistDetailScreen } from '../screens/tv/TVPlaylistDetailScreen';
 import { TVLibraryScreen } from '../screens/tv/TVLibraryScreen';
 import { TVSettingsScreen } from '../screens/tv/TVSettingsScreen';
 
@@ -48,6 +49,7 @@ export const TVNavigator: React.FC = () => {
                     <Stack.Screen name="TVLibrary" component={TVLibraryScreen} />
                     <Stack.Screen name="TVAlbumDetail" component={TVAlbumDetailScreen} />
                     <Stack.Screen name="TVArtistDetail" component={TVArtistDetailScreen} />
+                    <Stack.Screen name="TVPlaylistDetail" component={TVPlaylistDetailScreen} />
                     <Stack.Screen name="TVSettings" component={TVSettingsScreen} />
                 </>
             ) : (
@@ -66,7 +68,11 @@ export const TVNavigator: React.FC = () => {
                     </View>
                 ) : currentTheme.flags?.useBackgroundImage ? (
                     <ImageBackground
-                        source={require('../../assets/fondo.jpg')}
+                        source={
+                            currentTheme.flags.backgroundImageName === 'spicetify-cat'
+                                ? require('../../assets/SpicetifyCat/assets/Purple/background.png')
+                                : require('../../assets/fondo.jpg')
+                        }
                         style={styles.container}
                         resizeMode="cover"
                     >

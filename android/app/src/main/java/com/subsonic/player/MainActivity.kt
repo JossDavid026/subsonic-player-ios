@@ -115,4 +115,29 @@ class MainActivity : ReactActivity() {
       // because it's doing more than [Activity.moveTaskToBack] in fact.
       super.invokeDefaultOnBackPressed()
   }
+  /**
+   * Android TV focus support.
+   *
+   * Ensures that when the window gains focus (e.g., after app launch or
+   * returning from another activity), the root DecorView is set up to
+   * properly dispatch focus to descendant React Native views.
+   *
+   * On some Android TV devices, the underlying view hierarchy does not
+   * automatically request focus for React Native's views, leaving the
+   * D-pad navigation seemingly non-functional (no onFocus/onBlur callbacks
+   * fire in JS). This override explicitly requests focus on the root
+   * container to kick-start the native focus chain.
+   */
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+      super.onWindowFocusChanged(hasFocus)
+      if (hasFocus) {
+          // Request focus on the root view so D-pad focus traversal
+          // starts correctly in the React Native view hierarchy
+          window.decorView.findViewById<android.view.View>(android.R.id.content)?.let { rootView ->
+              if (!rootView.hasFocus()) {
+                  rootView.requestFocus()
+              }
+          }
+      }
+  }
 }

@@ -1,19 +1,39 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, NativeModules, NativeEventEmitter, TextInput, ActivityIndicator, Alert, TouchableOpacity } from 'react-native';
+import React, { useEffect, useState, useRef } from 'react';
+import { View, Text, StyleSheet, NativeModules, NativeEventEmitter, TextInput, ActivityIndicator, Alert } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { useConfigStore, useThemeStore } from '../../store';
-import { AnimatedBackground } from '../../components';
+import { AnimatedBackground, TVFocusable } from '../../components';
 import { Ionicons } from '@expo/vector-icons';
 import type { ServerConfig } from '../../types';
 
 const { TvAuthModule } = NativeModules;
 const authEventEmitter = new NativeEventEmitter(TvAuthModule);
 
+const FocusableTextInput = (props: any) => {
+    const [isFocused, setIsFocused] = useState(false);
+    return (
+        <TextInput
+            {...props}
+            onFocus={(e) => { setIsFocused(true); props.onFocus?.(e); }}
+            onBlur={(e) => { setIsFocused(false); props.onBlur?.(e); }}
+            style={[
+                props.style,
+                {
+                    borderWidth: 2,
+                    borderColor: isFocused ? props.colors.primary : 'transparent',
+                    transform: [{ scale: isFocused ? 1.05 : 1 }],
+                    elevation: isFocused ? 10 : 0,
+                }
+            ]}
+            placeholderTextColor={props.colors.textSecondary}
+        />
+    );
+};
+
 export const TVConnectScreen = ({ navigation }: any) => {
     const { currentTheme } = useThemeStore();
-    const { saveConfig, testConnection, isLoading } = useConfigStore();
+    const { saveConfig, isLoading } = useConfigStore();
     const [ipAddress, setIpAddress] = useState<string>('');
-    const [isManualLogin, setIsManualLogin] = useState(false);
 
     // Manual Login State
     const [url, setUrl] = useState('');
@@ -83,113 +103,89 @@ export const TVConnectScreen = ({ navigation }: any) => {
         }
     };
 
-    const FocusableWrapper = ({ children, onPress }: any) => {
-        const [isFocused, setIsFocused] = useState(false);
-        return (
-            <TouchableOpacity
-                onFocus={() => setIsFocused(true)}
-                onBlur={() => setIsFocused(false)}
-                onPress={onPress}
-                activeOpacity={0.8}
-            >
-                {typeof children === 'function' ? children({ isFocused }) : children}
-            </TouchableOpacity>
-        );
-    };
-
     const qrValue = JSON.stringify({ ip: ipAddress, port: 4533, action: 'subsonic_tv_auth' });
 
     return (
         <View style={styles.container}>
             <AnimatedBackground topColor={colors.background} bottomColor={colors.surface} starColor={colors.primary} />
             <View style={[styles.card, { backgroundColor: colors.surface + 'E6' }]}>
-                {isManualLogin ? (
-                    <View style={styles.formContainer}>
-                        <Ionicons name="server-outline" size={60} color={colors.primary} style={{ marginBottom: 10, alignSelf: 'center' }} />
-                        <Text style={[styles.title, { color: colors.text }]}>Inicio Manual</Text>
+                
+                {/* Left Side: QR Code */}
+                <View style={styles.leftColumn}>
+                    <Ionicons name="tv-outline" size={60} color={colors.primary} style={{ marginBottom: 10, alignSelf: 'center' }} />
+                    <Text style={[styles.title, { color: colors.text }]}>Vincular Televisión</Text>
+                    <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+                        Abre Subsonic Player en el celular.
+                        Ve a Configuración ➔ Dispositivos y escanea el código.
+                    </Text>
 
-                        <TextInput
+                    <View style={[styles.qrWrapper, { backgroundColor: '#fff', padding: 16 }]}>
+                        {ipAddress ? (
+                            <QRCode value={qrValue} size={150} />
+                        ) : (
+                            <Text style={{ color: '#000' }}>Cargando QR...</Text>
+                        )}
+                    </View>
+
+                    {ipAddress && (
+                        <Text style={[styles.ipText, { color: colors.textSecondary }]}>
+                            Esperando conexión {ipAddress}:4533
+                        </Text>
+                    )}
+                </View>
+
+                {/* Vertical Divider */}
+                <View style={[styles.divider, { backgroundColor: colors.textSecondary + '40' }]} />
+
+                {/* Right Side: Manual Form */}
+                <View style={styles.rightColumn}>
+                    <Ionicons name="server-outline" size={50} color={colors.primary} style={{ marginBottom: 10, alignSelf: 'center' }} />
+                    <Text style={[styles.title, { color: colors.text }]}>Inicio Manual</Text>
+
+                    <View style={styles.formContainer}>
+                        <FocusableTextInput
+                            colors={colors}
                             style={[styles.input, { backgroundColor: colors.background, color: colors.text }]}
                             value={url}
                             onChangeText={setUrl}
                             placeholder="URL del Servidor (Ej: https://...)"
-                            placeholderTextColor={colors.textSecondary}
                             keyboardType="url"
                             autoCapitalize="none"
                         />
-                        <TextInput
+                        <FocusableTextInput
+                            colors={colors}
                             style={[styles.input, { backgroundColor: colors.background, color: colors.text }]}
                             value={username}
                             onChangeText={setUsername}
                             placeholder="Usuario"
-                            placeholderTextColor={colors.textSecondary}
                             autoCapitalize="none"
                         />
-                        <TextInput
+                        <FocusableTextInput
+                            colors={colors}
                             style={[styles.input, { backgroundColor: colors.background, color: colors.text }]}
                             value={password}
                             onChangeText={setPassword}
                             placeholder="Contraseña"
-                            placeholderTextColor={colors.textSecondary}
                             secureTextEntry={true}
                         />
 
-                        <FocusableWrapper onPress={handleManualSave}>
-                            {({ isFocused }: { isFocused: boolean }) => (
-                                <View style={[styles.loginButton, isFocused && styles.buttonFocused, { backgroundColor: colors.primary }]}>
-                                    {isLoading ? (
-                                        <ActivityIndicator color="#000" />
-                                    ) : (
-                                        <Text style={styles.buttonText}>Conectar</Text>
-                                    )}
-                                </View>
-                            )}
-                        </FocusableWrapper>
-
-                        <FocusableWrapper onPress={() => setIsManualLogin(false)}>
-                            {({ isFocused }: { isFocused: boolean }) => (
-                                <View style={[styles.switchButton, isFocused && styles.buttonFocused, { borderColor: colors.primary }]}>
-                                    <Text style={[styles.switchButtonText, { color: colors.primary }]}>Usar Código QR</Text>
-                                </View>
-                            )}
-                        </FocusableWrapper>
-                    </View>
-                ) : (
-                    <View style={styles.qrContentContainer}>
-                        <Ionicons name="tv-outline" size={80} color={colors.primary} style={{ marginBottom: 20, alignSelf: 'center' }} />
-                        <Text style={[styles.title, { color: colors.text }]}>Vincular Televisión</Text>
-
-                        <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                            Para iniciar sesión rápido, abre Subsonic Player en tu celular.{'\n'}
-                            Ve a Configuración ➔ Dispositivos y escanea este código.
-                        </Text>
-
-                        <View style={[styles.qrWrapper, { backgroundColor: '#fff', padding: 20 }]}>
-                            {ipAddress ? (
-                                <QRCode
-                                    value={qrValue}
-                                    size={200}
-                                />
+                        <TVFocusable
+                            onPress={handleManualSave}
+                            primaryColor={colors.primary}
+                            focusScale={1.1}
+                            borderRadius={8}
+                            borderWidth={3}
+                            style={[styles.loginButton, { backgroundColor: colors.primary }]}
+                        >
+                            {isLoading ? (
+                                <ActivityIndicator color="#000" />
                             ) : (
-                                <Text style={{ color: '#000' }}>Cargando QR...</Text>
+                                <Text style={styles.buttonText}>Conectar</Text>
                             )}
-                        </View>
-
-                        {ipAddress && (
-                            <Text style={[styles.ipText, { color: colors.textSecondary }]}>
-                                Esperando conexión {ipAddress}:4533
-                            </Text>
-                        )}
-
-                        <FocusableWrapper onPress={() => setIsManualLogin(true)}>
-                            {({ isFocused }: { isFocused: boolean }) => (
-                                <View style={[styles.switchButton, isFocused && styles.buttonFocused, { borderColor: colors.primary, marginTop: 40 }]}>
-                                    <Text style={[styles.switchButtonText, { color: colors.primary }]}>Ingresar datos manualmente</Text>
-                                </View>
-                            )}
-                        </FocusableWrapper>
+                        </TVFocusable>
                     </View>
-                )}
+                </View>
+
             </View>
         </View>
     );
@@ -202,77 +198,80 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
     card: {
-        padding: 50,
+        flexDirection: 'row',
+        padding: 40,
         borderRadius: 24,
         alignItems: 'center',
-        maxWidth: 600,
+        maxWidth: 900,
+        height: 500,
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 20 },
         shadowOpacity: 0.5,
         shadowRadius: 30,
         elevation: 10,
     },
+    leftColumn: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingRight: 20,
+    },
+    rightColumn: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingLeft: 20,
+    },
+    divider: {
+        width: 2,
+        height: '90%',
+        marginHorizontal: 10,
+        borderRadius: 1,
+    },
     title: {
-        fontSize: 36,
+        fontSize: 26,
         fontWeight: 'bold',
-        marginBottom: 10,
+        marginBottom: 8,
         textAlign: 'center',
     },
     subtitle: {
-        fontSize: 18,
+        fontSize: 14,
         textAlign: 'center',
-        marginBottom: 40,
-        lineHeight: 28,
-    },
-    qrContentContainer: {
-        alignItems: 'center',
+        marginBottom: 16,
+        lineHeight: 20,
     },
     qrWrapper: {
         borderRadius: 16,
-        marginBottom: 30,
+        marginBottom: 10,
     },
     ipText: {
-        fontSize: 16,
+        fontSize: 14,
         textAlign: 'center',
     },
     formContainer: {
         width: '100%',
+        paddingHorizontal: 10,
     },
     input: {
         width: '100%',
-        padding: 16,
+        padding: 12,
         borderRadius: 8,
-        fontSize: 18,
-        marginBottom: 16,
+        fontSize: 16,
+        marginBottom: 10,
     },
     loginButton: {
-        padding: 16,
+        padding: 12,
         borderRadius: 8,
         alignItems: 'center',
+        justifyContent: 'center',
         marginTop: 10,
+        width: '100%',
     },
     buttonText: {
         color: '#000',
         fontSize: 18,
         fontWeight: 'bold',
     },
-    switchButton: {
-        padding: 16,
-        borderRadius: 8,
-        alignItems: 'center',
-        marginTop: 20,
-        borderWidth: 2,
-    },
-    switchButtonText: {
-        fontSize: 18,
-        fontWeight: 'bold',
-    },
-    buttonFocused: {
-        transform: [{ scale: 1.05 }],
-        elevation: 10,
-        shadowColor: '#fff',
-        shadowOffset: { width: 0, height: 0 },
-        shadowOpacity: 0.5,
-        shadowRadius: 10,
-    }
 });
+
+export default TVConnectScreen;
