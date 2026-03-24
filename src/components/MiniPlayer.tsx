@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Dimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePlayerStore, useThemeStore } from '../store';
 import { useSleepTimerStore } from '../store/sleepTimerStore';
 import { AlbumArt } from './AlbumArt';
@@ -16,6 +17,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ onPress }) => {
   const { player, togglePlay, playNext } = usePlayerStore();
   const { currentTheme } = useThemeStore();
   const sleepTimerActive = useSleepTimerStore((s) => s.isActive);
+  const insets = useSafeAreaInsets();
   const { currentSong, isPlaying } = player;
 
   if (!currentSong) {
@@ -24,7 +26,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ onPress }) => {
 
   return (
     <TouchableOpacity
-      style={[styles.container, { backgroundColor: currentTheme.colors.surface, borderTopColor: currentTheme.colors.background }]}
+      style={[styles.container, { backgroundColor: currentTheme.colors.surface, borderTopColor: currentTheme.colors.background, paddingBottom: insets.bottom }]}
       onPress={onPress}
       activeOpacity={0.9}
     >

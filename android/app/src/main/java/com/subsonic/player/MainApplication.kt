@@ -20,6 +20,7 @@ import com.subsonic.player.sleeptimer.SleepTimerPackage
 import com.subsonic.player.alarm.AlarmPackage
 import com.subsonic.player.widget.WidgetPackage
 import com.subsonic.player.tv.TvPackage
+import com.subsonic.player.metadata.MusicMetadataPackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -34,6 +35,7 @@ class MainApplication : Application(), ReactApplication {
               add(AlarmPackage())
               add(WidgetPackage())
               add(TvPackage())
+              add(MusicMetadataPackage())
             }
 
           override fun getJSMainModuleName(): String = ".expo/.virtual-metro-entry"

@@ -26,6 +26,7 @@ import { SleepTimerModal } from './SleepTimerModal';
 import { useIsTablet } from '../hooks/useIsTablet';
 import { useLandscape } from '../hooks/useLandscape';
 import { subsonicApi } from '../api/subsonic';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Song } from '../types';
 
 interface FullPlayerProps {
@@ -92,6 +93,8 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
   const artSize = isLandscapeMode ? screenHeight - 10 : Math.min(screenWidth, screenHeight) * 0.55;
   const isStarred = !!currentSong.starred;
   const primaryColor = currentTheme.colors.primary;
+  const insets = useSafeAreaInsets();
+  const safeBottom = Math.max(insets.bottom, 16);
 
   const scheduleHide = useCallback(() => {
     if (isLandscapeMode) return; // In landscape split view, controls don't hide
@@ -349,7 +352,7 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
             />
           </View>
 
-          <View style={immersiveStyles.songInfoMinimal}>
+          <View style={[immersiveStyles.songInfoMinimal, { bottom: safeBottom + 8 }]}>
             <Text style={immersiveStyles.songTitleMinimal} numberOfLines={1}>{currentSong.title}</Text>
             <Text style={immersiveStyles.songArtistMinimal} numberOfLines={1}>{currentSong.artist}</Text>
           </View>
@@ -397,7 +400,7 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
                 </TouchableOpacity>
               </View>
 
-              <View style={immersiveStyles.bottomSection}>
+              <View style={[immersiveStyles.bottomSection, { paddingBottom: safeBottom + 16 }]}>
                 {renderPlaybackControls()}
               </View>
             </RNAnimated.View>
@@ -477,7 +480,6 @@ const immersiveStyles = StyleSheet.create({
   },
   bottomSection: {
     paddingHorizontal: 24,
-    paddingBottom: 40,
   },
   songInfoOverlay: {
     alignItems: 'center',
@@ -656,6 +658,8 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
   const sleepTimerActive = useSleepTimerStore((s) => s.isActive);
   const { isTablet, screenWidth } = useIsTablet();
   const { isLandscape, screenWidth: lsWidth, screenHeight: lsHeight } = useLandscape();
+  const insets = useSafeAreaInsets();
+  const bottomPadding = Math.max(insets.bottom, 16);
   const artSize = isTablet ? screenWidth * 0.35 : screenWidth * 0.75;
 
   const handleSeek = useCallback(async (value: number) => {
@@ -844,7 +848,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
                 )}
               </TouchableOpacity>
             </View>
-            <View style={styles.volumeContainer}>
+            <View style={[styles.volumeContainer, { paddingBottom: bottomPadding + 8 }]}>
               <Ionicons name="volume-low" size={20} color={currentTheme.colors.textSecondary} />
               <CustomSlider style={styles.volumeSlider} minimumValue={0} maximumValue={1} value={volume} onValueChange={setVolume} minimumTrackTintColor={currentTheme.colors.text} maximumTrackTintColor={currentTheme.colors.surface} thumbTintColor={currentTheme.colors.text} />
               <Ionicons name="volume-high" size={20} color={currentTheme.colors.textSecondary} />
@@ -908,7 +912,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
             </TouchableOpacity>
           </View>
 
-          <View style={styles.volumeContainer}>
+          <View style={[styles.volumeContainer, { paddingBottom: bottomPadding + 8 }]}>
             <Ionicons name="volume-low" size={20} color={currentTheme.colors.textSecondary} />
             <CustomSlider style={styles.volumeSlider} minimumValue={0} maximumValue={1} value={volume} onValueChange={setVolume} minimumTrackTintColor={currentTheme.colors.text} maximumTrackTintColor={currentTheme.colors.surface} thumbTintColor={currentTheme.colors.text} />
             <Ionicons name="volume-high" size={20} color={currentTheme.colors.textSecondary} />
@@ -1032,7 +1036,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 32,
-    paddingBottom: 40,
   },
   volumeSlider: {
     flex: 1,

@@ -1,5 +1,6 @@
 import TrackPlayer, { Event } from 'react-native-track-player';
 import { checkSleepTimerExpiry } from '../store/sleepTimerStore';
+import { usePlayerStore } from '../store/playerStore';
 
 /**
  * Playback service registered with TrackPlayer.
@@ -27,7 +28,11 @@ export async function PlaybackService() {
     });
 
     TrackPlayer.addEventListener(Event.RemotePrevious, () => {
-        TrackPlayer.skipToPrevious();
+        // Use custom playPrevious logic from playerStore:
+        // - First press: restart current song from beginning
+        // - Second consecutive press (within 1 second): go to previous song
+        // - If within first 10 seconds: go to previous song
+        usePlayerStore.getState().playPrevious();
     });
 
     TrackPlayer.addEventListener(Event.RemoteSeek, (event) => {

@@ -6,17 +6,58 @@ import { CacheManager } from '../services/CacheManager';
 
 interface AlbumArtProps {
   coverArtId?: string;
+  /** Explicit local URI override — takes priority over coverArtId */
+  localUri?: string | null;
   size?: number;
   borderRadius?: number;
   iconSize?: number;
+  /** Icon to show when no image is available */
+  placeholderIcon?: string;
+}
+
+/**
+ * Returns true if the given string looks like a local file/content URI
+ * rather than a Subsonic cover art ID.
+ */
+function isLocalUri(value: string): boolean {
+  return (
+    value.startsWith('file://') ||
+    value.startsWith('content://') ||
+    value.startsWith('/') ||
+    value.startsWith('ph://')
+  );
 }
 
 export const AlbumArt: React.FC<AlbumArtProps> = ({
   coverArtId,
+  localUri,
   size = 150,
   borderRadius = 8,
   iconSize = 50,
+  placeholderIcon = 'musical-note',
 }) => {
+  // Explicit localUri prop takes highest priority
+  if (localUri) {
+    return (
+      <Image
+        source={{ uri: localUri }}
+        style={{ width: size, height: size, borderRadius }}
+        resizeMode="cover"
+      />
+    );
+  }
+
+  // If coverArtId is actually a local URI (set by metadata override), render directly
+  if (coverArtId && isLocalUri(coverArtId)) {
+    return (
+      <Image
+        source={{ uri: coverArtId }}
+        style={{ width: size, height: size, borderRadius }}
+        resizeMode="cover"
+      />
+    );
+  }
+
   const remoteUrl = subsonicApi.getCoverArtUrl(coverArtId, size * 2);
   // Use cached cover art if available (offline support), fall back to remote
   const imageUrl = CacheManager.getCoverArtUri(coverArtId, remoteUrl);
@@ -33,7 +74,7 @@ export const AlbumArt: React.FC<AlbumArtProps> = ({
           },
         ]}
       >
-        <Ionicons name="musical-note" size={iconSize} color="#b3b3b3" />
+        <Ionicons name={placeholderIcon as any} size={iconSize} color="#b3b3b3" />
       </View>
     );
   }

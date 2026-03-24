@@ -11,6 +11,7 @@ import {
   Switch,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { StorageAccessFramework } from 'expo-file-system/legacy';
 import { useConfigStore, useThemeStore } from '../store';
 import type { ServerConfig } from '../types';
 
@@ -19,7 +20,7 @@ interface ServerConfigScreenProps {
 }
 
 export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigation }) => {
-  const { serverConfig, saveConfig, testConnection, isLoading, error, clearConfig } = useConfigStore();
+  const { serverConfig, appMode, localLibraryPath, saveConfig, testConnection, isLoading, error, clearConfig, setAppMode, setLocalLibraryPath } = useConfigStore();
   const { currentTheme } = useThemeStore();
 
   const [url, setUrl] = useState(serverConfig?.url || '');
@@ -35,6 +36,19 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
     // Remove /rest suffix if user included it — the API client adds it automatically
     serverUrl = serverUrl.replace(/\/rest\/?$/, '');
     return serverUrl;
+  };
+
+  const handlePickLocalFolder = async () => {
+    try {
+      const permissions = await StorageAccessFramework.requestDirectoryPermissionsAsync();
+      if (permissions.granted) {
+        setLocalLibraryPath(permissions.directoryUri);
+        Alert.alert('Éxito', 'Permisos concedidos y carpeta guardada correctamente.');
+      }
+    } catch (e) {
+      console.error('Directory permissions error', e);
+      Alert.alert('Error', 'No se pudo acceder a la carpeta.');
+    }
   };
 
   const handleSave = async () => {
@@ -109,14 +123,75 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
   return (
     <ScrollView style={[styles.container, { backgroundColor: currentTheme.colors.background }]}>
       <View style={styles.header}>
-        <Text style={[styles.title, { color: currentTheme.colors.text }]}>Configuración del Servidor</Text>
+        <Text style={[styles.title, { color: currentTheme.colors.text }]}>
+          {appMode === 'local' ? 'Modo Local' : 'Configuración del Servidor'}
+        </Text>
         <Text style={[styles.subtitle, { color: currentTheme.colors.textSecondary }]}>
-          Conecta tu servidor Subsonic (Navidrome, Airsonic, etc.)
+          {appMode === 'local' 
+            ? 'Estás usando la aplicación solo con tu música descargada.' 
+            : 'Conecta tu servidor Subsonic (Navidrome, Airsonic, etc.)'}
         </Text>
       </View>
 
       <View style={styles.form}>
-        <View style={styles.inputGroup}>
+        {/* Toggle Mode Button at the top */}
+        <View style={styles.modeSwitchContainer}>
+          <TouchableOpacity
+            style={[styles.button, { backgroundColor: currentTheme.colors.surface, marginBottom: 24, padding: 12 }]}
+            onPress={() => {
+              const newMode = appMode === 'local' ? 'cloud' : 'local';
+              setAppMode(newMode);
+              if (newMode === 'local') {
+                navigation?.goBack();
+              }
+            }}
+          >
+            <Ionicons name={appMode === 'local' ? 'cloud-outline' : 'folder-outline'} size={20} color={currentTheme.colors.text} />
+            <Text style={[styles.buttonText, { color: currentTheme.colors.text }]}>
+              {appMode === 'local' ? 'Cambiar a Servidor Subsonic' : 'Cambiar a Modo Local (Sin servidor)'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {appMode === 'local' && (
+          <View style={[styles.localContainer, { backgroundColor: currentTheme.colors.surface }]}>
+            <Text style={[styles.label, { color: currentTheme.colors.text }]}>Carpeta de Música Local</Text>
+            <Text style={[styles.hint, { color: currentTheme.colors.textSecondary, marginBottom: 16 }]}>
+              Selecciona la carpeta donde tienes guardada tu música para que la aplicación tenga permisos de lectura y pueda escanearla.
+            </Text>
+            
+            <View style={styles.localPathContainer}>
+              <Ionicons name="folder-open" size={24} color={currentTheme.colors.primary} />
+              <Text style={[styles.localPathText, { color: localLibraryPath ? currentTheme.colors.text : currentTheme.colors.textSecondary }]} numberOfLines={2}>
+                {localLibraryPath ? decodeURIComponent(localLibraryPath) : 'Ninguna carpeta seleccionada'}
+              </Text>
+            </View>
+
+            <TouchableOpacity
+              style={[styles.button, { backgroundColor: currentTheme.colors.primary, marginTop: 16 }]}
+              onPress={handlePickLocalFolder}
+            >
+              <Ionicons name="folder-outline" size={20} color={currentTheme.colors.black} />
+              <Text style={[styles.buttonText, { color: currentTheme.colors.black }]}>
+                Seleccionar Carpeta
+              </Text>
+            </TouchableOpacity>
+
+            {localLibraryPath && (
+              <TouchableOpacity
+                style={[styles.button, styles.clearButton, { marginTop: 16 }]}
+                onPress={() => setLocalLibraryPath(null)}
+              >
+                <Ionicons name="trash" size={20} color="#ff4444" />
+                <Text style={[styles.buttonText, styles.clearButtonText]}>Borrar Carpeta</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {appMode !== 'local' && (
+          <>
+            <View style={styles.inputGroup}>
           <Text style={styles.label}>URL del Servidor</Text>
           <TextInput
             style={styles.input}
@@ -259,6 +334,8 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
           <Text style={styles.infoText}>• Gonic</Text>
           <Text style={styles.infoText}>• Ampache (con API Subsonic)</Text>
         </View>
+        </>
+        )}
       </View>
     </ScrollView>
   );
@@ -287,8 +364,28 @@ const styles = StyleSheet.create({
     padding: 24,
     paddingTop: 0,
   },
+  modeSwitchContainer: {
+    width: '100%',
+  },
   inputGroup: {
     marginBottom: 20,
+  },
+  localContainer: {
+    padding: 20,
+    borderRadius: 8,
+    marginBottom: 24,
+  },
+  localPathContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.2)',
+    padding: 12,
+    borderRadius: 8,
+    gap: 12,
+  },
+  localPathText: {
+    flex: 1,
+    fontSize: 14,
   },
   label: {
     color: '#ffffff',

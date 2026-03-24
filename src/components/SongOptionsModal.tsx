@@ -2,8 +2,10 @@ import React from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { usePlayerStore, useDownloadStore } from '../store';
+import { useModalStore } from '../store/modalStore';
 import type { Song } from '../types';
 import { AlbumArt } from './AlbumArt';
+import { useLocalMetadataStore } from '../store/localMetadataStore';
 
 interface Props {
     visible: boolean;
@@ -12,15 +14,23 @@ interface Props {
     onAddToPlaylist: () => void;
 }
 
+const isLocalSong = (song: Song) => song.id.startsWith('local-');
+
 export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, onClose, onAddToPlaylist }) => {
     const addToQueue = usePlayerStore(state => state.addToQueue);
     const player = usePlayerStore(state => state.player);
     const { downloadSong, removeDownload, isDownloaded, currentDownload } = useDownloadStore();
+    const setEditMetadataTarget = useModalStore(state => state.setEditMetadataTarget);
+    const songCoverArtUri = useLocalMetadataStore(state => song ? state.getSongCoverArtUri(song.id) : undefined);
 
     if (!song) return null;
 
     const songIsDownloaded = isDownloaded(song.id);
     const isCurrentlyDownloading = currentDownload?.songId === song.id;
+    const isLocal = isLocalSong(song);
+
+    // Effective cover art: local override URI takes priority
+    const effectiveCoverArtUri = songCoverArtUri || undefined;
 
     const handlePlayNext = () => {
         usePlayerStore.getState().addNext(song);
@@ -42,6 +52,11 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
         onClose();
     };
 
+    const handleEditMetadata = () => {
+        onClose();
+        setEditMetadataTarget({ type: 'song', item: song });
+    };
+
     return (
         <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
             <TouchableWithoutFeedback onPress={onClose}>
@@ -49,7 +64,13 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
                     <TouchableWithoutFeedback>
                         <View style={styles.container}>
                             <View style={styles.header}>
-                                <AlbumArt coverArtId={song.coverArt} size={48} borderRadius={4} iconSize={24} />
+                                <AlbumArt
+                                    coverArtId={song.coverArt}
+                                    localUri={effectiveCoverArtUri}
+                                    size={48}
+                                    borderRadius={4}
+                                    iconSize={24}
+                                />
                                 <View style={styles.headerInfo}>
                                     <Text style={styles.title} numberOfLines={1}>{song.title}</Text>
                                     <Text style={styles.artist} numberOfLines={1}>{song.artist}</Text>
@@ -74,29 +95,39 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
                                 <Text style={styles.optionText}>Añadir a playlist</Text>
                             </TouchableOpacity>
 
+                            {/* Edit metadata — only for local songs */}
+                            {isLocal && (
+                                <TouchableOpacity style={styles.option} onPress={handleEditMetadata}>
+                                    <Ionicons name="pencil-outline" size={24} color="#b3b3b3" />
+                                    <Text style={styles.optionText}>Editar metadatos</Text>
+                                </TouchableOpacity>
+                            )}
+
                             {songIsDownloaded ? (
                                 <TouchableOpacity style={styles.option} onPress={handleRemoveDownload}>
                                     <Ionicons name="trash-outline" size={24} color="#ff6b6b" />
                                     <Text style={[styles.optionText, { color: '#ff6b6b' }]}>Eliminar descarga</Text>
                                 </TouchableOpacity>
                             ) : (
-                                <TouchableOpacity
-                                    style={styles.option}
-                                    onPress={handleDownload}
-                                    disabled={isCurrentlyDownloading}
-                                >
-                                    {isCurrentlyDownloading ? (
-                                        <>
-                                            <ActivityIndicator size={24} color="#1DB954" />
-                                            <Text style={[styles.optionText, { color: '#1DB954' }]}>Descargando...</Text>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Ionicons name="download-outline" size={24} color="#b3b3b3" />
-                                            <Text style={styles.optionText}>Descargar</Text>
-                                        </>
-                                    )}
-                                </TouchableOpacity>
+                                !isLocal && (
+                                    <TouchableOpacity
+                                        style={styles.option}
+                                        onPress={handleDownload}
+                                        disabled={isCurrentlyDownloading}
+                                    >
+                                        {isCurrentlyDownloading ? (
+                                            <>
+                                                <ActivityIndicator size={24} color="#1DB954" />
+                                                <Text style={[styles.optionText, { color: '#1DB954' }]}>Descargando...</Text>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Ionicons name="download-outline" size={24} color="#b3b3b3" />
+                                                <Text style={styles.optionText}>Descargar</Text>
+                                            </>
+                                        )}
+                                    </TouchableOpacity>
+                                )
                             )}
                         </View>
                     </TouchableWithoutFeedback>

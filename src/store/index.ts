@@ -15,3 +15,7 @@ export { useModalStore } from './modalStore';
 export { useSleepTimerStore } from './sleepTimerStore';
 export * from './alarmStore';
 export { useNetworkStore } from './networkStore';
+export { useLocalMetadataStore } from './localMetadataStore';
+export type { SongMetadataOverride, AlbumMetadataOverride, ArtistMetadataOverride } from './localMetadataStore';
+export { useLocalPlaylistStore } from './localPlaylistStore';
+export type { LocalPlaylist } from './localPlaylistStore';

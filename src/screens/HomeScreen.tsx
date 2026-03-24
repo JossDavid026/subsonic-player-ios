@@ -33,10 +33,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     fetchArtists,
     fetchPlaylists,
     customPlaylistImages,
+    localSongs,
+    scanLocalLibrary,
   } = useLibraryStore();
   const { playSong } = usePlayerStore();
 
-  const { isConfigured } = useConfigStore();
+  const { isConfigured, appMode, setAppMode, localLibraryPath } = useConfigStore();
   const [refreshing, setRefreshing] = React.useState(false);
   const [frequentAlbums, setFrequentAlbums] = useState<Album[]>([]);
   const { currentTheme } = useThemeStore();
@@ -69,8 +71,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
   // Derived offline data
   const offlineSongs = useMemo(() => {
+    if (appMode === 'local') return localSongs;
     return Object.values(downloadedSongs).map(d => d.song);
-  }, [downloadedSongs]);
+  }, [downloadedSongs, appMode, localSongs]);
 
   const offlinePlaylistsWithSongs = useMemo(() => {
     if (!downloadedPlaylists) return [];
@@ -89,10 +92,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   }, [downloadedPlaylists, downloadedSongs]);
 
   useEffect(() => {
-    if (isConfigured && !isOffline) {
+    if (isConfigured && !isOffline && appMode === 'cloud') {
       loadData();
     }
-  }, [isConfigured, isOffline]);
+  }, [isConfigured, isOffline, appMode]);
+
+  useEffect(() => {
+    if (appMode === 'local' && localLibraryPath) {
+      scanLocalLibrary();
+    }
+  }, [appMode, localLibraryPath]);
 
   const loadData = async () => {
     await Promise.all([
@@ -157,12 +166,47 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   };
 
   if (!isConfigured) {
+    if (appMode === null) {
+      return (
+        <View style={[styles.emptyContainer, { backgroundColor: currentTheme.colors.surface }]}>
+          <Ionicons name="musical-notes-outline" size={80} color={currentTheme.colors.primary} />
+          <Text style={[styles.emptyTitle, { color: currentTheme.colors.text, fontSize: 26, marginTop: 16 }]}>Bienvenido</Text>
+          <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary, marginBottom: 40 }]}>¿Cómo te gustaría usar la aplicación?</Text>
+          
+          <View style={{ gap: 16, width: '100%', maxWidth: 320 }}>
+            <TouchableOpacity
+              style={[styles.configButton, { backgroundColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
+              onPress={() => setAppMode('local')}
+            >
+              <Ionicons name="folder-outline" size={24} color={currentTheme.colors.text} style={{ marginRight: 12 }} />
+              <Text style={[styles.configButtonText, { color: currentTheme.colors.text }]}>Modo Local (Descargas)</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.configButton, { backgroundColor: 'transparent', borderWidth: 2, borderColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
+              onPress={() => setAppMode('cloud')}
+            >
+              <Ionicons name="cloud-outline" size={24} color={currentTheme.colors.primary} style={{ marginRight: 12 }} />
+              <Text style={[styles.configButtonText, { color: currentTheme.colors.primary }]}>Servidor Nube (Subsonic)</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      );
+    }
+
     return (
       <View style={[styles.emptyContainer, { backgroundColor: currentTheme.colors.surface }]}>
+        <TouchableOpacity 
+           style={{ position: 'absolute', top: 60, left: 20, zIndex: 10, padding: 10 }}
+           onPress={() => setAppMode(null)}
+        >
+          <Ionicons name="arrow-back" size={28} color={currentTheme.colors.text} />
+        </TouchableOpacity>
+
         <Ionicons name="albums" size={64} color={currentTheme.colors.textSecondary} />
-        <Text style={[styles.emptyTitle, { color: currentTheme.colors.text }]}>Bienvenido a Subsonic Player</Text>
+        <Text style={[styles.emptyTitle, { color: currentTheme.colors.text }]}>Configuración de Nube</Text>
         <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary }]}>
-          Configura tu servidor para comenzar a reproducir música
+          Conecta tu servidor Subsonic o Navidrome para acceder a tu música
         </Text>
         <TouchableOpacity
           style={[styles.configButton, { backgroundColor: currentTheme.colors.primary }]}
@@ -174,8 +218,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     );
   }
 
-  // ---- OFFLINE MODE ----
-  if (isOffline) {
+  // ---- OFFLINE / LOCAL MODE ----
+  if (isOffline || appMode === 'local') {
     return (
       <ScrollView
         style={[styles.container, { backgroundColor: currentTheme.colors.background }]}
@@ -205,11 +249,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           </View>
         </View>
 
-        {/* Offline Banner */}
-        <View style={styles.offlineBanner}>
-          <Ionicons name="cloud-offline-outline" size={18} color="#fff" />
-          <Text style={styles.offlineBannerText}>Sin conexión a internet</Text>
-        </View>
+        {/* Offline Banner - Only show if actually offline, not just in local mode */}
+        {isOffline && (
+          <View style={styles.offlineBanner}>
+            <Ionicons name="cloud-offline-outline" size={18} color="#fff" />
+            <Text style={styles.offlineBannerText}>Sin conexión a internet</Text>
+          </View>
+        )}
+
+        {/* Local Mode Banner */}
+        {!isOffline && appMode === 'local' && (
+          <View style={[styles.offlineBanner, { backgroundColor: currentTheme.colors.primary }]}>
+            <Ionicons name="folder-outline" size={18} color={currentTheme.colors.text} />
+            <Text style={[styles.offlineBannerText, { color: currentTheme.colors.text }]}>Modo Local Activo</Text>
+          </View>
+        )}
 
         {/* Quick Actions — only shuffle available offline */}
         {offlineSongs.length > 0 && (
@@ -276,10 +330,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           </View>
         )}
 
-        {/* Downloaded Songs */}
+        {/* Downloaded / Local Songs */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Canciones Descargadas</Text>
+            <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>
+              {appMode === 'local' ? 'Tus Canciones Locales' : 'Canciones Descargadas'}
+            </Text>
             <Text style={[styles.seeAll, { color: currentTheme.colors.textSecondary }]}>
               {offlineSongs.length} canciones
             </Text>
@@ -297,12 +353,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             ))
           ) : (
             <View style={styles.offlineEmpty}>
-              <Ionicons name="download-outline" size={48} color={currentTheme.colors.textSecondary} />
+              <Ionicons name={appMode === 'local' ? 'folder-open-outline' : 'download-outline'} size={48} color={currentTheme.colors.textSecondary} />
               <Text style={[styles.offlineEmptyTitle, { color: currentTheme.colors.text }]}>
-                No hay canciones descargadas
+                {appMode === 'local' ? 'No se encontraron canciones' : 'No hay canciones descargadas'}
               </Text>
               <Text style={[styles.offlineEmptySubtitle, { color: currentTheme.colors.textSecondary }]}>
-                Descarga canciones cuando tengas conexión para escucharlas sin internet
+                {appMode === 'local' ? 'Ve a Configuración y selecciona tu carpeta de música' : 'Descarga canciones cuando tengas conexión para escucharlas sin internet'}
               </Text>
             </View>
           )}

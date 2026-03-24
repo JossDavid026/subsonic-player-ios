@@ -29,6 +29,7 @@ export const ArtistCard: React.FC<ArtistCardProps> = React.memo(({
         size={size}
         borderRadius={size / 2}
         iconSize={40}
+        placeholderIcon="person"
       />
       <View style={styles.info}>
         <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail">

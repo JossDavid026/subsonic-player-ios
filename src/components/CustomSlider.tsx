@@ -1,4 +1,4 @@
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
     View,
     StyleSheet,
@@ -36,57 +36,98 @@ export const CustomSlider: React.FC<CustomSliderProps> = ({
     thumbTintColor = '#ffffff',
 }) => {
     const widthRef = useRef(0);
-    const valueRef = useRef(value);
-    valueRef.current = value;
     const { currentTheme } = useThemeStore();
     const useNyanCat = currentTheme.flags?.useNyanCatSlider ?? false;
 
+    // Track dragging state internally to prevent store updates from overwriting drag position
+    const [isDragging, setIsDragging] = useState(false);
+    const [dragValue, setDragValue] = useState(0);
+
+    // Use refs for all values that the PanResponder needs so it always has fresh data
+    const valueRef = useRef(value);
+    valueRef.current = value;
+
+    const minRef = useRef(minimumValue);
+    minRef.current = minimumValue;
+
+    const maxRef = useRef(maximumValue);
+    maxRef.current = maximumValue;
+
+    const onValueChangeRef = useRef(onValueChange);
+    onValueChangeRef.current = onValueChange;
+
+    const onSlidingStartRef = useRef(onSlidingStart);
+    onSlidingStartRef.current = onSlidingStart;
+
+    const onSlidingCompleteRef = useRef(onSlidingComplete);
+    onSlidingCompleteRef.current = onSlidingComplete;
+
+    // Store the value at the moment the drag started (grant) so relative dragging
+    // is always computed from a stable anchor, not from a continuously-updating prop.
+    const dragStartValueRef = useRef(0);
+
     const clamp = (val: number, min: number, max: number) =>
         Math.min(Math.max(val, min), max);
-
-    const getValueFromOffset = useCallback(
-        (offsetX: number) => {
-            const ratio = clamp(offsetX / widthRef.current, 0, 1);
-            return minimumValue + ratio * (maximumValue - minimumValue);
-        },
-        [minimumValue, maximumValue]
-    );
 
     const panResponder = useRef(
         PanResponder.create({
             onStartShouldSetPanResponder: () => true,
             onMoveShouldSetPanResponder: () => true,
-            onPanResponderGrant: (evt, gestureState) => {
-                // Ignore clicks that are outside normal logic, but to prevent jumps, we just calculate from the current value
-                valueRef.current = value;
-                // If they just tapped somewhere, we can try to jump:
-                const offsetX = evt.nativeEvent.locationX;
-                let newValue = value;
+            onPanResponderGrant: (evt) => {
+                const currentValue = valueRef.current;
+                const min = minRef.current;
+                const max = maxRef.current;
+                const range = max - min;
+                const w = widthRef.current;
 
-                // Only jump if it's a reasonably large move (means they tapped, didn't drag thumb)
-                const currentOffset = widthRef.current * ((value - minimumValue) / range);
-                if (Math.abs(offsetX - currentOffset) > 20) {
-                    newValue = getValueFromOffset(offsetX);
-                    valueRef.current = newValue;
+                // Calculate where the thumb currently is, versus where the user tapped
+                const offsetX = evt.nativeEvent.locationX;
+                const currentOffset = range > 0 ? w * ((currentValue - min) / range) : 0;
+
+                let startValue = currentValue;
+
+                // If tapped far from the thumb, jump to that position
+                if (Math.abs(offsetX - currentOffset) > 20 && w > 0) {
+                    const ratio = clamp(offsetX / w, 0, 1);
+                    startValue = min + ratio * range;
                 }
 
-                onSlidingStart?.(newValue);
-                onValueChange?.(newValue);
-            },
-            onPanResponderMove: (evt, gestureState) => {
-                // Use gestureState.dx to add to the initial value for smooth relative dragging
-                const offsetDelta = gestureState.dx;
-                const valueDelta = range > 0 ? (offsetDelta / widthRef.current) * range : 0;
+                dragStartValueRef.current = startValue;
+                setDragValue(startValue);
+                setIsDragging(true);
 
-                const newValue = clamp(valueRef.current + valueDelta, minimumValue, maximumValue);
-                onValueChange?.(newValue);
+                onSlidingStartRef.current?.(startValue);
+                onValueChangeRef.current?.(startValue);
             },
-            onPanResponderRelease: (evt, gestureState) => {
-                const offsetDelta = gestureState.dx;
-                const valueDelta = range > 0 ? (offsetDelta / widthRef.current) * range : 0;
+            onPanResponderMove: (_evt, gestureState) => {
+                const min = minRef.current;
+                const max = maxRef.current;
+                const range = max - min;
+                const w = widthRef.current;
 
-                const newValue = clamp(valueRef.current + valueDelta, minimumValue, maximumValue);
-                onSlidingComplete?.(newValue);
+                if (w === 0 || range === 0) return;
+
+                const valueDelta = (gestureState.dx / w) * range;
+                const newValue = clamp(dragStartValueRef.current + valueDelta, min, max);
+
+                setDragValue(newValue);
+                onValueChangeRef.current?.(newValue);
+            },
+            onPanResponderRelease: (_evt, gestureState) => {
+                const min = minRef.current;
+                const max = maxRef.current;
+                const range = max - min;
+                const w = widthRef.current;
+
+                const valueDelta = w > 0 && range > 0 ? (gestureState.dx / w) * range : 0;
+                const newValue = clamp(dragStartValueRef.current + valueDelta, min, max);
+
+                setIsDragging(false);
+                onSlidingCompleteRef.current?.(newValue);
+            },
+            onPanResponderTerminate: () => {
+                // If the gesture is interrupted (e.g. by the OS), restore non-dragging state
+                setIsDragging(false);
             },
         })
     ).current;
@@ -95,8 +136,12 @@ export const CustomSlider: React.FC<CustomSliderProps> = ({
         widthRef.current = event.nativeEvent.layout.width;
     }, []);
 
+    // When dragging, use the internal drag value instead of the prop value
+    // This prevents the store's position updates from fighting with the user's drag
+    const displayValue = isDragging ? dragValue : value;
+
     const range = maximumValue - minimumValue;
-    const progress = range > 0 ? clamp((value - minimumValue) / range, 0, 1) : 0;
+    const progress = range > 0 ? clamp((displayValue - minimumValue) / range, 0, 1) : 0;
 
     return (
         <View

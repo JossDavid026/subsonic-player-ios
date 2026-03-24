@@ -10,11 +10,12 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { usePlayerStore, useThemeStore, useModalStore } from '../store';
+import { usePlayerStore, useThemeStore, useModalStore, useLibraryStore } from '../store';
 import { AlbumArt, AlbumCard } from '../components';
 import type { Album, Artist, Song } from '../types';
 import { subsonicApi } from '../api/subsonic';
 import { useIsTablet } from '../hooks/useIsTablet';
+import { useLocalMetadataStore } from '../store/localMetadataStore';
 
 const { width: screenWidth } = Dimensions.get('window');
 
@@ -34,21 +35,33 @@ export const ArtistDetailScreen: React.FC<ArtistDetailScreenProps> = ({ navigati
   const [isLoadingAllSongs, setIsLoadingAllSongs] = useState(false);
 
   const { playSong, addToQueue } = usePlayerStore();
+  const { artists: globalArtists, albums: globalAlbums, localSongs } = useLibraryStore();
   const setPlaylistModalSongs = useModalStore(state => state.setPlaylistModalSongs);
+  const setEditMetadataTarget = useModalStore(state => state.setEditMetadataTarget);
   const { currentTheme } = useThemeStore();
+  const artistCoverArtUri = useLocalMetadataStore(state => artistId ? state.getArtistCoverArtUri(artistId) : undefined);
   const { isTablet, getColumns, getSize } = useIsTablet();
   const numColumns = getColumns(2, 3);
   const cardSize = getSize(160, 200);
 
   useEffect(() => {
     loadArtistDetails();
-  }, [artistId]);
+  }, [artistId, globalArtists, globalAlbums]);
 
   const loadArtistDetails = async () => {
     if (!artistId) return;
 
     setIsLoading(true);
     try {
+      if (artistId.startsWith('local-')) {
+        const foundArtist = globalArtists.find(a => a.id === artistId);
+        const relatedAlbums = globalAlbums.filter(a => a.artistId === artistId);
+        setArtist(foundArtist || null);
+        setAlbums(relatedAlbums);
+        setIsLoading(false);
+        return;
+      }
+
       const { artist: artistData, albums: artistAlbums } = await subsonicApi.getArtist(artistId);
 
       // If artistName was passed (from split multi-artist), also search for 
@@ -83,45 +96,12 @@ export const ArtistDetailScreen: React.FC<ArtistDetailScreenProps> = ({ navigati
     }
   };
 
-  const handlePlayAll = async () => {
-    const allSongs: any[] = [];
-    for (const album of albums) {
-      try {
-        const { songs } = await subsonicApi.getAlbum(album.id);
-        allSongs.push(...songs);
-      } catch (error) {
-        console.error('Error loading album songs:', error);
-      }
-    }
-
-    if (allSongs.length > 0) {
-      playSong(allSongs[0], allSongs);
-    }
-  };
-
-  const handleShufflePlay = async () => {
-    const allSongs: any[] = [];
-    for (const album of albums) {
-      try {
-        const { songs } = await subsonicApi.getAlbum(album.id);
-        allSongs.push(...songs);
-      } catch (error) {
-        console.error('Error loading album songs:', error);
-      }
-    }
-
-    if (allSongs.length > 0) {
-      const shuffled = [...allSongs].sort(() => Math.random() - 0.5);
-      playSong(shuffled[0], shuffled);
-    }
-  };
-
-  const handleAlbumPress = (album: Album) => {
-    navigation?.navigate('AlbumDetail', { albumId: album.id, albumName: album.name });
-  };
-
   // Gather all songs from all albums of this artist
   const getAllArtistSongs = async (): Promise<Song[]> => {
+    if (artistId?.startsWith('local-')) {
+      return localSongs.filter(s => s.artistId === artistId);
+    }
+
     const allSongs: Song[] = [];
     for (const album of albums) {
       try {
@@ -132,6 +112,27 @@ export const ArtistDetailScreen: React.FC<ArtistDetailScreenProps> = ({ navigati
       }
     }
     return allSongs;
+  };
+
+  const handlePlayAll = async () => {
+    const allSongs = await getAllArtistSongs();
+
+    if (allSongs.length > 0) {
+      playSong(allSongs[0], allSongs);
+    }
+  };
+
+  const handleShufflePlay = async () => {
+    const allSongs = await getAllArtistSongs();
+
+    if (allSongs.length > 0) {
+      const shuffled = [...allSongs].sort(() => Math.random() - 0.5);
+      playSong(shuffled[0], shuffled);
+    }
+  };
+
+  const handleAlbumPress = (album: Album) => {
+    navigation?.navigate('AlbumDetail', { albumId: album.id, albumName: album.name });
   };
 
   const handleAddArtistToQueue = async () => {
@@ -151,6 +152,13 @@ export const ArtistDetailScreen: React.FC<ArtistDetailScreenProps> = ({ navigati
       setPlaylistModalSongs(allSongs);
     } else {
       Alert.alert('Sin canciones', 'No se encontraron canciones de este artista.');
+    }
+  };
+
+  const handleEditArtistMetadata = () => {
+    setShowOptionsMenu(false);
+    if (artist) {
+      setEditMetadataTarget({ type: 'artist', item: artist });
     }
   };
 
@@ -199,6 +207,12 @@ export const ArtistDetailScreen: React.FC<ArtistDetailScreenProps> = ({ navigati
                   <Ionicons name="add-circle-outline" size={20} color={currentTheme.colors.text} />
                   <Text style={[styles.menuItemText, { color: currentTheme.colors.text }]}>Añadir a playlist</Text>
                 </TouchableOpacity>
+                {artistId?.startsWith('local-') && (
+                  <TouchableOpacity style={styles.menuItem} onPress={handleEditArtistMetadata}>
+                    <Ionicons name="pencil-outline" size={20} color={currentTheme.colors.text} />
+                    <Text style={[styles.menuItemText, { color: currentTheme.colors.text }]}>Editar metadatos</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             )}
 
@@ -212,9 +226,11 @@ export const ArtistDetailScreen: React.FC<ArtistDetailScreenProps> = ({ navigati
             <View style={styles.artContainer}>
               <AlbumArt
                 coverArtId={artist?.coverArt}
+                localUri={artistCoverArtUri}
                 size={200}
                 borderRadius={100}
                 iconSize={80}
+                placeholderIcon="person"
               />
             </View>
 

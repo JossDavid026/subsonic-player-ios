@@ -17,8 +17,8 @@ import {
   ThemesScreen,
   DevicesScreen
 } from '../screens';
-import { MiniPlayer, FullPlayer, SongOptionsModal, PlaylistSelectModal, AnimatedBackground, AlarmRingingScreen } from '../components';
-import { usePlayerStore, useLibraryStore, useConfigStore, useThemeStore, useModalStore } from '../store';
+import { MiniPlayer, FullPlayer, SongOptionsModal, PlaylistSelectModal, AnimatedBackground, AlarmRingingScreen, LocalMetadataEditModal } from '../components';
+import { usePlayerStore, useLibraryStore, useConfigStore, useThemeStore, useModalStore, useLocalMetadataStore, useLocalPlaylistStore } from '../store';
 
 // Type definitions
 export type RootStackParamList = {
@@ -113,12 +113,18 @@ export const MobileNavigator: React.FC = () => {
   // Modal state from isolated store — no contamination of musicStore
   const optionsModalSong = useModalStore(state => state.optionsModalSong);
   const playlistModalSongs = useModalStore(state => state.playlistModalSongs);
+  const editMetadataTarget = useModalStore(state => state.editMetadataTarget);
   const setOptionsModalSong = useModalStore(state => state.setOptionsModalSong);
   const setPlaylistModalSongs = useModalStore(state => state.setPlaylistModalSongs);
+  const setEditMetadataTarget = useModalStore(state => state.setEditMetadataTarget);
 
   useEffect(() => {
     loadConfig();
     useLibraryStore.getState().loadCustomPlaylistImages();
+    // Load local metadata overrides from AsyncStorage
+    useLocalMetadataStore.getState().loadOverrides();
+    // Load local playlists from AsyncStorage
+    useLocalPlaylistStore.getState().loadPlaylists();
   }, []);
 
   const NavigatorContent = (
@@ -205,6 +211,17 @@ export const MobileNavigator: React.FC = () => {
         visible={!!playlistModalSongs}
         songs={playlistModalSongs}
         onClose={() => setPlaylistModalSongs(null)}
+      />
+
+      {/* Local Metadata Edit Modal */}
+      <LocalMetadataEditModal
+        visible={!!editMetadataTarget}
+        target={editMetadataTarget}
+        onClose={() => setEditMetadataTarget(null)}
+        onSaved={() => {
+          // Instantly re-apply overrides to in-memory library (no filesystem rescan needed)
+          useLibraryStore.getState().applyLocalMetadataOverrides();
+        }}
       />
 
       {/* Alarm Ringing Screen */}

@@ -10,10 +10,11 @@ import {
   Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { usePlayerStore, useThemeStore, useModalStore } from '../store';
+import { usePlayerStore, useThemeStore, useModalStore, useLibraryStore } from '../store';
 import { AlbumArt, SongItem } from '../components';
 import type { Song, Album } from '../types';
 import { subsonicApi } from '../api/subsonic';
+import { useLocalMetadataStore } from '../store/localMetadataStore';
 
 const { width: screenWidth } = Dimensions.get('window');
 
@@ -33,12 +34,15 @@ export const AlbumDetailScreen: React.FC<AlbumDetailScreenProps> = ({ navigation
   const [showOptionsMenu, setShowOptionsMenu] = useState(false);
 
   const { playSong, addToQueue } = usePlayerStore();
+  const { albums: globalAlbums, localSongs } = useLibraryStore();
   const setPlaylistModalSongs = useModalStore(state => state.setPlaylistModalSongs);
+  const setEditMetadataTarget = useModalStore(state => state.setEditMetadataTarget);
   const { currentTheme } = useThemeStore();
+  const albumCoverArtUri = useLocalMetadataStore(state => albumId ? state.getAlbumCoverArtUri(albumId) : undefined);
 
   useEffect(() => {
     loadAlbumDetails();
-  }, [albumId]);
+  }, [albumId, globalAlbums, localSongs]);
 
   const loadAlbumDetails = async () => {
     if (!albumId) return;
@@ -46,9 +50,16 @@ export const AlbumDetailScreen: React.FC<AlbumDetailScreenProps> = ({ navigation
     setIsLoading(true);
     setError(null);
     try {
-      const { album: albumData, songs: albumSongs } = await subsonicApi.getAlbum(albumId);
-      setAlbum(albumData);
-      setSongs(albumSongs);
+      if (albumId.startsWith('local-')) {
+        const foundAlbum = globalAlbums.find(a => a.id === albumId);
+        const relatedSongs = localSongs.filter(s => s.albumId === albumId);
+        setAlbum(foundAlbum || null);
+        setSongs(relatedSongs);
+      } else {
+        const { album: albumData, songs: albumSongs } = await subsonicApi.getAlbum(albumId);
+        setAlbum(albumData);
+        setSongs(albumSongs);
+      }
     } catch (err) {
       console.error('Error loading album:', err);
       setError('Error al cargar el álbum.');
@@ -88,6 +99,13 @@ export const AlbumDetailScreen: React.FC<AlbumDetailScreenProps> = ({ navigation
       setPlaylistModalSongs(songs);
     }
     setShowOptionsMenu(false);
+  };
+
+  const handleEditAlbumMetadata = () => {
+    if (album) {
+      setShowOptionsMenu(false);
+      setEditMetadataTarget({ type: 'album', item: album });
+    }
   };
 
   const formatDuration = (seconds: number): string => {
@@ -154,6 +172,12 @@ export const AlbumDetailScreen: React.FC<AlbumDetailScreenProps> = ({ navigation
               <Ionicons name="add-circle-outline" size={20} color={currentTheme.colors.text} />
               <Text style={[styles.menuItemText, { color: currentTheme.colors.text }]}>Añadir a playlist</Text>
             </TouchableOpacity>
+            {albumId?.startsWith('local-') && (
+              <TouchableOpacity style={styles.menuItem} onPress={handleEditAlbumMetadata}>
+                <Ionicons name="pencil-outline" size={20} color={currentTheme.colors.text} />
+                <Text style={[styles.menuItemText, { color: currentTheme.colors.text }]}>Editar metadatos</Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
 
@@ -161,6 +185,7 @@ export const AlbumDetailScreen: React.FC<AlbumDetailScreenProps> = ({ navigation
         <View style={styles.artContainer}>
           <AlbumArt
             coverArtId={album?.coverArt}
+            localUri={albumCoverArtUri}
             size={screenWidth - 80}
             borderRadius={8}
             iconSize={80}

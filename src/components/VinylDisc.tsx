@@ -32,9 +32,16 @@ export const VinylDisc: React.FC<VinylDiscProps> = ({
     const grooveRingOuter = size * 0.92;
     const grooveRingInner = size * 0.72;
 
-    const remoteUrl = subsonicApi.getCoverArtUrl(coverArtId, Math.round(coverSize * 2));
+    // If coverArtId is a local URI (set by metadata override), use it directly
+    const isLocalCoverUri = coverArtId && (
+        coverArtId.startsWith('file://') ||
+        coverArtId.startsWith('content://') ||
+        coverArtId.startsWith('/') ||
+        coverArtId.startsWith('ph://')
+    );
+    const remoteUrl = isLocalCoverUri ? null : subsonicApi.getCoverArtUrl(coverArtId, Math.round(coverSize * 2));
     // Use cached cover art if available (offline support), fall back to remote
-    const imageUrl = CacheManager.getCoverArtUri(coverArtId, remoteUrl);
+    const imageUrl = isLocalCoverUri ? coverArtId : CacheManager.getCoverArtUri(coverArtId, remoteUrl);
 
     useEffect(() => {
         if (isPlaying) {

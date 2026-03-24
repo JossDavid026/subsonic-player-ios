@@ -7,9 +7,10 @@ import {
     TouchableOpacity,
     Image,
     Alert,
+    TextInput,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { usePlayerStore, useLibraryStore, useThemeStore, useModalStore, useDownloadStore, useNetworkStore } from '../store';
+import { usePlayerStore, useLibraryStore, useThemeStore, useConfigStore, useModalStore, useDownloadStore, useNetworkStore, useLocalPlaylistStore } from '../store';
 import { SongItem, PlaylistEditModal, PlaylistAddSongsModal } from '../components';
 import type { Song, Playlist } from '../types';
 import { subsonicApi } from '../api/subsonic';
@@ -34,19 +35,59 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
     const setOptionsModalSong = useModalStore(state => state.setOptionsModalSong);
     const { currentTheme } = useThemeStore();
     const { isOffline } = useNetworkStore();
+    const { appMode } = useConfigStore();
     const { downloadedSongs, downloadedPlaylists } = useDownloadStore();
+    const {
+        playlists: localPlaylists,
+        loadPlaylists: loadLocalPlaylists,
+        renamePlaylist: renameLocalPlaylist,
+        deletePlaylist: deleteLocalPlaylist,
+        removeSongAtIndex: removeLocalSongAtIndex,
+        toPlaylist: localToPlaylist,
+    } = useLocalPlaylistStore();
+
+    const isLocalMode = isOffline || appMode === 'local';
+    const isPureLocalMode = appMode === 'local';
+
+    // Rename state for local playlists
+    const [isRenaming, setIsRenaming] = useState(false);
+    const [renameValue, setRenameValue] = useState('');
 
     useEffect(() => {
+        if (isPureLocalMode) {
+            loadLocalPlaylists();
+        }
         loadPlaylistDetails();
-    }, [playlistId]);
+    }, [playlistId, isPureLocalMode]);
+
+    // Re-load when local playlists change (e.g. after adding/removing songs)
+    useEffect(() => {
+        if (isPureLocalMode && playlistId) {
+            const lp = localPlaylists.find(p => p.id === playlistId);
+            if (lp) {
+                setPlaylist(localToPlaylist(lp));
+                setSongs(lp.songs);
+            }
+        }
+    }, [localPlaylists, isPureLocalMode, playlistId]);
 
     const loadPlaylistDetails = async () => {
         if (!playlistId) return;
 
         setIsLoading(true);
         try {
-            if (isOffline) {
-                // When offline, use the downloaded playlist cache
+            if (isPureLocalMode) {
+                // Pure local mode: load from localPlaylistStore
+                const lp = useLocalPlaylistStore.getState().playlists.find(p => p.id === playlistId);
+                if (lp) {
+                    setPlaylist(localToPlaylist(lp));
+                    setSongs(lp.songs);
+                } else {
+                    setPlaylist(null);
+                    setSongs([]);
+                }
+            } else if (isOffline) {
+                // Offline (cloud mode): use the downloaded playlist cache
                 const offlinePlaylists = useDownloadStore.getState().downloadedPlaylists;
                 if (offlinePlaylists && offlinePlaylists[playlistId]) {
                     setPlaylist(offlinePlaylists[playlistId].playlist);
@@ -70,11 +111,13 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
         }
     };
 
-    // When offline, filter to only downloaded songs
+    // When offline (cloud mode), filter to only downloaded songs
+    // In pure local mode, show all songs (they're already local files)
     const displaySongs = useMemo(() => {
-        if (!isOffline) return songs;
+        if (isPureLocalMode) return songs;
+        if (!isLocalMode) return songs;
         return songs.filter(s => !!downloadedSongs[s.id]);
-    }, [songs, isOffline, downloadedSongs]);
+    }, [songs, isLocalMode, isPureLocalMode, downloadedSongs]);
 
     const handlePlayAll = () => {
         if (displaySongs.length > 0) {
@@ -105,7 +148,6 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
     };
 
     const handleRemoveFromPlaylist = (song: Song, index: number) => {
-        // Native Alert to confirm
         Alert.alert(
             "Eliminar de la playlist",
             `¿Estás seguro de que deseas eliminar "${song.title}" de la playlist?`,
@@ -116,13 +158,44 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                     style: "destructive",
                     onPress: async () => {
                         if (playlistId) {
-                            await removeSongFromPlaylist(playlistId, index);
-                            loadPlaylistDetails();
+                            if (isPureLocalMode) {
+                                await removeLocalSongAtIndex(playlistId, index);
+                            } else {
+                                await removeSongFromPlaylist(playlistId, index);
+                                loadPlaylistDetails();
+                            }
                         }
                     }
                 }
             ]
         );
+    };
+
+    const handleDeleteLocalPlaylist = () => {
+        Alert.alert(
+            "Eliminar playlist",
+            `¿Eliminar la playlist "${playlist?.name}"?`,
+            [
+                { text: "Cancelar", style: "cancel" },
+                {
+                    text: "Eliminar",
+                    style: "destructive",
+                    onPress: async () => {
+                        if (playlistId) {
+                            await deleteLocalPlaylist(playlistId);
+                            navigation?.goBack();
+                        }
+                    }
+                }
+            ]
+        );
+    };
+
+    const handleRenameLocalPlaylist = async () => {
+        if (renameValue.trim() && playlistId) {
+            await renameLocalPlaylist(playlistId, renameValue.trim());
+            setIsRenaming(false);
+        }
     };
 
     const handleSongOptions = (song: Song, index: number) => {
@@ -177,15 +250,59 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                             >
                                 <Ionicons name="arrow-back" size={28} color={currentTheme.colors.text} />
                             </TouchableOpacity>
-                            {!isOffline && (
-                                <TouchableOpacity
-                                    style={styles.optionsButton}
-                                    onPress={() => setIsEditModalVisible(true)}
-                                >
-                                    <Ionicons name="ellipsis-vertical" size={24} color={currentTheme.colors.text} />
-                                </TouchableOpacity>
-                            )}
+                            <TouchableOpacity
+                                style={styles.optionsButton}
+                                onPress={() => {
+                                    if (isPureLocalMode) {
+                                        Alert.alert(
+                                            playlist?.name || 'Playlist',
+                                            undefined,
+                                            [
+                                                {
+                                                    text: 'Renombrar',
+                                                    onPress: () => {
+                                                        setRenameValue(playlist?.name || '');
+                                                        setIsRenaming(true);
+                                                    }
+                                                },
+                                                {
+                                                    text: 'Eliminar playlist',
+                                                    style: 'destructive',
+                                                    onPress: handleDeleteLocalPlaylist,
+                                                },
+                                                { text: 'Cancelar', style: 'cancel' },
+                                            ]
+                                        );
+                                    } else {
+                                        setIsEditModalVisible(true);
+                                    }
+                                }}
+                            >
+                                <Ionicons name="ellipsis-vertical" size={24} color={currentTheme.colors.text} />
+                            </TouchableOpacity>
                         </View>
+
+                        {/* Rename input for local playlists */}
+                        {isPureLocalMode && isRenaming && (
+                            <View style={[styles.renameContainer, { backgroundColor: currentTheme.colors.surface }]}>
+                                <TextInput
+                                    style={[styles.renameInput, { color: currentTheme.colors.text, borderColor: currentTheme.colors.textSecondary }]}
+                                    value={renameValue}
+                                    onChangeText={setRenameValue}
+                                    autoFocus
+                                    placeholder="Nuevo nombre"
+                                    placeholderTextColor={currentTheme.colors.textSecondary}
+                                />
+                                <View style={styles.renameActions}>
+                                    <TouchableOpacity onPress={() => setIsRenaming(false)} style={styles.renameCancelBtn}>
+                                        <Text style={[styles.renameCancelText, { color: currentTheme.colors.textSecondary }]}>Cancelar</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity onPress={handleRenameLocalPlaylist} style={[styles.renameSaveBtn, { backgroundColor: currentTheme.colors.primary }]}>
+                                        <Text style={[styles.renameSaveText, { color: currentTheme.colors.black }]}>Guardar</Text>
+                                    </TouchableOpacity>
+                                </View>
+                            </View>
+                        )}
 
                         <View style={styles.infoContainer}>
                             {playlistId && customPlaylistImages[playlistId] ? (
@@ -195,15 +312,17 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                                 {playlist?.name || playlistName}
                             </Text>
                             <Text style={[styles.metaInfo, { color: currentTheme.colors.textSecondary }]}>
-                                {displaySongs.length} canciones{isOffline && songs.length !== displaySongs.length ? ` (de ${songs.length})` : ''} • {formatDuration(playlist?.duration || 0)}
+                                {displaySongs.length} canciones{isLocalMode && songs.length !== displaySongs.length ? ` (de ${songs.length})` : ''} • {formatDuration(playlist?.duration || 0)}
                             </Text>
                         </View>
 
-                        {/* Offline Banner */}
-                        {isOffline && (
-                            <View style={offlineStyles.offlineBanner}>
-                                <Ionicons name="cloud-offline-outline" size={16} color="#fff" />
-                                <Text style={offlineStyles.offlineBannerText}>Sin conexión — mostrando solo canciones descargadas</Text>
+                        {/* Local Mode / Offline Banner */}
+                        {isLocalMode && (
+                            <View style={[offlineStyles.offlineBanner, appMode === 'local' && { backgroundColor: currentTheme.colors.primary }]}>
+                                <Ionicons name={appMode === 'local' ? "folder-outline" : "cloud-offline-outline"} size={16} color={appMode === 'local' ? currentTheme.colors.text : "#fff"} />
+                                <Text style={[offlineStyles.offlineBannerText, appMode === 'local' && { color: currentTheme.colors.text }]}>
+                                    {appMode === 'local' ? 'Modo Local — mostrando local/descargadas' : 'Sin conexión — mostrando solo canciones descargadas'}
+                                </Text>
                             </View>
                         )}
 
@@ -240,20 +359,20 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                     <SongItem
                         song={item}
                         onPress={handleSongPress}
-                        onOptionsPress={isOffline ? undefined : () => handleSongOptions(item, index)}
+                        onOptionsPress={() => handleSongOptions(item, index)}
                         showArt={true}
                         index={index}
                     />
                 )}
                 ListEmptyComponent={
-                    isOffline ? (
+                    isLocalMode ? (
                         <View style={offlineStyles.emptyContainer}>
-                            <Ionicons name="download-outline" size={48} color={currentTheme.colors.textSecondary} />
+                            <Ionicons name={appMode === 'local' ? "folder-outline" : "download-outline"} size={48} color={currentTheme.colors.textSecondary} />
                             <Text style={[offlineStyles.emptyTitle, { color: currentTheme.colors.text }]}>
                                 No hay canciones descargadas en esta playlist
                             </Text>
                             <Text style={[offlineStyles.emptySubtitle, { color: currentTheme.colors.textSecondary }]}>
-                                Descarga canciones de esta playlist cuando tengas conexión
+                                {appMode === 'local' ? 'No se encontraron archivos locales.' : 'Descarga canciones de esta playlist cuando tengas conexión.'}
                             </Text>
                         </View>
                     ) : undefined
@@ -382,6 +501,43 @@ const styles = StyleSheet.create({
         fontWeight: 'bold',
         paddingHorizontal: 24,
         marginBottom: 8,
+    },
+    renameContainer: {
+        marginHorizontal: 24,
+        marginTop: 56,
+        marginBottom: 8,
+        borderRadius: 12,
+        padding: 16,
+    },
+    renameInput: {
+        borderWidth: 1,
+        borderRadius: 8,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        fontSize: 16,
+        marginBottom: 12,
+    },
+    renameActions: {
+        flexDirection: 'row',
+        justifyContent: 'flex-end',
+        gap: 12,
+    },
+    renameCancelBtn: {
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+    },
+    renameCancelText: {
+        fontSize: 14,
+        fontWeight: '500',
+    },
+    renameSaveBtn: {
+        paddingHorizontal: 20,
+        paddingVertical: 10,
+        borderRadius: 20,
+    },
+    renameSaveText: {
+        fontSize: 14,
+        fontWeight: '700',
     },
 });
 

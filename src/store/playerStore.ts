@@ -1,4 +1,4 @@
-eimport { create } from 'zustand/react';
+import { create } from 'zustand/react';
 import TrackPlayer, {
     State,
     Capability,
@@ -84,9 +84,10 @@ interface PlayerStore {
  * Build a Track object for react-native-track-player from a Song and its resolved URI.
  */
 function buildTrack(song: Song, uri: string) {
-    const remoteArtworkUrl = subsonicApi.getCoverArtUrl(song.coverArt, 600);
+    const isLocal = song.id.startsWith('local-');
+    const remoteArtworkUrl = isLocal ? null : subsonicApi.getCoverArtUrl(song.coverArt, 600);
     // Use cached cover art for offline support (lock screen, notifications)
-    const artworkUrl = CacheManager.getCoverArtUri(song.coverArt, remoteArtworkUrl);
+    const artworkUrl = isLocal ? null : CacheManager.getCoverArtUri(song.coverArt, remoteArtworkUrl);
     return {
         id: song.id,
         url: uri,
@@ -112,7 +113,12 @@ function notifyError(message: string) {
  * to remote streaming when there is no valid local file.
  */
 async function getResolvedUri(song: Song, startDownload: boolean = true): Promise<string> {
-    // 1. Check for a valid local file first — zero network cost
+    // 0. Check if this is a strictly local scanned file
+    if (song.id.startsWith('local-') && song.path) {
+        return song.path;
+    }
+
+    // 1. Check for a valid cached/downloaded Subsonic file first — zero network cost
     const localUri = CacheManager.getLocalUri(song.id, song.suffix);
     if (localUri) {
         console.log(`[Resolve] Using local file: ${song.title}`);
@@ -130,6 +136,12 @@ let isTogglePlayRunning = false;
 
 // Track the last song that started downloading to prevent race conditions
 let lastTriggeredSongId: string | null = null;
+
+// Track consecutive skip-back presses for notification player behavior:
+// - First press: restart current song from beginning
+// - Second consecutive press (within 1 second): go to previous song
+let lastSkipBackTimestamp: number = 0;
+const SKIP_BACK_DOUBLE_PRESS_WINDOW_MS = 1000; // 1 second window for double press detection
 
 // Progressive queue loading constants and state
 const INITIAL_BATCH_SIZE = 15;   // Songs loaded before playback starts
@@ -743,34 +755,56 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
         if (queue.length === 0) return;
 
-        // Regla solicitada:
-        // - Primera pulsación: si posición > 10s y no se ha rebobinado, reinicia a 0.
-        // - Si la posición <= 10s o segunda pulsación inmediata, retrocede a la pista anterior.
+        // Nueva lógica para el botón de regresar en el reproductor de notificaciones:
+        // - Primera pulsación: reinicia la canción actual desde el inicio.
+        // - Segunda pulsación consecutiva (en menos de 1 segundo): va a la canción anterior.
+        // - Si la canción está dentro de los primeros 10 segundos: va a la canción anterior.
 
+        const now = Date.now();
         const TEN_SECONDS_MS = 10_000;
+        const isConsecutivePress = (now - lastSkipBackTimestamp) < SKIP_BACK_DOUBLE_PRESS_WINDOW_MS;
+        lastSkipBackTimestamp = now;
 
-        // Si hay más de 10s reproducidos, solo rebobina al inicio.
-        if (position > TEN_SECONDS_MS) {
-            await TrackPlayer.seekTo(0);
+        // Si estamos dentro de los primeros 10s, ir directamente a la pista anterior.
+        if (position <= TEN_SECONDS_MS) {
+            let prevIndex = currentIndex - 1;
+
+            if (prevIndex < 0) {
+                prevIndex = queue.length - 1;
+                await TrackPlayer.skip(prevIndex);
+            } else {
+                await TrackPlayer.skipToPrevious();
+            }
+
+            const prevSong = queue[prevIndex];
             set((state) => ({
-                player: { ...state.player, position: 0 },
+                player: { ...state.player, currentSong: prevSong, currentIndex: prevIndex, position: 0 },
             }));
             return;
         }
 
-        // Si estamos en los primeros 10s, ir a la pista anterior.
-        let prevIndex = currentIndex - 1;
+        // Si es una segunda pulsación consecutiva, ir a la pista anterior.
+        if (isConsecutivePress) {
+            let prevIndex = currentIndex - 1;
 
-        if (prevIndex < 0) {
-            prevIndex = queue.length - 1;
-            await TrackPlayer.skip(prevIndex);
-        } else {
-            await TrackPlayer.skipToPrevious();
+            if (prevIndex < 0) {
+                prevIndex = queue.length - 1;
+                await TrackPlayer.skip(prevIndex);
+            } else {
+                await TrackPlayer.skipToPrevious();
+            }
+
+            const prevSong = queue[prevIndex];
+            set((state) => ({
+                player: { ...state.player, currentSong: prevSong, currentIndex: prevIndex, position: 0 },
+            }));
+            return;
         }
 
-        const prevSong = queue[prevIndex];
+        // Primera pulsación: reiniciar la canción actual desde el inicio.
+        await TrackPlayer.seekTo(0);
         set((state) => ({
-            player: { ...state.player, currentSong: prevSong, currentIndex: prevIndex, position: 0 },
+            player: { ...state.player, position: 0 },
         }));
     },
 

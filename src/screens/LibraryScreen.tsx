@@ -11,7 +11,7 @@ import {
   Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { usePlayerStore, useLibraryStore, useThemeStore, useConfigStore, useDownloadStore, useNetworkStore } from '../store';
+import { usePlayerStore, useLibraryStore, useThemeStore, useConfigStore, useDownloadStore, useNetworkStore, useLocalPlaylistStore } from '../store';
 import { AlbumCard, ArtistCard, SongItem } from '../components';
 import type { Album, Artist, Song } from '../types';
 import { useIsTablet } from '../hooks/useIsTablet';
@@ -33,11 +33,14 @@ const formatFileSize = (bytes: number): string => {
 
 export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route }) => {
   const { isOffline } = useNetworkStore();
-  const [activeTab, setActiveTab] = useState<LibraryTab>(route?.params?.tab || (isOffline ? 'downloads' : 'albums'));
+  const { isConfigured, appMode, localLibraryPath } = useConfigStore();
+  const isLocalMode = isOffline || appMode === 'local';
+  const [activeTab, setActiveTab] = useState<LibraryTab>(route?.params?.tab || (appMode === 'local' ? 'artists' : (isOffline ? 'downloads' : 'albums')));
   const {
     albums,
     artists,
     playlists,
+    localSongs,
     isLoadingAlbums,
     isLoadingArtists,
     isLoadingPlaylists,
@@ -46,34 +49,52 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
     fetchPlaylists,
     fetchAlbumSongs,
     customPlaylistImages,
+    scanLocalLibrary,
   } = useLibraryStore();
   const { playSong } = usePlayerStore();
+  const { playlists: localPlaylists, loadPlaylists: loadLocalPlaylists, toPlaylist: localToPlaylist } = useLocalPlaylistStore();
 
   const { downloadedSongs, removeDownload, removeAllDownloads, getTotalSize } = useDownloadStore();
-  const { isConfigured } = useConfigStore();
   const [refreshing, setRefreshing] = useState(false);
   const [songs, setSongs] = useState<Song[]>([]);
   const [isLoadingSongs, setIsLoadingSongs] = useState(false);
   const { currentTheme } = useThemeStore();
   const { isTablet, screenWidth, getColumns, getSize } = useIsTablet();
 
-  // Auto-switch to downloads tab when going offline
+  // Auto-switch tab based on connectivity/mode
   useEffect(() => {
-    if (isOffline && activeTab !== 'downloads') {
+    if (isOffline && appMode !== 'local' && activeTab !== 'downloads') {
       setActiveTab('downloads');
     }
-  }, [isOffline]);
+  }, [isLocalMode, appMode]);
+
+  // Read local directory when in local mode
+  useEffect(() => {
+    if (appMode === 'local') {
+      loadLocalPlaylists();
+      if (localLibraryPath) {
+        scanLocalLibrary();
+      }
+    }
+  }, [appMode, localLibraryPath]);
 
   const numColumns = getColumns(2, 4);
   const cardSize = getSize(160, 180);
 
   useEffect(() => {
-    if (isConfigured && !isOffline) {
+    if (isConfigured && !isLocalMode && appMode === 'cloud') {
       loadData();
     }
-  }, [isConfigured, activeTab, isOffline]);
+  }, [isConfigured, activeTab, isLocalMode, appMode]);
 
   const loadData = async () => {
+    if (appMode === 'local') {
+      // In local mode, only playlists need explicit loading (others come from scanLocalLibrary)
+      if (activeTab === 'playlists') {
+        await loadLocalPlaylists();
+      }
+      return;
+    }
     switch (activeTab) {
       case 'albums':
         await fetchAlbums();
@@ -113,11 +134,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   };
 
   const onRefresh = useCallback(async () => {
-    if (isOffline) return;
+    if (isLocalMode) return;
     setRefreshing(true);
     await loadData();
     setRefreshing(false);
-  }, [activeTab, isOffline]);
+  }, [activeTab, isLocalMode]);
 
   const handleAlbumPress = (album: Album) => {
     navigation?.navigate('AlbumDetail', { albumId: album.id, albumName: album.name });
@@ -128,7 +149,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   };
 
   const handleSongPress = (song: Song) => {
-    playSong(song, songs);
+    playSong(song, appMode === 'local' ? localSongs : songs);
   };
 
   const handleDownloadedSongPress = (song: Song) => {
@@ -240,7 +261,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
 
   const renderSongs = () => (
     <FlatList
-      data={songs}
+      data={appMode === 'local' ? localSongs : songs}
       keyExtractor={(item, index) => `${item.id}-${index}`}
       contentContainerStyle={styles.listContent}
       refreshControl={
@@ -272,7 +293,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
 
   const renderPlaylists = () => (
     <FlatList
-      data={playlists}
+      data={appMode === 'local' ? localPlaylists.map(lp => localToPlaylist(lp)) : playlists}
       keyExtractor={(item, index) => `${item.id}-${index}`}
       contentContainerStyle={styles.listContent}
       refreshControl={
@@ -283,7 +304,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
           style={[styles.playlistItem, { borderBottomColor: currentTheme.colors.surface, backgroundColor: 'transparent' }]}
           onPress={() => navigation?.navigate('PlaylistDetail', { playlistId: item.id, playlistName: item.name })}
         >
-          {customPlaylistImages[item.id] ? (
+          {item.coverArt ? (
+            <Image source={{ uri: item.coverArt }} style={styles.playlistIcon} />
+          ) : customPlaylistImages[item.id] ? (
             <Image source={{ uri: customPlaylistImages[item.id] }} style={styles.playlistIcon} />
           ) : (
             <View style={[styles.playlistIcon, { backgroundColor: currentTheme.colors.surface }]}>
@@ -293,7 +316,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
           <View style={styles.playlistInfo}>
             <Text style={[styles.playlistName, { color: currentTheme.colors.text }]}>{item.name}</Text>
             <Text style={[styles.playlistMeta, { color: currentTheme.colors.textSecondary }]}>
-              {item.songCount} canciones • {Math.floor(item.duration / 60)} min
+              {item.songCount} canciones • {Math.floor((item.duration || 0) / 60)} min
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={24} color={currentTheme.colors.textSecondary} />
@@ -301,7 +324,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       )}
       ListEmptyComponent={
         <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>No hay playlists disponibles</Text>
+          <Text style={styles.emptyText}>
+            {appMode === 'local' ? 'No hay playlists locales. Añade canciones a una playlist.' : 'No hay playlists disponibles'}
+          </Text>
         </View>
       }
     />
@@ -387,6 +412,34 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   };
 
   if (!isConfigured) {
+    if (appMode === null) {
+      return (
+        <View style={[styles.notConfiguredContainer, { backgroundColor: currentTheme.colors.background }]}>
+          <Ionicons name="musical-notes-outline" size={80} color={currentTheme.colors.primary} />
+          <Text style={[styles.title, { color: currentTheme.colors.text, fontSize: 26, marginTop: 16, textAlign: 'center' }]}>Bienvenido</Text>
+          <Text style={[styles.notConfiguredText, { color: currentTheme.colors.textSecondary, marginBottom: 40 }]}>¿Cómo te gustaría usar la aplicación?</Text>
+
+          <View style={{ gap: 16, width: '100%', maxWidth: 320 }}>
+            <TouchableOpacity
+              style={[styles.configButton, { backgroundColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
+              onPress={() => useConfigStore.getState().setAppMode('local')}
+            >
+              <Ionicons name="folder-outline" size={24} color={currentTheme.colors.text} style={{ marginRight: 12 }} />
+              <Text style={[styles.configButtonText, { color: currentTheme.colors.text }]}>Modo Local (Descargas)</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.configButton, { backgroundColor: 'transparent', borderWidth: 2, borderColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
+              onPress={() => useConfigStore.getState().setAppMode('cloud')}
+            >
+              <Ionicons name="cloud-outline" size={24} color={currentTheme.colors.primary} style={{ marginRight: 12 }} />
+              <Text style={[styles.configButtonText, { color: currentTheme.colors.primary }]}>Servidor Nube (Subsonic)</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      );
+    }
+
     return (
       <View style={[styles.notConfiguredContainer, { backgroundColor: currentTheme.colors.background }]}>
         <Ionicons name="library" size={64} color={currentTheme.colors.textSecondary} />
@@ -405,9 +458,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
 
   const renderOfflineMessage = () => (
     <View style={offlineStyles.offlineContainer}>
-      <Ionicons name="cloud-offline-outline" size={48} color={currentTheme.colors.textSecondary} />
-      <Text style={[offlineStyles.offlineTitle, { color: currentTheme.colors.text }]}>Sin conexión a internet</Text>
-      <Text style={[offlineStyles.offlineSubtitle, { color: currentTheme.colors.textSecondary }]}>Ve a la pestaña de Descargas para reproducir música descargada</Text>
+      <Ionicons name={appMode === 'local' ? "folder-outline" : "cloud-offline-outline"} size={48} color={currentTheme.colors.textSecondary} />
+      <Text style={[offlineStyles.offlineTitle, { color: currentTheme.colors.text }]}>
+        {appMode === 'local' ? 'Modo Local' : 'Sin conexión a internet'}
+      </Text>
+      <Text style={[offlineStyles.offlineSubtitle, { color: currentTheme.colors.textSecondary }]}>Ve a la pestaña de Descargas para reproducir música local</Text>
       <TouchableOpacity
         style={[offlineStyles.goToDownloadsBtn, { backgroundColor: currentTheme.colors.primary }]}
         onPress={() => setActiveTab('downloads')}
@@ -433,6 +488,14 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
         </View>
       )}
 
+      {/* Local Mode Banner */}
+      {!isOffline && appMode === 'local' && (
+        <View style={[offlineStyles.offlineBanner, { backgroundColor: currentTheme.colors.primary }]}>
+          <Ionicons name="folder-outline" size={16} color={currentTheme.colors.text} />
+          <Text style={[offlineStyles.offlineBannerText, { color: currentTheme.colors.text }]}>Modo Local Activo</Text>
+        </View>
+      )}
+
       {/* Tabs */}
       <View style={styles.tabsContainer}>
         <ScrollView
@@ -450,9 +513,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
 
       {/* Content */}
       <View style={styles.content}>
-        {activeTab === 'albums' && (isOffline ? renderOfflineMessage() : renderAlbums())}
-        {activeTab === 'artists' && (isOffline ? renderOfflineMessage() : renderArtists())}
-        {activeTab === 'songs' && (isOffline ? renderOfflineMessage() : renderSongs())}
+        {activeTab === 'albums' && renderAlbums()}
+        {activeTab === 'artists' && renderArtists()}
+        {activeTab === 'songs' && ((isOffline && appMode !== 'local') ? renderOfflineMessage() : renderSongs())}
         {activeTab === 'playlists' && (isOffline ? renderOfflineMessage() : renderPlaylists())}
         {activeTab === 'downloads' && renderDownloads()}
       </View>

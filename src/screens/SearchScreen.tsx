@@ -28,11 +28,14 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
 
-  const { search } = useLibraryStore();
+  const { search, localSongs, artists, albums } = useLibraryStore();
   const { playSong } = usePlayerStore();
-  const { isConfigured } = useConfigStore();
+  const { isConfigured, appMode } = useConfigStore();
   const { currentTheme } = useThemeStore();
   const { isOffline } = useNetworkStore();
+  
+  // If we are offline but in cloud mode, then we truly cannot search Subsonic
+  const isCloudOffline = isOffline && appMode === 'cloud';
 
   const handleSearch = useCallback(async () => {
     if (!query.trim()) return;
@@ -42,18 +45,43 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
     setHasSearched(true);
 
     try {
-      const results = await search(query.trim());
-      setSearchResults({
-        artists: results.artist || [],
-        albums: results.album || [],
-        songs: results.song || [],
-      });
+      if (appMode === 'local') {
+        const lowerQuery = query.trim().toLowerCase();
+        
+        const matchedSongs = localSongs.filter(s => 
+          s.title.toLowerCase().includes(lowerQuery) || 
+          (s.artist && s.artist.toLowerCase().includes(lowerQuery)) ||
+          (s.album && s.album.toLowerCase().includes(lowerQuery))
+        );
+        
+        const matchedArtists = artists.filter(a => 
+          a.name.toLowerCase().includes(lowerQuery)
+        );
+        
+        const matchedAlbums = albums.filter(a => 
+          a.name.toLowerCase().includes(lowerQuery) ||
+          (a.artist && a.artist.toLowerCase().includes(lowerQuery))
+        );
+        
+        setSearchResults({
+          artists: matchedArtists,
+          albums: matchedAlbums,
+          songs: matchedSongs,
+        });
+      } else {
+        const results = await search(query.trim());
+        setSearchResults({
+          artists: results.artist || [],
+          albums: results.album || [],
+          songs: results.song || [],
+        });
+      }
     } catch (error) {
       console.error('Search error:', error);
     } finally {
       setIsSearching(false);
     }
-  }, [query, search]);
+  }, [query, search, appMode, localSongs, artists, albums]);
 
   const handleClear = () => {
     setQuery('');
@@ -173,6 +201,34 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
   };
 
   if (!isConfigured) {
+    if (appMode === null) {
+      return (
+        <View style={[styles.notConfiguredContainer, { backgroundColor: currentTheme.colors.background }]}>
+          <Ionicons name="musical-notes-outline" size={80} color={currentTheme.colors.primary} />
+          <Text style={[styles.title, { color: currentTheme.colors.text, fontSize: 26, marginTop: 16, textAlign: 'center' }]}>Bienvenido</Text>
+          <Text style={[styles.notConfiguredText, { color: currentTheme.colors.textSecondary, marginBottom: 40 }]}>¿Cómo te gustaría usar la aplicación?</Text>
+          
+          <View style={{ gap: 16, width: '100%', maxWidth: 320 }}>
+            <TouchableOpacity
+              style={[styles.configButton, { backgroundColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
+              onPress={() => useConfigStore.getState().setAppMode('local')}
+            >
+              <Ionicons name="folder-outline" size={24} color={currentTheme.colors.text} style={{ marginRight: 12 }} />
+              <Text style={[styles.configButtonText, { color: currentTheme.colors.text }]}>Modo Local (Descargas)</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.configButton, { backgroundColor: 'transparent', borderWidth: 2, borderColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
+              onPress={() => useConfigStore.getState().setAppMode('cloud')}
+            >
+              <Ionicons name="cloud-outline" size={24} color={currentTheme.colors.primary} style={{ marginRight: 12 }} />
+              <Text style={[styles.configButtonText, { color: currentTheme.colors.primary }]}>Servidor Nube (Subsonic)</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      );
+    }
+
     return (
       <View style={[styles.notConfiguredContainer, { backgroundColor: currentTheme.colors.background }]}>
         <Ionicons name="search" size={64} color={currentTheme.colors.textSecondary} />
@@ -196,29 +252,31 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
         <Text style={[styles.title, { color: currentTheme.colors.text }]}>Buscar</Text>
       </View>
 
-      {/* Offline Banner */}
-      {isOffline && (
+      {/* Offline/Local Mode Banner */}
+      {isCloudOffline && (
         <View style={styles.offlineBanner}>
           <Ionicons name="cloud-offline-outline" size={16} color="#fff" />
-          <Text style={styles.offlineBannerText}>Sin conexión a internet — la búsqueda no está disponible</Text>
+          <Text style={styles.offlineBannerText}>
+             Sin conexión a internet — la búsqueda no está disponible
+          </Text>
         </View>
       )}
 
       {/* Search Bar */}
       <View style={styles.searchContainer}>
-        <View style={[styles.searchBar, { backgroundColor: currentTheme.colors.surface }, isOffline && { opacity: 0.5 }]}>
+        <View style={[styles.searchBar, { backgroundColor: currentTheme.colors.surface }, isCloudOffline && { opacity: 0.5 }]}>
           <Ionicons name="search" size={20} color={currentTheme.colors.textSecondary} />
           <TextInput
             style={[styles.searchInput, { color: currentTheme.colors.text }]}
             value={query}
             onChangeText={setQuery}
-            placeholder="¿Qué quieres escuchar?"
+            placeholder={appMode === 'local' ? "¿Qué buscaremos en tus canciones?" : "¿Qué quieres escuchar?"}
             placeholderTextColor={currentTheme.colors.textSecondary}
             returnKeyType="search"
-            onSubmitEditing={isOffline ? undefined : handleSearch}
+            onSubmitEditing={isCloudOffline ? undefined : handleSearch}
             autoCapitalize="none"
             autoCorrect={false}
-            editable={!isOffline}
+            editable={!isCloudOffline}
           />
           {query.length > 0 && (
             <TouchableOpacity onPress={handleClear}>
@@ -230,10 +288,10 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
           style={[
             styles.searchButton,
             { backgroundColor: currentTheme.colors.primary },
-            (!query.trim() || isSearching || isOffline) && { opacity: 0.5 }
+            (!query.trim() || isSearching || isCloudOffline) && { opacity: 0.5 }
           ]}
           onPress={handleSearch}
-          disabled={!query.trim() || isSearching || isOffline}
+          disabled={!query.trim() || isSearching || isCloudOffline}
         >
           <Text style={[styles.searchButtonText, { color: currentTheme.colors.black }]}>Buscar</Text>
         </TouchableOpacity>
@@ -241,12 +299,14 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
 
       {/* Results */}
       <View style={styles.resultsContainer}>
-        {isOffline && !hasSearched ? (
+        {isCloudOffline && !hasSearched ? (
           <View style={styles.emptyContainer}>
             <Ionicons name="cloud-offline-outline" size={64} color={currentTheme.colors.textSecondary} />
-            <Text style={[styles.emptyTitle, { color: currentTheme.colors.text }]}>Sin conexión</Text>
+            <Text style={[styles.emptyTitle, { color: currentTheme.colors.text }]}>
+              Sin conexión
+            </Text>
             <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary }]}>
-              Necesitas conexión a internet para buscar. Tus canciones descargadas están disponibles en la Biblioteca.
+              Necesitas conexión a internet para buscar en Subsonic. Tus canciones descargadas están disponibles en la Biblioteca.
             </Text>
           </View>
         ) : (

@@ -16,3 +16,5 @@ export { AnimatedBackground } from './AnimatedBackground';
 export { SleepTimerModal } from './SleepTimerModal';
 export { VinylDisc } from './VinylDisc';
 export { AlarmRingingScreen } from './AlarmRingingScreen';
+export { LocalMetadataEditModal } from './LocalMetadataEditModal';
+export type { EditTarget } from './LocalMetadataEditModal';

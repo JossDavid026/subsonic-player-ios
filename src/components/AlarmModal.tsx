@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, useReducer } from 'react';
 import {
     View,
     Text,
@@ -29,6 +29,84 @@ const ITEM_HEIGHT = 52;
 const VISIBLE_ITEMS = 5;
 const PICKER_HEIGHT = ITEM_HEIGHT * VISIBLE_ITEMS;
 
+// ======================== ALARM FORM STATE ========================
+type AlarmFormState = {
+    hourIndex: number;
+    minuteIndex: number;
+    isAM: boolean;
+    days: boolean[];
+    name: string;
+    mode: AlarmMode;
+    playlistId?: string;
+    soundEnabled: boolean;
+    snoozeEnabled: boolean;
+    snoozeMinutes: number;
+    vibrationEnabled: boolean;
+};
+
+type AlarmFormAction =
+    | { type: 'SET_ALL'; payload: Partial<AlarmFormState> }
+    | { type: 'SET_HOUR'; payload: number }
+    | { type: 'SET_MINUTE'; payload: number }
+    | { type: 'SET_AM'; payload: boolean }
+    | { type: 'SET_DAYS'; payload: boolean[] }
+    | { type: 'SET_NAME'; payload: string }
+    | { type: 'SET_MODE'; payload: AlarmMode }
+    | { type: 'SET_PLAYLIST'; payload: string | undefined }
+    | { type: 'SET_SOUND'; payload: boolean }
+    | { type: 'SET_SNOOZE'; payload: boolean }
+    | { type: 'SET_SNOOZE_MINUTES'; payload: number }
+    | { type: 'SET_VIBRATION'; payload: boolean }
+    | { type: 'RESET' };
+
+// Stable default state to prevent re-initialization
+const DEFAULT_FORM_STATE: AlarmFormState = {
+    hourIndex: 0,
+    minuteIndex: 0,
+    isAM: true,
+    days: [false, true, true, true, true, true, false],
+    name: '',
+    mode: 'all_random',
+    playlistId: undefined,
+    soundEnabled: true,
+    snoozeEnabled: true,
+    snoozeMinutes: 5,
+    vibrationEnabled: true,
+};
+
+const alarmFormReducer = (state: AlarmFormState, action: AlarmFormAction): AlarmFormState => {
+    switch (action.type) {
+        case 'SET_ALL':
+            return { ...state, ...action.payload };
+        case 'SET_HOUR':
+            return { ...state, hourIndex: action.payload };
+        case 'SET_MINUTE':
+            return { ...state, minuteIndex: action.payload };
+        case 'SET_AM':
+            return { ...state, isAM: action.payload };
+        case 'SET_DAYS':
+            return { ...state, days: action.payload };
+        case 'SET_NAME':
+            return { ...state, name: action.payload };
+        case 'SET_MODE':
+            return { ...state, mode: action.payload };
+        case 'SET_PLAYLIST':
+            return { ...state, playlistId: action.payload };
+        case 'SET_SOUND':
+            return { ...state, soundEnabled: action.payload };
+        case 'SET_SNOOZE':
+            return { ...state, snoozeEnabled: action.payload };
+        case 'SET_SNOOZE_MINUTES':
+            return { ...state, snoozeMinutes: action.payload };
+        case 'SET_VIBRATION':
+            return { ...state, vibrationEnabled: action.payload };
+        case 'RESET':
+            return { ...DEFAULT_FORM_STATE };
+        default:
+            return state;
+    }
+};
+
 interface AlarmModalProps {
     visible: boolean;
     onClose: () => void;
@@ -51,19 +129,6 @@ const getNowTimeIndices = () => {
     return { hourIndex: h - 1, minuteIndex: m, isAM: am };
 };
 
-type AlarmDraft = {
-    hourIndex: number;
-    minuteIndex: number;
-    isAM: boolean;
-    days: boolean[];
-    name: string;
-    mode: AlarmMode;
-    playlistId?: string;
-    soundEnabled: boolean;
-    snoozeEnabled: boolean;
-    snoozeMinutes: number;
-    vibrationEnabled: boolean;
-};
 
 // ======================== WHEEL PICKER ========================
 const WheelPicker: React.FC<{
@@ -239,24 +304,66 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
     const { alarms, addAlarm, updateAlarm, deleteAlarm, toggleAlarm } = useAlarmStore();
     const { playlists, fetchPlaylists } = useLibraryStore();
     const customPlaylistImages = useLibraryStore(state => state.customPlaylistImages);
-    const lastDraftRef = useRef<AlarmDraft | null>(null);
+    const lastDraftRef = useRef<AlarmFormState | null>(null);
+    const wasVisibleRef = useRef(false);
 
     // "list" = alarm list, "edit" = create/edit form
     const [screen, setScreen] = useState<'list' | 'edit'>('list');
     const [editingAlarmId, setEditingAlarmId] = useState<string | null>(null);
 
-    // ---- Edit form state ----
-    const [selectedHourIndex, setSelectedHourIndex] = useState(() => getNowTimeIndices().hourIndex);
-    const [selectedMinuteIndex, setSelectedMinuteIndex] = useState(() => getNowTimeIndices().minuteIndex);
-    const [isAM, setIsAM] = useState(() => getNowTimeIndices().isAM);
-    const [selectedDays, setSelectedDays] = useState<boolean[]>([false, true, true, true, true, true, false]);
-    const [alarmName, setAlarmName] = useState('');
-    const [selectedMode, setSelectedMode] = useState<AlarmMode>('all_random');
-    const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | undefined>();
-    const [soundEnabled, setSoundEnabled] = useState(true);
-    const [snoozeEnabled, setSnoozeEnabled] = useState(true);
-    const [snoozeMinutes, setSnoozeMinutes] = useState(5);
-    const [vibrationEnabled, setVibrationEnabled] = useState(true);
+    // ---- Edit form state using reducer to prevent cascading re-renders ----
+    // Use stable initial state to prevent re-initialization
+    const [formState, dispatch] = useReducer(alarmFormReducer, DEFAULT_FORM_STATE);
+
+    // Destructure form state for convenience - these trigger re-renders when changed
+    const {
+        hourIndex: selectedHourIndex,
+        minuteIndex: selectedMinuteIndex,
+        isAM,
+        days: selectedDays,
+        name: alarmName,
+        mode: selectedMode,
+        playlistId: selectedPlaylistId,
+        soundEnabled,
+        snoozeEnabled,
+        snoozeMinutes,
+        vibrationEnabled,
+    } = formState;
+
+    // Individual setters that dispatch to reducer - ensure stable references
+    const setSelectedHourIndex = useCallback((val: number) => {
+        dispatch({ type: 'SET_HOUR', payload: val });
+    }, []);
+    const setSelectedMinuteIndex = useCallback((val: number) => {
+        dispatch({ type: 'SET_MINUTE', payload: val });
+    }, []);
+    const setIsAM = useCallback((val: boolean) => {
+        dispatch({ type: 'SET_AM', payload: val });
+    }, []);
+    const setSelectedDays = useCallback((val: boolean[]) => {
+        dispatch({ type: 'SET_DAYS', payload: val });
+    }, []);
+    const setAlarmName = useCallback((val: string) => {
+        dispatch({ type: 'SET_NAME', payload: val });
+    }, []);
+    const setSelectedMode = useCallback((val: AlarmMode) => {
+        dispatch({ type: 'SET_MODE', payload: val });
+    }, []);
+    const setSelectedPlaylistId = useCallback((val: string | undefined) => {
+        dispatch({ type: 'SET_PLAYLIST', payload: val });
+    }, []);
+    const setSoundEnabled = useCallback((val: boolean) => {
+        dispatch({ type: 'SET_SOUND', payload: val });
+    }, []);
+    const setSnoozeEnabled = useCallback((val: boolean) => {
+        dispatch({ type: 'SET_SNOOZE', payload: val });
+    }, []);
+    const setSnoozeMinutes = useCallback((val: number) => {
+        dispatch({ type: 'SET_SNOOZE_MINUTES', payload: val });
+    }, []);
+    const setVibrationEnabled = useCallback((val: boolean) => {
+        dispatch({ type: 'SET_VIBRATION', payload: val });
+    }, []);
 
     // Sort alarms by time
     const sortedAlarms = useMemo(() => {
@@ -267,55 +374,23 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
         });
     }, [alarms]);
 
+    // Fixed: Only fetch playlists when first becoming visible, don't reset edit state
     useEffect(() => {
-        if (visible) {
+        if (visible && !wasVisibleRef.current) {
             fetchPlaylists();
-            setScreen('list');
-            setEditingAlarmId(null);
         }
+        wasVisibleRef.current = visible;
     }, [visible]);
 
+    // Track last draft for create form - update ref when form changes
     useEffect(() => {
-        lastDraftRef.current = {
-            hourIndex: selectedHourIndex,
-            minuteIndex: selectedMinuteIndex,
-            isAM,
-            days: selectedDays,
-            name: alarmName,
-            mode: selectedMode,
-            playlistId: selectedPlaylistId,
-            soundEnabled,
-            snoozeEnabled,
-            snoozeMinutes,
-            vibrationEnabled,
-        };
-    }, [selectedHourIndex, selectedMinuteIndex, isAM, selectedDays, alarmName, selectedMode, selectedPlaylistId, soundEnabled, snoozeEnabled, snoozeMinutes, vibrationEnabled]);
+        lastDraftRef.current = formState;
+    }, [formState]);
 
     const openCreateForm = () => {
         setEditingAlarmId(null);
-        const draft = lastDraftRef.current ?? {
-            ...getNowTimeIndices(),
-            days: [false, true, true, true, true, true, false],
-            name: '',
-            mode: 'all_random' as AlarmMode,
-            playlistId: undefined,
-            soundEnabled: true,
-            snoozeEnabled: true,
-            snoozeMinutes: 5,
-            vibrationEnabled: true,
-        };
-
-        setSelectedHourIndex(draft.hourIndex);
-        setSelectedMinuteIndex(draft.minuteIndex);
-        setIsAM(draft.isAM);
-        setSelectedDays(draft.days);
-        setAlarmName(draft.name);
-        setSelectedMode(draft.mode);
-        setSelectedPlaylistId(draft.playlistId);
-        setSoundEnabled(draft.soundEnabled);
-        setSnoozeEnabled(draft.snoozeEnabled);
-        setSnoozeMinutes(draft.snoozeMinutes);
-        setVibrationEnabled(draft.vibrationEnabled);
+        const draft = lastDraftRef.current ?? { ...DEFAULT_FORM_STATE };
+        dispatch({ type: 'SET_ALL', payload: draft });
         setScreen('edit');
     };
 
@@ -325,17 +400,24 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
         const am = h < 12;
         if (h === 0) h = 12;
         else if (h > 12) h -= 12;
-        setSelectedHourIndex(h - 1);
-        setSelectedMinuteIndex(alarm.minute);
-        setIsAM(am);
-        setSelectedDays([...alarm.days]);
-        setAlarmName(alarm.name);
-        setSelectedMode(alarm.mode);
-        setSelectedPlaylistId(alarm.playlistId);
-        setSnoozeEnabled(alarm.snoozeEnabled);
-        setSnoozeMinutes(alarm.snoozeMinutes);
-        setVibrationEnabled(alarm.vibrationEnabled);
-        setSoundEnabled(true);
+
+        // Batch all state updates in a single dispatch to prevent cascading re-renders
+        dispatch({
+            type: 'SET_ALL',
+            payload: {
+                hourIndex: h - 1,
+                minuteIndex: alarm.minute,
+                isAM: am,
+                days: [...alarm.days],
+                name: alarm.name,
+                mode: alarm.mode,
+                playlistId: alarm.playlistId,
+                snoozeEnabled: alarm.snoozeEnabled,
+                snoozeMinutes: alarm.snoozeMinutes,
+                vibrationEnabled: alarm.vibrationEnabled,
+                soundEnabled: true,
+            },
+        });
         setScreen('edit');
     };
 
@@ -421,6 +503,7 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
         } else {
             addAlarm(alarmData);
         }
+        dispatch({ type: 'RESET' });
         setScreen('list');
     };
 
@@ -456,8 +539,9 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
     const hasAnimatedBg = !!currentTheme.flags?.animatedBackground;
     const hasBgImage = !!currentTheme.flags?.useBackgroundImage;
 
-    // Themed background wrapper
-    const ThemedContainer: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+    // Themed background wrapper - using a render function instead of inline component
+    // to avoid React unmounting/remounting children on every re-render
+    const renderThemedContainer = useCallback((children: React.ReactNode) => {
         if (hasAnimatedBg && currentTheme.flags?.animatedBackground) {
             return (
                 <View style={[styles.fullScreenContainer, { backgroundColor: colors.background }]}>
@@ -484,11 +568,11 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                 {children}
             </View>
         );
-    };
+    }, [hasAnimatedBg, hasBgImage, colors.background, currentTheme.flags?.animatedBackground]);
 
     // ======================== LIST SCREEN ========================
-    const renderListScreen = () => (
-        <ThemedContainer>
+    const renderListScreen = () => renderThemedContainer(
+        <>
             <View style={styles.listHeader}>
                 <TouchableOpacity onPress={onClose} style={styles.listHeaderBtn}>
                     <Ionicons name="close" size={26} color={colors.text} />
@@ -525,15 +609,15 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                     ))}
                 </ScrollView>
             )}
-        </ThemedContainer>
+        </>
     );
 
     // ======================== EDIT SCREEN ========================
-    const renderEditScreen = () => (
-        <ThemedContainer>
+    const renderEditScreen = () => renderThemedContainer(
+        <>
             {/* Top buttons */}
             <View style={styles.topBar}>
-                <TouchableOpacity onPress={() => setScreen('list')}>
+                <TouchableOpacity onPress={() => { dispatch({ type: 'RESET' }); setScreen('list'); }}>
                     <Text style={[styles.topBarText, { color: colors.textSecondary }]}>Cancelar</Text>
                 </TouchableOpacity>
                 <TouchableOpacity onPress={handleSave}>
@@ -747,6 +831,7 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                             style={styles.deleteButton}
                             onPress={() => {
                                 deleteAlarm(editingAlarmId);
+                                dispatch({ type: 'RESET' });
                                 setScreen('list');
                             }}
                         >
@@ -758,7 +843,7 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                     <View style={{ height: 40 }} />
                 </ScrollView>
             </KeyboardAvoidingView>
-        </ThemedContainer>
+        </>
     );
 
     return (
@@ -767,7 +852,7 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
             animationType="slide"
             transparent={false}
             onRequestClose={() => {
-                if (screen === 'edit') setScreen('list');
+                if (screen === 'edit') { dispatch({ type: 'RESET' }); setScreen('list'); }
                 else onClose();
             }}
         >

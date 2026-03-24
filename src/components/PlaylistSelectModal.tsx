@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, FlatList, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useLibraryStore } from '../store';
+import { useLibraryStore, useConfigStore, useLocalPlaylistStore } from '../store';
 import type { Song } from '../types';
 
 export interface PlaylistSelectModalProps {
@@ -11,37 +11,73 @@ export interface PlaylistSelectModalProps {
 }
 
 export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visible, songs, onClose }) => {
-    const { playlists, fetchPlaylists, createPlaylist, addSongToPlaylist, addSongsToPlaylist } = useLibraryStore();
+    const { playlists: serverPlaylists, fetchPlaylists, createPlaylist: createServerPlaylist, addSongToPlaylist: addServerSong, addSongsToPlaylist: addServerSongs } = useLibraryStore();
+    const { appMode } = useConfigStore();
+    const {
+        playlists: localPlaylists,
+        loadPlaylists: loadLocalPlaylists,
+        createPlaylist: createLocalPlaylist,
+        addSong: addLocalSong,
+        addSongs: addLocalSongs,
+    } = useLocalPlaylistStore();
+
+    const isLocalMode = appMode === 'local';
+
     const [isCreating, setIsCreating] = useState(false);
     const [newPlaylistName, setNewPlaylistName] = useState('');
 
     useEffect(() => {
         if (visible) {
-            fetchPlaylists();
+            if (isLocalMode) {
+                loadLocalPlaylists();
+            } else {
+                fetchPlaylists();
+            }
             setIsCreating(false);
             setNewPlaylistName('');
         }
-    }, [visible]);
+    }, [visible, isLocalMode]);
 
     if (!songs || songs.length === 0) return null;
 
     const handleSelectPlaylist = async (playlistId: string) => {
-        const songIds = songs.map(s => s.id);
-        if (songIds.length === 1) {
-            await addSongToPlaylist(playlistId, songIds[0]);
+        if (isLocalMode) {
+            if (songs.length === 1) {
+                await addLocalSong(playlistId, songs[0]);
+            } else {
+                await addLocalSongs(playlistId, songs);
+            }
         } else {
-            await addSongsToPlaylist(playlistId, songIds);
+            const songIds = songs.map(s => s.id);
+            if (songIds.length === 1) {
+                await addServerSong(playlistId, songIds[0]);
+            } else {
+                await addServerSongs(playlistId, songIds);
+            }
         }
         onClose();
     };
 
     const handleCreatePlaylist = async () => {
-        if (newPlaylistName.trim()) {
-            await createPlaylist(newPlaylistName.trim());
-            setIsCreating(false);
-            setNewPlaylistName('');
+        if (!newPlaylistName.trim()) return;
+        if (isLocalMode) {
+            const newPl = await createLocalPlaylist(newPlaylistName.trim());
+            // Immediately add the songs to the newly created playlist
+            if (songs.length === 1) {
+                await addLocalSong(newPl.id, songs[0]);
+            } else {
+                await addLocalSongs(newPl.id, songs);
+            }
+        } else {
+            await createServerPlaylist(newPlaylistName.trim());
         }
+        setIsCreating(false);
+        setNewPlaylistName('');
     };
+
+    const displayPlaylists = isLocalMode
+        ? localPlaylists.map(lp => ({ id: lp.id, name: lp.name, songCount: lp.songs.length }))
+        : serverPlaylists.map(p => ({ id: p.id, name: p.name, songCount: p.songCount }));
 
     return (
         <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -85,7 +121,7 @@ export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visibl
                                     </TouchableOpacity>
 
                                     <FlatList
-                                        data={playlists}
+                                        data={displayPlaylists}
                                         keyExtractor={(item, index) => `${item.id}-${index}`}
                                         renderItem={({ item }) => (
                                             <TouchableOpacity style={styles.playlistItem} onPress={() => handleSelectPlaylist(item.id)}>
@@ -94,6 +130,11 @@ export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visibl
                                             </TouchableOpacity>
                                         )}
                                         style={styles.list}
+                                        ListEmptyComponent={
+                                            <View style={styles.emptyContainer}>
+                                                <Text style={styles.emptyText}>No hay playlists. Crea una nueva.</Text>
+                                            </View>
+                                        }
                                     />
                                 </>
                             )}
@@ -205,5 +246,13 @@ const styles = StyleSheet.create({
         color: '#ffffff',
         fontSize: 16,
         fontWeight: 'bold',
+    },
+    emptyContainer: {
+        paddingVertical: 32,
+        alignItems: 'center',
+    },
+    emptyText: {
+        color: '#b3b3b3',
+        fontSize: 14,
     },
 });
