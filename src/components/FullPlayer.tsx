@@ -23,6 +23,7 @@ import { VinylDisc } from './VinylDisc';
 import { ThemeIcon } from './ThemeIcon';
 import { AnimatedBackground } from './AnimatedBackground';
 import { SleepTimerModal } from './SleepTimerModal';
+import { LyricsModal } from './LyricsModal';
 import { useIsTablet } from '../hooks/useIsTablet';
 import { useLandscape } from '../hooks/useLandscape';
 import { subsonicApi } from '../api/subsonic';
@@ -652,6 +653,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekPosition, setSeekPosition] = useState(0);
   const [showQueue, setShowQueue] = useState(false);
+  const [showLyrics, setShowLyrics] = useState(false);
   const [isImmersive, setIsImmersive] = useState(false);
   const [showSleepTimer, setShowSleepTimer] = useState(false);
   const { currentTheme } = useThemeStore();
@@ -769,7 +771,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
         <TouchableOpacity onPress={onClose} style={styles.closeButton}>
           <Ionicons name="chevron-down" size={32} color={currentTheme.colors.text} />
         </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: currentTheme.colors.text }]}>{showQueue ? 'COLA' : 'REPRODUCIENDO'}</Text>
+        <Text style={[styles.headerTitle, { color: currentTheme.colors.text }]}>{showLyrics ? 'LETRAS' : (showQueue ? 'COLA' : 'REPRODUCIENDO')}</Text>
         <View style={styles.headerActions}>
           <TouchableOpacity style={styles.moreButton} onPress={() => setShowSleepTimer(true)}>
             <Ionicons
@@ -778,16 +780,29 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
               color={sleepTimerActive ? currentTheme.colors.primary : currentTheme.colors.text}
             />
           </TouchableOpacity>
+          <TouchableOpacity style={styles.moreButton} onPress={() => { setShowLyrics(!showLyrics); setShowQueue(false); }}>
+            <Ionicons
+              name="document-text-outline"
+              size={22}
+              color={showLyrics ? currentTheme.colors.primary : currentTheme.colors.text}
+            />
+          </TouchableOpacity>
           <TouchableOpacity style={styles.moreButton} onPress={() => setIsImmersive(true)}>
             <Ionicons name="expand" size={22} color={currentTheme.colors.text} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.moreButton} onPress={() => setShowQueue(!showQueue)}>
+          <TouchableOpacity style={styles.moreButton} onPress={() => { setShowQueue(!showQueue); setShowLyrics(false); }}>
             <Ionicons name={showQueue ? "close" : "list"} size={26} color={currentTheme.colors.text} />
           </TouchableOpacity>
         </View>
       </View>
 
-      {showQueue ? (
+      {showLyrics ? (
+        <LyricsModal
+          visible={showLyrics}
+          onClose={() => setShowLyrics(false)}
+          currentSong={currentSong}
+        />
+      ) : showQueue ? (
         <View style={styles.queueContainer}>
           <DraggableFlatList
             data={queue}
