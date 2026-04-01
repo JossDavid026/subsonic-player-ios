@@ -1,18 +1,28 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
   TextInput,
-  FlatList,
   StyleSheet,
   TouchableOpacity,
   Keyboard,
   ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { usePlayerStore, useLibraryStore, useConfigStore, useThemeStore, useNetworkStore } from '../store';
-import { AlbumCard, ArtistCard, SongItem } from '../components';
-import type { Album, Artist, Song } from '../types';
+import { AlbumArt, AlbumCard, ArtistCard, EmptyStateCard, SongItem, SongItemSkeleton } from '../components';
+import type { Album, Artist, Song, GlobalSearchSnapshot, Playlist } from '../types';
+
+const SEARCH_HISTORY_KEY = 'search_history_v1';
+const MAX_SEARCH_HISTORY = 12;
+
+type SearchSection =
+  | { type: 'history'; title: string; items: string[] }
+  | { type: 'songs'; title: string; sourceLabel: string; items: Song[] }
+  | { type: 'albums'; title: string; sourceLabel: string; items: Album[] }
+  | { type: 'artists'; title: string; sourceLabel: string; items: Artist[] }
+  | { type: 'playlists'; title: string; sourceLabel: string; items: Array<{ playlist: Playlist; source: 'local' | 'navidrome' | 'tidal' }> };
 
 interface SearchScreenProps {
   navigation?: any;
@@ -20,73 +30,112 @@ interface SearchScreenProps {
 
 export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
   const [query, setQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<{
-    artists: Artist[];
-    albums: Album[];
-    songs: Song[];
-  }>({ artists: [], albums: [], songs: [] });
+  const [searchSnapshot, setSearchSnapshot] = useState<GlobalSearchSnapshot | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
+  const [searchHistory, setSearchHistory] = useState<string[]>([]);
+  const activeSearchIdRef = useRef(0);
 
-  const { search, localSongs, artists, albums } = useLibraryStore();
+  const { searchGlobal } = useLibraryStore();
   const { playSong } = usePlayerStore();
+  const playbackHistory = usePlayerStore(state => state.playbackHistory);
   const { isConfigured, appMode } = useConfigStore();
   const { currentTheme } = useThemeStore();
-  const { isOffline } = useNetworkStore();
+  const { isOffline, isPoorConnection } = useNetworkStore();
   
   // If we are offline but in cloud mode, then we truly cannot search Subsonic
   const isCloudOffline = isOffline && appMode === 'cloud';
 
-  const handleSearch = useCallback(async () => {
-    if (!query.trim()) return;
+  useEffect(() => {
+    AsyncStorage.getItem(SEARCH_HISTORY_KEY)
+      .then((raw) => setSearchHistory(raw ? JSON.parse(raw) : []))
+      .catch(() => setSearchHistory([]));
+  }, []);
 
-    Keyboard.dismiss();
+  const persistSearchHistory = useCallback(async (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    const next = [trimmed, ...searchHistory.filter((item) => item.toLowerCase() !== trimmed.toLowerCase())].slice(0, MAX_SEARCH_HISTORY);
+    setSearchHistory(next);
+    await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
+  }, [searchHistory]);
+
+  const recentSongs = useMemo(
+    () => playbackHistory.map((entry) => entry.song).filter((song, index, arr) => arr.findIndex((s) => s.id === song.id) === index).slice(0, 8),
+    [playbackHistory]
+  );
+
+  const runSearch = useCallback(async (rawValue: string, shouldPersist: boolean = false) => {
+    const trimmed = rawValue.trim();
+    const searchId = activeSearchIdRef.current + 1;
+    activeSearchIdRef.current = searchId;
+
+    if (!trimmed) {
+      setSearchSnapshot(null);
+      setHasSearched(false);
+      setIsSearching(false);
+      return;
+    }
+
     setIsSearching(true);
     setHasSearched(true);
 
     try {
-      if (appMode === 'local') {
-        const lowerQuery = query.trim().toLowerCase();
-        
-        const matchedSongs = localSongs.filter(s => 
-          s.title.toLowerCase().includes(lowerQuery) || 
-          (s.artist && s.artist.toLowerCase().includes(lowerQuery)) ||
-          (s.album && s.album.toLowerCase().includes(lowerQuery))
-        );
-        
-        const matchedArtists = artists.filter(a => 
-          a.name.toLowerCase().includes(lowerQuery)
-        );
-        
-        const matchedAlbums = albums.filter(a => 
-          a.name.toLowerCase().includes(lowerQuery) ||
-          (a.artist && a.artist.toLowerCase().includes(lowerQuery))
-        );
-        
-        setSearchResults({
-          artists: matchedArtists,
-          albums: matchedAlbums,
-          songs: matchedSongs,
-        });
-      } else {
-        const results = await search(query.trim());
-        setSearchResults({
-          artists: results.artist || [],
-          albums: results.album || [],
-          songs: results.song || [],
-        });
+      if (shouldPersist) {
+        await persistSearchHistory(trimmed);
       }
+      const finalSnapshot = await searchGlobal(trimmed, {
+        onUpdate: (partial) => {
+          if (activeSearchIdRef.current !== searchId) return;
+          setSearchSnapshot(partial);
+        },
+      });
+      if (activeSearchIdRef.current !== searchId) return;
+      setSearchSnapshot(finalSnapshot);
     } catch (error) {
+      if (activeSearchIdRef.current !== searchId) return;
       console.error('Search error:', error);
     } finally {
+      if (activeSearchIdRef.current !== searchId) return;
       setIsSearching(false);
     }
-  }, [query, search, appMode, localSongs, artists, albums]);
+  }, [persistSearchHistory, searchGlobal]);
+
+  const handleSearch = useCallback(async () => {
+    Keyboard.dismiss();
+    await runSearch(query, true);
+  }, [query, runSearch]);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setSearchSnapshot(null);
+      setHasSearched(false);
+      setIsSearching(false);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      runSearch(trimmed, false);
+    }, 220);
+
+    return () => clearTimeout(timer);
+  }, [query, runSearch]);
 
   const handleClear = () => {
+    activeSearchIdRef.current += 1;
     setQuery('');
-    setSearchResults({ artists: [], albums: [], songs: [] });
+    setSearchSnapshot(null);
     setHasSearched(false);
+    setIsSearching(false);
+  };
+
+  const handlePickHistory = (value: string) => {
+    setQuery(value);
+  };
+
+  const handlePlaylistPress = (playlist: Playlist) => {
+    navigation?.navigate('PlaylistDetail', { playlistId: playlist.id, playlistName: playlist.name });
   };
 
   const handleAlbumPress = (album: Album) => {
@@ -98,105 +147,203 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
   };
 
   const handleSongPress = (song: Song) => {
-    playSong(song, searchResults.songs);
+    const queue =
+      appMode === 'local'
+        ? (searchSnapshot?.results.localSongs || [])
+        : (searchSnapshot?.results.remoteSongs || []);
+    playSong(song, queue.length > 0 ? queue : [song]);
   };
+
+  const searchSections = useMemo<SearchSection[]>(() => {
+    if (!hasSearched) {
+      const sections: SearchSection[] = [];
+      if (searchHistory.length > 0) sections.push({ type: 'history', title: 'Recientes', items: searchHistory.slice(0, 8) });
+      if (recentSongs.length > 0) sections.push({ type: 'songs', title: 'Recientes', sourceLabel: 'Tu historial', items: recentSongs });
+      return sections;
+    }
+
+    const results = searchSnapshot?.results;
+    if (!results) return [];
+    const sections: SearchSection[] = [];
+    if (results.recentSongs.length > 0) sections.push({ type: 'songs', title: 'Recientes', sourceLabel: 'Tu historial', items: results.recentSongs });
+    if (results.localSongs.length > 0) sections.push({ type: 'songs', title: 'Canciones', sourceLabel: 'Local', items: results.localSongs });
+    if (results.remoteSongs.length > 0) sections.push({ type: 'songs', title: 'Canciones', sourceLabel: appMode === 'tidal' ? 'Tidal' : 'Navidrome', items: results.remoteSongs });
+    if (results.localAlbums.length > 0) sections.push({ type: 'albums', title: 'Álbumes', sourceLabel: 'Local', items: results.localAlbums });
+    if (results.remoteAlbums.length > 0) sections.push({ type: 'albums', title: 'Álbumes', sourceLabel: appMode === 'tidal' ? 'Tidal' : 'Navidrome', items: results.remoteAlbums });
+    if (results.localArtists.length > 0) sections.push({ type: 'artists', title: 'Artistas', sourceLabel: 'Local', items: results.localArtists });
+    if (results.remoteArtists.length > 0) sections.push({ type: 'artists', title: 'Artistas', sourceLabel: appMode === 'tidal' ? 'Tidal' : 'Navidrome', items: results.remoteArtists });
+    if (results.localPlaylists.length > 0) sections.push({
+      type: 'playlists',
+      title: 'Playlists',
+      sourceLabel: 'Local',
+      items: results.localPlaylists.map((playlist) => ({ playlist, source: 'local' })),
+    });
+    if (results.remotePlaylists.length > 0) sections.push({
+      type: 'playlists',
+      title: 'Playlists',
+      sourceLabel: appMode === 'tidal' ? 'Tidal' : 'Navidrome',
+      items: results.remotePlaylists,
+    });
+    return sections;
+  }, [appMode, hasSearched, recentSongs, searchHistory, searchSnapshot]);
 
   const renderResults = () => {
     if (!hasSearched) {
       return (
-        <View style={styles.emptyContainer}>
-          <Ionicons name="search" size={64} color={currentTheme.colors.textSecondary} />
-          <Text style={[styles.emptyTitle, { color: currentTheme.colors.text }]}>Busca tu música</Text>
-          <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary }]}>
-            Encuentra artistas, álbumes y canciones en tu biblioteca
-          </Text>
-        </View>
+        <ScrollView contentContainerStyle={styles.resultsContent} showsVerticalScrollIndicator={false}>
+          <EmptyStateCard
+            icon="search-outline"
+            title="Busca dentro del modo actual"
+            description={`Verás recientes y resultados de ${appMode === 'local' ? 'tu biblioteca local' : appMode === 'tidal' ? 'Tidal' : 'tu servidor Navidrome'} sin mezclar catálogos.`}
+          />
+          {searchSections.map((section, index) => {
+            if (section.type === 'history') {
+              return (
+                <View key={`history-${index}`} style={styles.blockSection}>
+                  <Text style={[styles.blockTitle, { color: currentTheme.colors.text }]}>Búsquedas recientes</Text>
+                  <View style={styles.historyWrap}>
+                    {section.items.map((item) => (
+                      <TouchableOpacity
+                        key={item}
+                        style={[styles.historyChip, { backgroundColor: currentTheme.colors.surface }]}
+                        onPress={() => handlePickHistory(item)}
+                      >
+                        <Ionicons name="time-outline" size={14} color={currentTheme.colors.textSecondary} />
+                        <Text style={[styles.historyChipText, { color: currentTheme.colors.text }]}>{item}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              );
+            }
+            return null;
+          })}
+        </ScrollView>
       );
     }
 
-    if (isSearching) {
+    if (isSearching && !searchSnapshot) {
       return (
         <View style={styles.emptyContainer}>
-          <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary }]}>Buscando...</Text>
+          <SongItemSkeleton />
+          <SongItemSkeleton />
+          <SongItemSkeleton />
         </View>
       );
     }
 
-    const { artists, albums, songs } = searchResults;
-    const hasResults = artists.length > 0 || albums.length > 0 || songs.length > 0;
+    const hasResults = searchSections.length > 0;
 
     if (!hasResults) {
       return (
-        <View style={styles.emptyContainer}>
-          <Ionicons name="sad-outline" size={64} color={currentTheme.colors.textSecondary} />
-          <Text style={[styles.emptyTitle, { color: currentTheme.colors.text }]}>No se encontraron resultados</Text>
-          <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary }]}>
-            Intenta con otra búsqueda
-          </Text>
-        </View>
+        <EmptyStateCard
+          icon="sad-outline"
+          title="No se encontraron resultados"
+          description="Prueba otro término, revisa tu conexión o cambia de modo para ampliar la búsqueda."
+        />
       );
     }
 
     return (
-      <FlatList
-        data={[
-          { type: 'header', title: 'Canciones', count: songs.length },
-          ...songs.map((s) => ({ type: 'song', data: s })),
-          { type: 'header', title: 'Álbumes', count: albums.length },
-          ...albums.map((a) => ({ type: 'album', data: a })),
-          { type: 'header', title: 'Artistas', count: artists.length },
-          ...artists.map((a) => ({ type: 'artist', data: a })),
-        ]}
-        keyExtractor={(item: any, index) => `${item.type}-${index}`}
-        contentContainerStyle={styles.resultsContent}
-        renderItem={({ item }: { item: any }) => {
-          if (item.type === 'header') {
-            if (item.count === 0) return null;
+      <ScrollView contentContainerStyle={styles.resultsContent} showsVerticalScrollIndicator={false}>
+        {searchSections.map((section, index) => {
+          if (section.type === 'songs') {
             return (
-              <View style={styles.sectionHeader}>
-                <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>{item.title}</Text>
-                <Text style={[styles.sectionCount, { color: currentTheme.colors.textSecondary }]}>({item.count})</Text>
+              <View key={`${section.title}-${index}`} style={styles.blockSection}>
+                <View style={styles.sectionHeader}>
+                  <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>{section.title}</Text>
+                  <View style={[styles.sourcePill, { backgroundColor: currentTheme.colors.surface }]}>
+                    <Text style={[styles.sourcePillText, { color: currentTheme.colors.textSecondary }]}>{section.sourceLabel}</Text>
+                  </View>
+                  <Text style={[styles.sectionCount, { color: currentTheme.colors.textSecondary }]}>{section.items.length}</Text>
+                </View>
+                {section.items.map((song, songIndex) => (
+                  <SongItem key={`${song.id}-${songIndex}`} song={song} onPress={handleSongPress} showArt />
+                ))}
               </View>
             );
           }
 
-          if (item.type === 'song') {
+          if (section.type === 'albums') {
             return (
-              <SongItem
-                song={item.data}
-                onPress={handleSongPress}
-                showArt={true}
-              />
-            );
-          }
-
-          if (item.type === 'album') {
-            return (
-              <View style={styles.horizontalItem}>
-                <AlbumCard
-                  album={item.data}
-                  onPress={handleAlbumPress}
-                  size={120}
-                />
+              <View key={`${section.title}-${index}`} style={styles.blockSection}>
+                <View style={styles.sectionHeader}>
+                  <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>{section.title}</Text>
+                  <View style={[styles.sourcePill, { backgroundColor: currentTheme.colors.surface }]}>
+                    <Text style={[styles.sourcePillText, { color: currentTheme.colors.textSecondary }]}>{section.sourceLabel}</Text>
+                  </View>
+                  <Text style={[styles.sectionCount, { color: currentTheme.colors.textSecondary }]}>{section.items.length}</Text>
+                </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalScroller}>
+                  {section.items.map((album, albumIndex) => (
+                    <AlbumCard key={`${album.id}-${albumIndex}`} album={album} onPress={handleAlbumPress} size={120} />
+                  ))}
+                </ScrollView>
               </View>
             );
           }
 
-          if (item.type === 'artist') {
+          if (section.type === 'artists') {
             return (
-              <View style={styles.horizontalItem}>
-                <ArtistCard
-                  artist={item.data}
-                  onPress={handleArtistPress}
-                  size={120}
-                />
+              <View key={`${section.title}-${index}`} style={styles.blockSection}>
+                <View style={styles.sectionHeader}>
+                  <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>{section.title}</Text>
+                  <View style={[styles.sourcePill, { backgroundColor: currentTheme.colors.surface }]}>
+                    <Text style={[styles.sourcePillText, { color: currentTheme.colors.textSecondary }]}>{section.sourceLabel}</Text>
+                  </View>
+                  <Text style={[styles.sectionCount, { color: currentTheme.colors.textSecondary }]}>{section.items.length}</Text>
+                </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalScroller}>
+                  {section.items.map((artist, artistIndex) => (
+                    <ArtistCard key={`${artist.id}-${artistIndex}`} artist={artist} onPress={handleArtistPress} size={120} />
+                  ))}
+                </ScrollView>
+              </View>
+            );
+          }
+
+          if (section.type === 'playlists') {
+            return (
+              <View key={`${section.title}-${index}`} style={styles.blockSection}>
+                <View style={styles.sectionHeader}>
+                  <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>{section.title}</Text>
+                  <View style={[styles.sourcePill, { backgroundColor: currentTheme.colors.surface }]}>
+                    <Text style={[styles.sourcePillText, { color: currentTheme.colors.textSecondary }]}>{section.sourceLabel}</Text>
+                  </View>
+                  <Text style={[styles.sectionCount, { color: currentTheme.colors.textSecondary }]}>{section.items.length}</Text>
+                </View>
+                {section.items.map(({ playlist, source }, playlistIndex) => (
+                  <TouchableOpacity
+                    key={`${playlist.id}-${playlistIndex}`}
+                    style={[styles.playlistRow, { backgroundColor: currentTheme.colors.surface }]}
+                    onPress={() => handlePlaylistPress(playlist)}
+                    activeOpacity={0.8}
+                  >
+                    <AlbumArt
+                      coverArtId={source === 'local' ? undefined : playlist.coverArt}
+                      localUri={source === 'local' ? playlist.coverArt : undefined}
+                      size={54}
+                      borderRadius={14}
+                      iconSize={20}
+                    />
+                    <View style={styles.playlistCopy}>
+                      <Text style={[styles.playlistTitle, { color: currentTheme.colors.text }]} numberOfLines={1}>
+                        {playlist.name}
+                      </Text>
+                      <Text style={[styles.playlistMeta, { color: currentTheme.colors.textSecondary }]} numberOfLines={1}>
+                        {playlist.songCount} canciones
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={currentTheme.colors.textSecondary} />
+                  </TouchableOpacity>
+                ))}
               </View>
             );
           }
 
           return null;
-        }}
-      />
+        })}
+      </ScrollView>
     );
   };
 
@@ -250,6 +397,9 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
       {/* Header */}
       <View style={styles.header}>
         <Text style={[styles.title, { color: currentTheme.colors.text }]}>Buscar</Text>
+        <Text style={[styles.subtitle, { color: currentTheme.colors.textSecondary }]}>
+          Recientes y resultados de {appMode === 'tidal' ? 'Tidal' : appMode === 'cloud' ? 'tu servidor' : 'tu dispositivo'} en una sola búsqueda.
+        </Text>
       </View>
 
       {/* Offline/Local Mode Banner */}
@@ -257,7 +407,15 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
         <View style={styles.offlineBanner}>
           <Ionicons name="cloud-offline-outline" size={16} color="#fff" />
           <Text style={styles.offlineBannerText}>
-             Sin conexión a internet — la búsqueda no está disponible
+             Sin conexión: se prioriza tu contenido local
+          </Text>
+        </View>
+      )}
+      {!isCloudOffline && isPoorConnection && appMode !== 'local' && (
+        <View style={[styles.offlineBanner, { backgroundColor: '#b9770e' }]}>
+          <Ionicons name="speedometer-outline" size={16} color="#fff" />
+          <Text style={styles.offlineBannerText}>
+            Red inestable: primero verás resultados locales y recientes
           </Text>
         </View>
       )}
@@ -300,17 +458,23 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
       {/* Results */}
       <View style={styles.resultsContainer}>
         {isCloudOffline && !hasSearched ? (
-          <View style={styles.emptyContainer}>
-            <Ionicons name="cloud-offline-outline" size={64} color={currentTheme.colors.textSecondary} />
-            <Text style={[styles.emptyTitle, { color: currentTheme.colors.text }]}>
-              Sin conexión
-            </Text>
-            <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary }]}>
-              Necesitas conexión a internet para buscar en Subsonic. Tus canciones descargadas están disponibles en la Biblioteca.
-            </Text>
-          </View>
+          <EmptyStateCard
+            icon="cloud-offline-outline"
+            title="Sin conexión"
+            description="La búsqueda del servidor no está disponible ahora. Tus canciones descargadas siguen visibles en Biblioteca."
+          />
         ) : (
-          renderResults()
+          <>
+            {isSearching && searchSnapshot ? (
+              <View style={[styles.searchingInlineBanner, { backgroundColor: currentTheme.colors.surface }]}>
+                <Ionicons name="sync-outline" size={14} color={currentTheme.colors.textSecondary} />
+                <Text style={[styles.searchingInlineText, { color: currentTheme.colors.textSecondary }]}>
+                  Buscando mas resultados...
+                </Text>
+              </View>
+            ) : null}
+            {renderResults()}
+          </>
         )}
       </View>
     </View>
@@ -351,6 +515,11 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: 'bold',
   },
+  subtitle: {
+    fontSize: 14,
+    marginTop: 8,
+    lineHeight: 20,
+  },
   searchContainer: {
     flexDirection: 'row',
     paddingHorizontal: 16,
@@ -386,11 +555,38 @@ const styles = StyleSheet.create({
   resultsContent: {
     paddingBottom: 100,
   },
+  blockSection: {
+    marginBottom: 22,
+  },
+  blockTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    paddingHorizontal: 16,
+    marginBottom: 10,
+  },
   emptyContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 32,
+  },
+  historyWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    paddingHorizontal: 16,
+  },
+  historyChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  historyChipText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   emptyTitle: {
     fontSize: 20,
@@ -405,6 +601,7 @@ const styles = StyleSheet.create({
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     paddingHorizontal: 16,
     paddingVertical: 12,
     marginTop: 8,
@@ -417,9 +614,59 @@ const styles = StyleSheet.create({
     fontSize: 14,
     marginLeft: 8,
   },
+  sourcePill: {
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    marginLeft: 10,
+  },
+  sourcePillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
   horizontalItem: {
     paddingHorizontal: 16,
     paddingVertical: 8,
+  },
+  horizontalScroller: {
+    paddingHorizontal: 16,
+  },
+  playlistRow: {
+    marginHorizontal: 16,
+    marginBottom: 10,
+    borderRadius: 20,
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  playlistCopy: {
+    flex: 1,
+    marginLeft: 12,
+    marginRight: 12,
+  },
+  playlistTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  playlistMeta: {
+    fontSize: 12,
+    marginTop: 4,
+  },
+  searchingInlineBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  searchingInlineText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   offlineBanner: {
     flexDirection: 'row',

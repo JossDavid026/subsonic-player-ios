@@ -11,6 +11,7 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Song, Playlist } from '../types';
+import { getPlaylistDuplicateIndices } from '../utils/playlistDedupe';
 
 // ---- Types ----
 
@@ -48,6 +49,11 @@ interface LocalPlaylistStore {
 
     /** Remove a song at a specific index from a local playlist */
     removeSongAtIndex: (playlistId: string, index: number) => Promise<void>;
+    /** Reorder songs inside a local playlist */
+    reorderSongs: (playlistId: string, fromIndex: number, toIndex: number) => Promise<void>;
+
+    /** Remove duplicate entries (same id or same title+artist+duration). Returns how many were removed. */
+    dedupePlaylist: (playlistId: string) => Promise<number>;
 
     /** Get a single playlist by id */
     getPlaylist: (playlistId: string) => LocalPlaylist | undefined;
@@ -147,6 +153,41 @@ export const useLocalPlaylistStore = create<LocalPlaylistStore>((set, get) => ({
         });
         set({ playlists: updated });
         await persist(updated);
+    },
+
+    reorderSongs: async (playlistId: string, fromIndex: number, toIndex: number) => {
+        if (fromIndex === toIndex) return;
+        const updated = get().playlists.map(p => {
+            if (p.id !== playlistId) return p;
+            const nextSongs = [...p.songs];
+            if (
+                fromIndex < 0 ||
+                toIndex < 0 ||
+                fromIndex >= nextSongs.length ||
+                toIndex >= nextSongs.length
+            ) {
+                return p;
+            }
+            const [moved] = nextSongs.splice(fromIndex, 1);
+            nextSongs.splice(toIndex, 0, moved);
+            return { ...p, songs: nextSongs, updatedAt: Date.now() };
+        });
+        set({ playlists: updated });
+        await persist(updated);
+    },
+
+    dedupePlaylist: async (playlistId: string) => {
+        const p = get().playlists.find((x) => x.id === playlistId);
+        if (!p || p.songs.length === 0) return 0;
+        const removeIdx = new Set(getPlaylistDuplicateIndices(p.songs));
+        if (removeIdx.size === 0) return 0;
+        const nextSongs = p.songs.filter((_, i) => !removeIdx.has(i));
+        const updated = get().playlists.map((pl) =>
+            pl.id === playlistId ? { ...pl, songs: nextSongs, updatedAt: Date.now() } : pl
+        );
+        set({ playlists: updated });
+        await persist(updated);
+        return removeIdx.size;
     },
 
     getPlaylist: (playlistId: string) => {

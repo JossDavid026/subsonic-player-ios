@@ -3,6 +3,7 @@ import { View, Image, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { subsonicApi } from '../api/subsonic';
 import { CacheManager } from '../services/CacheManager';
+import { useThemeStore } from '../store';
 
 interface AlbumArtProps {
   coverArtId?: string;
@@ -36,6 +37,7 @@ export const AlbumArt: React.FC<AlbumArtProps> = ({
   iconSize = 50,
   placeholderIcon = 'musical-note',
 }) => {
+  const currentTheme = useThemeStore(state => state.currentTheme);
   // Explicit localUri prop takes highest priority
   if (localUri) {
     return (
@@ -68,13 +70,14 @@ export const AlbumArt: React.FC<AlbumArtProps> = ({
         style={[
           styles.placeholder,
           {
+            backgroundColor: currentTheme.colors.surface,
             width: size,
             height: size,
             borderRadius,
           },
         ]}
       >
-        <Ionicons name={placeholderIcon as any} size={iconSize} color="#b3b3b3" />
+        <Ionicons name={placeholderIcon as any} size={iconSize} color={currentTheme.colors.textSecondary} />
       </View>
     );
   }
@@ -94,7 +97,6 @@ export const AlbumArt: React.FC<AlbumArtProps> = ({
 
 const styles = StyleSheet.create({
   placeholder: {
-    backgroundColor: '#282828',
     justifyContent: 'center',
     alignItems: 'center',
   },

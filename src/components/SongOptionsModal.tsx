@@ -1,11 +1,14 @@
 import React from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { usePlayerStore, useDownloadStore } from '../store';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { usePlayerStore, useDownloadStore, useThemeStore } from '../store';
 import { useModalStore } from '../store/modalStore';
 import type { Song } from '../types';
 import { AlbumArt } from './AlbumArt';
 import { useLocalMetadataStore } from '../store/localMetadataStore';
+import type { RootStackParamList } from '../navigation/MobileNavigator';
 
 interface Props {
     visible: boolean;
@@ -17,8 +20,10 @@ interface Props {
 const isLocalSong = (song: Song) => song.id.startsWith('local-');
 
 export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, onClose, onAddToPlaylist }) => {
+    const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
     const addToQueue = usePlayerStore(state => state.addToQueue);
     const player = usePlayerStore(state => state.player);
+    const currentTheme = useThemeStore(state => state.currentTheme);
     const { downloadSong, removeDownload, isDownloaded, currentDownload } = useDownloadStore();
     const setEditMetadataTarget = useModalStore(state => state.setEditMetadataTarget);
     const songCoverArtUri = useLocalMetadataStore(state => song ? state.getSongCoverArtUri(song.id) : undefined);
@@ -57,13 +62,31 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
         setEditMetadataTarget({ type: 'song', item: song });
     };
 
+    const handleViewArtist = () => {
+        if (!song.artistId) return;
+        onClose();
+        navigation.navigate('ArtistDetail', {
+            artistId: song.artistId,
+            artistName: song.artist,
+        });
+    };
+
+    const handleViewAlbum = () => {
+        if (!song.albumId) return;
+        onClose();
+        navigation.navigate('AlbumDetail', {
+            albumId: song.albumId,
+            albumName: song.album,
+        });
+    };
+
     return (
         <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
             <TouchableWithoutFeedback onPress={onClose}>
                 <View style={styles.overlay}>
                     <TouchableWithoutFeedback>
-                        <View style={styles.container}>
-                            <View style={styles.header}>
+                        <View style={[styles.container, { backgroundColor: currentTheme.colors.surface }]}>
+                            <View style={[styles.header, { borderBottomColor: currentTheme.colors.textSecondary + '33' }]}>
                                 <AlbumArt
                                     coverArtId={song.coverArt}
                                     localUri={effectiveCoverArtUri}
@@ -72,8 +95,8 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
                                     iconSize={24}
                                 />
                                 <View style={styles.headerInfo}>
-                                    <Text style={styles.title} numberOfLines={1}>{song.title}</Text>
-                                    <Text style={styles.artist} numberOfLines={1}>{song.artist}</Text>
+                                    <Text style={[styles.title, { color: currentTheme.colors.text }]} numberOfLines={1}>{song.title}</Text>
+                                    <Text style={[styles.artist, { color: currentTheme.colors.textSecondary }]} numberOfLines={1}>{song.artist}</Text>
                                 </View>
                                 {songIsDownloaded && (
                                     <Ionicons name="checkmark-circle" size={20} color="#1DB954" style={styles.downloadedBadge} />
@@ -81,25 +104,39 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
                             </View>
 
                             <TouchableOpacity style={styles.option} onPress={handlePlayNext}>
-                                <Ionicons name="play-forward" size={24} color="#b3b3b3" />
-                                <Text style={styles.optionText}>Reproducir a continuación</Text>
+                                <Ionicons name="play-forward" size={24} color={currentTheme.colors.textSecondary} />
+                                <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Reproducir a continuación</Text>
                             </TouchableOpacity>
 
                             <TouchableOpacity style={styles.option} onPress={handleAddToQueue}>
-                                <Ionicons name="list" size={24} color="#b3b3b3" />
-                                <Text style={styles.optionText}>Añadir a la cola</Text>
+                                <Ionicons name="list" size={24} color={currentTheme.colors.textSecondary} />
+                                <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Añadir a la cola</Text>
                             </TouchableOpacity>
 
                             <TouchableOpacity style={styles.option} onPress={onAddToPlaylist}>
-                                <Ionicons name="add-circle-outline" size={24} color="#b3b3b3" />
-                                <Text style={styles.optionText}>Añadir a playlist</Text>
+                                <Ionicons name="add-circle-outline" size={24} color={currentTheme.colors.textSecondary} />
+                                <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Añadir a playlist</Text>
                             </TouchableOpacity>
+
+                            {song.artistId && (
+                                <TouchableOpacity style={styles.option} onPress={handleViewArtist}>
+                                    <Ionicons name="person-outline" size={24} color={currentTheme.colors.textSecondary} />
+                                    <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Ver artista</Text>
+                                </TouchableOpacity>
+                            )}
+
+                            {song.albumId && (
+                                <TouchableOpacity style={styles.option} onPress={handleViewAlbum}>
+                                    <Ionicons name="disc-outline" size={24} color={currentTheme.colors.textSecondary} />
+                                    <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Ver álbum</Text>
+                                </TouchableOpacity>
+                            )}
 
                             {/* Edit metadata — only for local songs */}
                             {isLocal && (
                                 <TouchableOpacity style={styles.option} onPress={handleEditMetadata}>
-                                    <Ionicons name="pencil-outline" size={24} color="#b3b3b3" />
-                                    <Text style={styles.optionText}>Editar metadatos</Text>
+                                    <Ionicons name="pencil-outline" size={24} color={currentTheme.colors.textSecondary} />
+                                    <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Editar metadatos</Text>
                                 </TouchableOpacity>
                             )}
 
@@ -122,8 +159,8 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
                                             </>
                                         ) : (
                                             <>
-                                                <Ionicons name="download-outline" size={24} color="#b3b3b3" />
-                                                <Text style={styles.optionText}>Descargar</Text>
+                                                <Ionicons name="download-outline" size={24} color={currentTheme.colors.textSecondary} />
+                                                <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Descargar</Text>
                                             </>
                                         )}
                                     </TouchableOpacity>

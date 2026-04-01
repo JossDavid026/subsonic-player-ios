@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, FlatList, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useLibraryStore, useConfigStore, useLocalPlaylistStore } from '../store';
+import { useLibraryStore, useConfigStore, useLocalPlaylistStore, useNetworkStore, useAuthStore, useThemeStore } from '../store';
 import type { Song } from '../types';
 
 export interface PlaylistSelectModalProps {
@@ -13,6 +13,8 @@ export interface PlaylistSelectModalProps {
 export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visible, songs, onClose }) => {
     const { playlists: serverPlaylists, fetchPlaylists, createPlaylist: createServerPlaylist, addSongToPlaylist: addServerSong, addSongsToPlaylist: addServerSongs } = useLibraryStore();
     const { appMode } = useConfigStore();
+    const { isOffline } = useNetworkStore();
+    const { isReady: isAuthReady, token: authToken } = useAuthStore();
     const {
         playlists: localPlaylists,
         loadPlaylists: loadLocalPlaylists,
@@ -20,8 +22,9 @@ export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visibl
         addSong: addLocalSong,
         addSongs: addLocalSongs,
     } = useLocalPlaylistStore();
+    const currentTheme = useThemeStore(state => state.currentTheme);
 
-    const isLocalMode = appMode === 'local';
+    const isLocalMode = appMode === 'local' || (appMode === 'tidal' && isOffline);
 
     const [isCreating, setIsCreating] = useState(false);
     const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -30,13 +33,13 @@ export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visibl
         if (visible) {
             if (isLocalMode) {
                 loadLocalPlaylists();
-            } else {
+            } else if (appMode !== 'tidal' || (isAuthReady && !!authToken)) {
                 fetchPlaylists();
             }
             setIsCreating(false);
             setNewPlaylistName('');
         }
-    }, [visible, isLocalMode]);
+    }, [visible, isLocalMode, appMode, isAuthReady, authToken]);
 
     if (!songs || songs.length === 0) return null;
 
@@ -59,9 +62,10 @@ export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visibl
     };
 
     const handleCreatePlaylist = async () => {
-        if (!newPlaylistName.trim()) return;
+        const playlistName = newPlaylistName.trim();
+        if (!playlistName) return;
         if (isLocalMode) {
-            const newPl = await createLocalPlaylist(newPlaylistName.trim());
+            const newPl = await createLocalPlaylist(playlistName);
             // Immediately add the songs to the newly created playlist
             if (songs.length === 1) {
                 await addLocalSong(newPl.id, songs[0]);
@@ -69,10 +73,24 @@ export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visibl
                 await addLocalSongs(newPl.id, songs);
             }
         } else {
-            await createServerPlaylist(newPlaylistName.trim());
+            await createServerPlaylist(playlistName);
+            await fetchPlaylists();
+            const created = useLibraryStore
+                .getState()
+                .playlists
+                .find((p) => p.name === playlistName);
+            if (created) {
+                const songIds = songs.map((s) => s.id);
+                if (songIds.length === 1) {
+                    await addServerSong(created.id, songIds[0]);
+                } else if (songIds.length > 1) {
+                    await addServerSongs(created.id, songIds);
+                }
+            }
         }
         setIsCreating(false);
         setNewPlaylistName('');
+        onClose();
     };
 
     const displayPlaylists = isLocalMode
@@ -84,40 +102,40 @@ export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visibl
             <TouchableWithoutFeedback onPress={onClose}>
                 <View style={styles.overlay}>
                     <TouchableWithoutFeedback>
-                        <View style={styles.container}>
+                        <View style={[styles.container, { backgroundColor: currentTheme.colors.surface }]}>
                             <View style={styles.header}>
-                                <Text style={styles.title}>Añadir a playlist</Text>
+                                <Text style={[styles.title, { color: currentTheme.colors.text }]}>Añadir a playlist</Text>
                                 <TouchableOpacity onPress={onClose} style={{ padding: 4 }}>
-                                    <Ionicons name="close" size={24} color="#ffffff" />
+                                    <Ionicons name="close" size={24} color={currentTheme.colors.text} />
                                 </TouchableOpacity>
                             </View>
 
                             {isCreating ? (
                                 <View style={styles.createContainer}>
                                     <TextInput
-                                        style={styles.input}
+                                        style={[styles.input, { backgroundColor: currentTheme.colors.background, color: currentTheme.colors.text }]}
                                         placeholder="Nombre de la nueva playlist"
-                                        placeholderTextColor="#b3b3b3"
+                                        placeholderTextColor={currentTheme.colors.textSecondary}
                                         value={newPlaylistName}
                                         onChangeText={setNewPlaylistName}
                                         autoFocus
                                     />
                                     <View style={styles.createActions}>
                                         <TouchableOpacity style={styles.cancelButton} onPress={() => setIsCreating(false)}>
-                                            <Text style={styles.cancelButtonText}>Cancelar</Text>
+                                            <Text style={[styles.cancelButtonText, { color: currentTheme.colors.textSecondary }]}>Cancelar</Text>
                                         </TouchableOpacity>
-                                        <TouchableOpacity style={styles.saveButton} onPress={handleCreatePlaylist}>
-                                            <Text style={styles.saveButtonText}>Guardar</Text>
+                                        <TouchableOpacity style={[styles.saveButton, { backgroundColor: currentTheme.colors.primary }]} onPress={handleCreatePlaylist}>
+                                            <Text style={[styles.saveButtonText, { color: currentTheme.colors.black }]}>Guardar</Text>
                                         </TouchableOpacity>
                                     </View>
                                 </View>
                             ) : (
                                 <>
-                                    <TouchableOpacity style={styles.createOption} onPress={() => setIsCreating(true)}>
-                                        <View style={styles.createIcon}>
-                                            <Ionicons name="add" size={24} color="#ffffff" />
+                                    <TouchableOpacity style={[styles.createOption, { borderBottomColor: currentTheme.colors.textSecondary + '33' }]} onPress={() => setIsCreating(true)}>
+                                        <View style={[styles.createIcon, { backgroundColor: currentTheme.colors.background }]}>
+                                            <Ionicons name="add" size={24} color={currentTheme.colors.text} />
                                         </View>
-                                        <Text style={styles.createOptionText}>Nueva playlist</Text>
+                                        <Text style={[styles.createOptionText, { color: currentTheme.colors.text }]}>Nueva playlist</Text>
                                     </TouchableOpacity>
 
                                     <FlatList
@@ -125,14 +143,16 @@ export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visibl
                                         keyExtractor={(item, index) => `${item.id}-${index}`}
                                         renderItem={({ item }) => (
                                             <TouchableOpacity style={styles.playlistItem} onPress={() => handleSelectPlaylist(item.id)}>
-                                                <Text style={styles.playlistName}>{item.name}</Text>
-                                                <Text style={styles.playlistCount}>{item.songCount} canciones</Text>
+                                                <Text style={[styles.playlistName, { color: currentTheme.colors.text }]}>{item.name}</Text>
+                                                <Text style={[styles.playlistCount, { color: currentTheme.colors.textSecondary }]}>
+                                                    {item.songCount >= 0 ? `${item.songCount} canciones` : 'Canciones: —'}
+                                                </Text>
                                             </TouchableOpacity>
                                         )}
                                         style={styles.list}
                                         ListEmptyComponent={
                                             <View style={styles.emptyContainer}>
-                                                <Text style={styles.emptyText}>No hay playlists. Crea una nueva.</Text>
+                                                <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary }]}>No hay playlists. Crea una nueva.</Text>
                                             </View>
                                         }
                                     />

@@ -31,6 +31,7 @@ export const SongItem: React.FC<SongItemProps> = React.memo(({
 }) => {
   const currentTheme = useThemeStore(state => state.currentTheme);
   const songIsDownloaded = useDownloadStore(state => state.isDownloaded(song.id));
+  const hasOfflineLyrics = useDownloadStore(state => state.hasOfflineLyrics(song.id));
   const isCurrentlyDownloading = useDownloadStore(state => state.currentDownload?.songId === song.id);
 
   const handlePress = () => {
@@ -88,6 +89,12 @@ export const SongItem: React.FC<SongItemProps> = React.memo(({
           </Text>
           {songIsDownloaded && (
             <Ionicons name="arrow-down-circle" size={14} color="#1DB954" style={styles.downloadedIcon} />
+          )}
+          {hasOfflineLyrics && (
+            <View style={[styles.offlineLyricsBadge, { backgroundColor: currentTheme.colors.primary }]}>
+              <Ionicons name="document-text-outline" size={11} color={currentTheme.colors.black} />
+              <Text style={[styles.offlineLyricsBadgeText, { color: currentTheme.colors.black }]}>Offline</Text>
+            </View>
           )}
           {isCurrentlyDownloading && (
             <Ionicons name="cloud-download-outline" size={14} color={currentTheme.colors.textSecondary} style={styles.downloadedIcon} />
@@ -166,6 +173,21 @@ const styles = StyleSheet.create({
   },
   downloadedIcon: {
     marginLeft: 6,
+  },
+  offlineLyricsBadge: {
+    marginLeft: 8,
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  offlineLyricsBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
   },
   playingTitle: {
     color: '#B22222',

@@ -4,6 +4,16 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLibraryStore, useThemeStore, useConfigStore, usePlayerStore } from '../../store';
 import { AlbumCard, ArtistCard, AlbumArt, TVFocusable } from '../../components';
 import { subsonicApi } from '../../api/subsonic';
+import { CacheManager } from '../../services/CacheManager';
+
+function resolvePlaylistCoverUri(playlistId: string, customUri?: string | null, remoteUri?: string | null): string | null {
+    const candidate = customUri || remoteUri || null;
+    if (!candidate) return null;
+    if (/^https?:\/\//i.test(candidate)) {
+        return CacheManager.getPlaylistCoverUri(playlistId, candidate) || candidate;
+    }
+    return candidate;
+}
 
 // ── Sidebar menu button ──
 const TVMenuButton = memo(({
@@ -174,7 +184,7 @@ export const TVHomeScreen = ({ navigation }: any) => {
                                     playlist={playlist}
                                     onPress={() => handlePlaylistPress(playlist)}
                                     colors={colors}
-                                    customImage={customPlaylistImages[playlist.id]}
+                                    customImage={resolvePlaylistCoverUri(playlist.id, customPlaylistImages[playlist.id], playlist.coverArt)}
                                     itemRef={idx === 0 ? firstContentRef : undefined}
                                     nextFocusLeft={homeNodeHandle}
                                 />

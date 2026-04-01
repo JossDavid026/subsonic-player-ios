@@ -7,16 +7,15 @@ import {
   TouchableOpacity,
   RefreshControl,
   ScrollView,
-  Image,
-  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { usePlayerStore, useLibraryStore, useThemeStore, useConfigStore, useDownloadStore, useNetworkStore, useLocalPlaylistStore } from '../store';
-import { AlbumCard, ArtistCard, SongItem } from '../components';
+import { usePlayerStore, useLibraryStore, useThemeStore, useConfigStore, useDownloadStore, useNetworkStore, useLocalPlaylistStore, useFavoritesStore, useAuthStore, useDialogStore } from '../store';
+import { AlbumArt, AlbumCard, AlbumCardSkeleton, ArtistCard, ArtistCardSkeleton, EmptyStateCard, SongItem, SongItemSkeleton } from '../components';
 import type { Album, Artist, Song } from '../types';
 import { useIsTablet } from '../hooks/useIsTablet';
+import { CacheManager } from '../services/CacheManager';
 
-type LibraryTab = 'albums' | 'artists' | 'songs' | 'playlists' | 'downloads';
+type LibraryTab = 'albums' | 'artists' | 'songs' | 'playlists' | 'downloads' | 'favorites';
 
 interface LibraryScreenProps {
   navigation?: any;
@@ -31,10 +30,31 @@ const formatFileSize = (bytes: number): string => {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 };
 
+function isDirectImageUri(value?: string | null): boolean {
+  if (!value) return false;
+  return value.startsWith('http://') || value.startsWith('https://') || value.startsWith('file://') || value.startsWith('content://') || value.startsWith('/');
+}
+
+function resolvePlaylistCoverUri(
+  playlistId: string,
+  customUri?: string | null,
+  remoteUri?: string | null
+): { localUri?: string; coverArtId?: string } {
+  if (isDirectImageUri(customUri)) {
+    return { localUri: customUri || undefined };
+  }
+  if (isDirectImageUri(remoteUri)) {
+    return { localUri: CacheManager.getPlaylistCoverUri(playlistId, remoteUri || null) || undefined };
+  }
+  return { coverArtId: remoteUri || undefined };
+}
+
 export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route }) => {
   const { isOffline } = useNetworkStore();
   const { isConfigured, appMode, localLibraryPath } = useConfigStore();
+  const { isReady: isAuthReady, token: authToken } = useAuthStore();
   const isLocalMode = isOffline || appMode === 'local';
+  const isPlaylistLocalMode = appMode === 'local';
   const [activeTab, setActiveTab] = useState<LibraryTab>(route?.params?.tab || (appMode === 'local' ? 'artists' : (isOffline ? 'downloads' : 'albums')));
   const {
     albums,
@@ -53,8 +73,19 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   } = useLibraryStore();
   const { playSong } = usePlayerStore();
   const { playlists: localPlaylists, loadPlaylists: loadLocalPlaylists, toPlaylist: localToPlaylist } = useLocalPlaylistStore();
+  const { favoriteAlbums, followedArtists, isLoading: favoritesLoading, loadCloudFavorites } = useFavoritesStore();
 
-  const { downloadedSongs, removeDownload, removeAllDownloads, getTotalSize } = useDownloadStore();
+  const {
+    downloadedSongs,
+    downloadedPlaylists,
+    removeDownload,
+    removeAllDownloads,
+    getTotalSize,
+    getDownloadedCountForPlaylist,
+    isPlaylistFullyDownloaded,
+    isPlaylistPartiallyDownloaded,
+  } = useDownloadStore();
+  const showConfirm = useDialogStore((state) => state.showConfirm);
   const [refreshing, setRefreshing] = useState(false);
   const [songs, setSongs] = useState<Song[]>([]);
   const [isLoadingSongs, setIsLoadingSongs] = useState(false);
@@ -68,24 +99,31 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
     }
   }, [isLocalMode, appMode]);
 
+  useEffect(() => {
+    if (activeTab === 'favorites' && appMode !== 'tidal') {
+      setActiveTab(isOffline ? 'downloads' : 'albums');
+    }
+  }, [appMode, activeTab, isOffline]);
+
   // Read local directory when in local mode
   useEffect(() => {
-    if (appMode === 'local') {
+    if (appMode === 'local' || (appMode === 'tidal' && isOffline)) {
       loadLocalPlaylists();
-      if (localLibraryPath) {
+      if (appMode === 'local' && localLibraryPath) {
         scanLocalLibrary();
       }
     }
-  }, [appMode, localLibraryPath]);
+  }, [appMode, localLibraryPath, isOffline]);
 
   const numColumns = getColumns(2, 4);
   const cardSize = getSize(160, 180);
 
   useEffect(() => {
-    if (isConfigured && !isLocalMode && appMode === 'cloud') {
+    const tidalReady = appMode !== 'tidal' || (isAuthReady && !!authToken);
+    if (isConfigured && tidalReady && !isLocalMode && (appMode === 'cloud' || appMode === 'tidal')) {
       loadData();
     }
-  }, [isConfigured, activeTab, isLocalMode, appMode]);
+  }, [isConfigured, activeTab, isLocalMode, appMode, isAuthReady, authToken]);
 
   const loadData = async () => {
     if (appMode === 'local') {
@@ -111,18 +149,29 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       case 'downloads':
         // Downloads are already in the store, no fetch needed
         break;
+      case 'favorites':
+        await loadCloudFavorites();
+        break;
     }
   };
 
   const loadAllSongs = async () => {
     setIsLoadingSongs(true);
     try {
-      const allSongs: Song[] = [];
-      const albumIds = albums.slice(0, 10).map((a) => a.id);
+      const cap = appMode === 'tidal' ? 6 : 10;
+      const albumIds = albums.slice(0, cap).map((a) => a.id);
+      const concurrency = 3;
+      const chunks: string[][] = [];
+      for (let i = 0; i < albumIds.length; i += concurrency) {
+        chunks.push(albumIds.slice(i, i + concurrency));
+      }
 
-      for (const albumId of albumIds) {
-        const albumSongs = await fetchAlbumSongs(albumId);
-        allSongs.push(...albumSongs);
+      const allSongs: Song[] = [];
+      for (const chunk of chunks) {
+        const batch = await Promise.all(chunk.map((albumId) => fetchAlbumSongs(albumId)));
+        for (const albumSongs of batch) {
+          allSongs.push(...albumSongs);
+        }
       }
 
       setSongs(allSongs);
@@ -161,33 +210,25 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
     const downloaded = downloadedSongs[songId];
     if (!downloaded) return;
 
-    Alert.alert(
-      'Eliminar descarga',
-      `¿Eliminar "${downloaded.song.title}" de las descargas?`,
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Eliminar',
-          style: 'destructive',
-          onPress: () => removeDownload(songId),
-        },
-      ]
-    );
+    showConfirm({
+      title: 'Eliminar descarga',
+      message: `¿Eliminar "${downloaded.song.title}" de las descargas?`,
+      actions: [
+        { label: 'Cancelar', variant: 'cancel' },
+        { label: 'Eliminar', variant: 'danger', onPress: () => removeDownload(songId) },
+      ],
+    });
   };
 
   const handleRemoveAllDownloads = () => {
-    Alert.alert(
-      'Eliminar todas las descargas',
-      '¿Estás seguro de que deseas eliminar todas las canciones descargadas?',
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Eliminar todo',
-          style: 'destructive',
-          onPress: () => removeAllDownloads(),
-        },
-      ]
-    );
+    showConfirm({
+      title: 'Eliminar todas las descargas',
+      message: '¿Estas seguro de que deseas eliminar todas las canciones descargadas?',
+      actions: [
+        { label: 'Cancelar', variant: 'cancel' },
+        { label: 'Eliminar todo', variant: 'danger', onPress: () => removeAllDownloads() },
+      ],
+    });
   };
 
   const renderTabButton = (tab: LibraryTab, label: string, icon: any) => (
@@ -214,8 +255,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   const renderAlbums = () => (
     <FlatList
       key={`albums-${numColumns}`}
-      data={albums}
-      keyExtractor={(item, index) => `${item.id}-${index}`}
+      data={isLoadingAlbums ? [0, 1, 2, 3] : albums}
+      keyExtractor={(item, index) => `${typeof item === 'number' ? `skeleton-${item}` : item.id}-${index}`}
       numColumns={numColumns}
       contentContainerStyle={styles.gridContent}
       columnWrapperStyle={styles.columnWrapper}
@@ -224,13 +265,20 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       }
       renderItem={({ item }) => (
         <View style={[styles.gridItem, { width: `${Math.floor(100 / numColumns) - 2}%` }]}>
-          <AlbumCard album={item} onPress={handleAlbumPress} size={cardSize} />
+          {typeof item === 'number'
+            ? <AlbumCardSkeleton size={cardSize} />
+            : <AlbumCard album={item} onPress={handleAlbumPress} size={cardSize} />}
         </View>
       )}
       ListEmptyComponent={
-        <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>No hay álbumes disponibles</Text>
-        </View>
+        <EmptyStateCard
+          icon="disc-outline"
+          title="No hay álbumes por ahora"
+          description="Cuando tu biblioteca cargue o sincronice más contenido, aparecerá aquí."
+          actionLabel={isLocalMode ? undefined : 'Actualizar'}
+          onAction={isLocalMode ? undefined : onRefresh}
+          compact
+        />
       }
     />
   );
@@ -238,8 +286,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   const renderArtists = () => (
     <FlatList
       key={`artists-${numColumns}`}
-      data={artists}
-      keyExtractor={(item, index) => `${item.id}-${index}`}
+      data={isLoadingArtists ? [0, 1, 2, 3] : artists}
+      keyExtractor={(item, index) => `${typeof item === 'number' ? `skeleton-${item}` : item.id}-${index}`}
       numColumns={numColumns}
       contentContainerStyle={styles.gridContent}
       columnWrapperStyle={styles.columnWrapper}
@@ -248,32 +296,43 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       }
       renderItem={({ item }) => (
         <View style={[styles.gridItem, { width: `${Math.floor(100 / numColumns) - 2}%` }]}>
-          <ArtistCard artist={item} onPress={handleArtistPress} size={cardSize} />
+          {typeof item === 'number'
+            ? <ArtistCardSkeleton size={cardSize} />
+            : <ArtistCard artist={item} onPress={handleArtistPress} size={cardSize} />}
         </View>
       )}
       ListEmptyComponent={
-        <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>No hay artistas disponibles</Text>
-        </View>
+        <EmptyStateCard
+          icon="people-outline"
+          title="No hay artistas disponibles"
+          description="Explora tu servidor o sincroniza más música para llenar esta vista."
+          actionLabel={isLocalMode ? undefined : 'Actualizar'}
+          onAction={isLocalMode ? undefined : onRefresh}
+          compact
+        />
       }
     />
   );
 
   const renderSongs = () => (
     <FlatList
-      data={appMode === 'local' ? localSongs : songs}
-      keyExtractor={(item, index) => `${item.id}-${index}`}
+      data={isLoadingSongs ? [0, 1, 2, 3, 4] : (appMode === 'local' ? localSongs : songs)}
+      keyExtractor={(item, index) => `${typeof item === 'number' ? `song-skeleton-${item}` : item.id}-${index}`}
       contentContainerStyle={styles.listContent}
       refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={currentTheme.colors.primary} />
       }
       renderItem={({ item, index }) => (
-        <SongItem
-          song={item}
-          onPress={handleSongPress}
-          showArt={true}
-          index={index}
-        />
+        typeof item === 'number' ? (
+          <SongItemSkeleton />
+        ) : (
+          <SongItem
+            song={item}
+            onPress={handleSongPress}
+            showArt={true}
+            index={index}
+          />
+        )
       )}
       initialNumToRender={15}
       maxToRenderPerBatch={10}
@@ -284,52 +343,146 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
         index,
       })}
       ListEmptyComponent={
-        <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>No hay canciones disponibles</Text>
-        </View>
+        <EmptyStateCard
+          icon="musical-notes-outline"
+          title="Todavía no hay canciones"
+          description={appMode === 'local' ? 'Selecciona una carpeta con música en Configuración para poblar esta sección.' : 'Carga más álbumes o vuelve a sincronizar tu biblioteca para ver canciones aquí.'}
+          actionLabel={appMode === 'local' ? 'Ir a configuración' : 'Actualizar'}
+          onAction={appMode === 'local' ? () => navigation?.navigate('ServerConfig') : onRefresh}
+          compact
+        />
       }
     />
   );
 
+  const renderFavorites = () => {
+    if (isOffline && appMode === 'tidal') {
+      return renderOfflineMessage();
+    }
+    return (
+      <ScrollView
+        contentContainerStyle={[styles.gridContent, { paddingBottom: 100 }]}
+        refreshControl={
+          <RefreshControl refreshing={refreshing || favoritesLoading} onRefresh={onRefresh} tintColor={currentTheme.colors.primary} />
+        }
+      >
+        <Text style={[styles.favoritesSectionTitle, { color: currentTheme.colors.text }]}>Álbumes favoritos</Text>
+        {favoriteAlbums.length === 0 ? (
+          <EmptyStateCard
+            icon="heart-outline"
+            title="Aún no guardas álbumes"
+            description="Pulsa el corazón en cualquier álbum para construir esta sección."
+            compact
+          />
+        ) : (
+          <View style={[styles.favoritesGridRow, { marginBottom: 24 }]}>
+            {favoriteAlbums.map((item) => (
+              <View key={item.id} style={[styles.gridItem, { width: `${Math.floor(100 / numColumns) - 2}%` }]}>
+                <AlbumCard album={item} onPress={handleAlbumPress} size={cardSize} />
+              </View>
+            ))}
+          </View>
+        )}
+
+        <Text style={[styles.favoritesSectionTitle, { color: currentTheme.colors.text }]}>Artistas seguidos</Text>
+        {followedArtists.length === 0 ? (
+          <EmptyStateCard
+            icon="person-add-outline"
+            title="Todavía no sigues artistas"
+            description="Sigue artistas desde su ficha para personalizar mejor tu Home y tus recomendaciones."
+            compact
+          />
+        ) : (
+          <View style={styles.favoritesGridRow}>
+            {followedArtists.map((item) => (
+              <View key={item.id} style={[styles.gridItem, { width: `${Math.floor(100 / numColumns) - 2}%` }]}>
+                <ArtistCard artist={item} onPress={handleArtistPress} size={cardSize} />
+              </View>
+            ))}
+          </View>
+        )}
+      </ScrollView>
+    );
+  };
+
   const renderPlaylists = () => (
+    (() => {
+      const playlistData = isPlaylistLocalMode
+        ? localPlaylists.map(lp => localToPlaylist(lp))
+        : (isOffline ? Object.values(downloadedPlaylists).map((d) => d.playlist) : playlists);
+      const emptyMessage = isPlaylistLocalMode
+        ? 'No hay playlists locales. Añade canciones a una playlist.'
+        : (isOffline
+          ? 'No hay playlists descargadas para modo offline.'
+          : 'No hay playlists disponibles');
+      return (
     <FlatList
-      data={appMode === 'local' ? localPlaylists.map(lp => localToPlaylist(lp)) : playlists}
+      data={playlistData}
       keyExtractor={(item, index) => `${item.id}-${index}`}
       contentContainerStyle={styles.listContent}
       refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={currentTheme.colors.primary} />
       }
-      renderItem={({ item }) => (
+      renderItem={({ item }) => {
+        const cover = resolvePlaylistCoverUri(item.id, customPlaylistImages[item.id], item.coverArt);
+        return (
         <TouchableOpacity
           style={[styles.playlistItem, { borderBottomColor: currentTheme.colors.surface, backgroundColor: 'transparent' }]}
           onPress={() => navigation?.navigate('PlaylistDetail', { playlistId: item.id, playlistName: item.name })}
         >
-          {item.coverArt ? (
-            <Image source={{ uri: item.coverArt }} style={styles.playlistIcon} />
-          ) : customPlaylistImages[item.id] ? (
-            <Image source={{ uri: customPlaylistImages[item.id] }} style={styles.playlistIcon} />
-          ) : (
-            <View style={[styles.playlistIcon, { backgroundColor: currentTheme.colors.surface }]}>
-              <Ionicons name="musical-notes" size={32} color={currentTheme.colors.textSecondary} />
-            </View>
-          )}
+          <AlbumArt
+            localUri={cover.localUri}
+            coverArtId={cover.coverArtId}
+            size={60}
+            borderRadius={10}
+            iconSize={26}
+          />
           <View style={styles.playlistInfo}>
             <Text style={[styles.playlistName, { color: currentTheme.colors.text }]}>{item.name}</Text>
+            {(() => {
+              const playlistSongs = downloadedPlaylists[item.id]?.songs;
+              const downloadedCount = getDownloadedCountForPlaylist(item.id, playlistSongs);
+              const fullyDownloaded = isPlaylistFullyDownloaded(item.id, playlistSongs);
+              const partiallyDownloaded = isPlaylistPartiallyDownloaded(item.id, playlistSongs);
+              if (!fullyDownloaded && !partiallyDownloaded && !downloadedPlaylists[item.id]) return null;
+              const totalSongs =
+                playlistSongs?.length ||
+                (typeof item.songCount === 'number' && item.songCount >= 0 ? item.songCount : 0);
+
+              return (
+                <View style={[styles.playlistStatusBadge, { backgroundColor: currentTheme.colors.surface }]}>
+                  <Ionicons
+                    name={fullyDownloaded ? 'download-outline' : partiallyDownloaded ? 'cloud-download-outline' : 'sync-outline'}
+                    size={12}
+                    color={currentTheme.colors.primary}
+                  />
+                  <Text style={[styles.playlistStatusText, { color: currentTheme.colors.textSecondary }]}>
+                    {fullyDownloaded ? 'Offline' : partiallyDownloaded ? `${downloadedCount}/${totalSongs} descargadas` : 'Sincronizada'}
+                  </Text>
+                </View>
+              );
+            })()}
             <Text style={[styles.playlistMeta, { color: currentTheme.colors.textSecondary }]}>
-              {item.songCount} canciones • {Math.floor((item.duration || 0) / 60)} min
+              {item.songCount >= 0 ? `${item.songCount} canciones` : 'Canciones: —'} • {item.duration >= 0 ? `${Math.floor((item.duration || 0) / 60)} min` : 'Duración: —'}
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={24} color={currentTheme.colors.textSecondary} />
         </TouchableOpacity>
-      )}
+        );
+      }}
       ListEmptyComponent={
-        <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>
-            {appMode === 'local' ? 'No hay playlists locales. Añade canciones a una playlist.' : 'No hay playlists disponibles'}
-          </Text>
-        </View>
+        <EmptyStateCard
+          icon={isPlaylistLocalMode ? 'list-outline' : isOffline ? 'cloud-offline-outline' : 'albums-outline'}
+          title={isPlaylistLocalMode ? 'No hay playlists locales' : isOffline ? 'No hay playlists offline' : 'No hay playlists todavía'}
+          description={emptyMessage}
+          actionLabel={isPlaylistLocalMode ? undefined : isOffline ? 'Ir al centro' : 'Actualizar'}
+          onAction={isPlaylistLocalMode ? undefined : isOffline ? (() => navigation?.navigate('Downloads')) : onRefresh}
+          compact
+        />
       }
     />
+      );
+    })()
   );
 
   const renderDownloads = () => {
@@ -356,6 +509,13 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
               >
                 <Ionicons name="trash-outline" size={16} color="#ff6b6b" />
                 <Text style={dlStyles.removeAllText}>Eliminar todo</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[dlStyles.removeAllButton, { borderColor: currentTheme.colors.primary }]}
+                onPress={() => navigation?.navigate('Downloads')}
+              >
+                <Ionicons name="speedometer-outline" size={16} color={currentTheme.colors.primary} />
+                <Text style={[dlStyles.removeAllText, { color: currentTheme.colors.primary }]}>Centro</Text>
               </TouchableOpacity>
             </View>
           ) : null
@@ -397,15 +557,13 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
           index,
         })}
         ListEmptyComponent={
-          <View style={dlStyles.emptyDownloadsContainer}>
-            <Ionicons name="download-outline" size={64} color={currentTheme.colors.textSecondary} />
-            <Text style={[dlStyles.emptyDownloadsTitle, { color: currentTheme.colors.text }]}>
-              No hay descargas
-            </Text>
-            <Text style={[dlStyles.emptyDownloadsSubtitle, { color: currentTheme.colors.textSecondary }]}>
-              Descarga canciones para escucharlas sin conexión
-            </Text>
-          </View>
+          <EmptyStateCard
+            icon="download-outline"
+            title="No hay descargas"
+            description="Descarga canciones o playlists para escucharlas sin conexión y verlas aquí."
+            actionLabel="Abrir centro"
+            onAction={() => navigation?.navigate('Downloads')}
+          />
         }
       />
     );
@@ -415,61 +573,45 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
     if (appMode === null) {
       return (
         <View style={[styles.notConfiguredContainer, { backgroundColor: currentTheme.colors.background }]}>
-          <Ionicons name="musical-notes-outline" size={80} color={currentTheme.colors.primary} />
-          <Text style={[styles.title, { color: currentTheme.colors.text, fontSize: 26, marginTop: 16, textAlign: 'center' }]}>Bienvenido</Text>
-          <Text style={[styles.notConfiguredText, { color: currentTheme.colors.textSecondary, marginBottom: 40 }]}>¿Cómo te gustaría usar la aplicación?</Text>
-
-          <View style={{ gap: 16, width: '100%', maxWidth: 320 }}>
-            <TouchableOpacity
-              style={[styles.configButton, { backgroundColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
-              onPress={() => useConfigStore.getState().setAppMode('local')}
-            >
-              <Ionicons name="folder-outline" size={24} color={currentTheme.colors.text} style={{ marginRight: 12 }} />
-              <Text style={[styles.configButtonText, { color: currentTheme.colors.text }]}>Modo Local (Descargas)</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.configButton, { backgroundColor: 'transparent', borderWidth: 2, borderColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
-              onPress={() => useConfigStore.getState().setAppMode('cloud')}
-            >
-              <Ionicons name="cloud-outline" size={24} color={currentTheme.colors.primary} style={{ marginRight: 12 }} />
-              <Text style={[styles.configButtonText, { color: currentTheme.colors.primary }]}>Servidor Nube (Subsonic)</Text>
-            </TouchableOpacity>
-          </View>
+          <EmptyStateCard
+            icon="musical-notes-outline"
+            title="Bienvenido"
+            description="Elige cómo quieres usar la app: modo local para tus descargas o nube para tu servidor."
+            actionLabel="Configurar nube"
+            onAction={() => useConfigStore.getState().setAppMode('cloud')}
+          />
+          <TouchableOpacity
+            style={[styles.secondaryConfigButton, { borderColor: currentTheme.colors.primary }]}
+            onPress={() => useConfigStore.getState().setAppMode('local')}
+          >
+            <Text style={[styles.secondaryConfigButtonText, { color: currentTheme.colors.primary }]}>Usar modo local</Text>
+          </TouchableOpacity>
         </View>
       );
     }
 
     return (
       <View style={[styles.notConfiguredContainer, { backgroundColor: currentTheme.colors.background }]}>
-        <Ionicons name="library" size={64} color={currentTheme.colors.textSecondary} />
-        <Text style={[styles.notConfiguredText, { color: currentTheme.colors.textSecondary }]}>
-          Configura tu servidor para ver tu biblioteca
-        </Text>
-        <TouchableOpacity
-          style={[styles.configButton, { backgroundColor: currentTheme.colors.primary }]}
-          onPress={() => navigation?.navigate('ServerConfig')}
-        >
-          <Text style={[styles.configButtonText, { color: currentTheme.colors.text }]}>Configurar Servidor</Text>
-        </TouchableOpacity>
+        <EmptyStateCard
+          icon="library-outline"
+          title="Tu biblioteca necesita conexión"
+          description="Configura tu servidor o cambia de modo para empezar a ver álbumes, artistas y playlists."
+          actionLabel="Abrir configuración"
+          onAction={() => navigation?.navigate('ServerConfig')}
+        />
       </View>
     );
   }
 
   const renderOfflineMessage = () => (
     <View style={offlineStyles.offlineContainer}>
-      <Ionicons name={appMode === 'local' ? "folder-outline" : "cloud-offline-outline"} size={48} color={currentTheme.colors.textSecondary} />
-      <Text style={[offlineStyles.offlineTitle, { color: currentTheme.colors.text }]}>
-        {appMode === 'local' ? 'Modo Local' : 'Sin conexión a internet'}
-      </Text>
-      <Text style={[offlineStyles.offlineSubtitle, { color: currentTheme.colors.textSecondary }]}>Ve a la pestaña de Descargas para reproducir música local</Text>
-      <TouchableOpacity
-        style={[offlineStyles.goToDownloadsBtn, { backgroundColor: currentTheme.colors.primary }]}
-        onPress={() => setActiveTab('downloads')}
-      >
-        <Ionicons name="download" size={18} color={currentTheme.colors.black} />
-        <Text style={[offlineStyles.goToDownloadsBtnText, { color: currentTheme.colors.black }]}>Ir a Descargas</Text>
-      </TouchableOpacity>
+      <EmptyStateCard
+        icon={appMode === 'local' ? 'folder-outline' : 'cloud-offline-outline'}
+        title={appMode === 'local' ? 'Modo local activo' : 'Sin conexión a internet'}
+        description="Ve a Descargas para reproducir música disponible sin conexión o cambia de modo en Configuración."
+        actionLabel="Ir a descargas"
+        onAction={() => setActiveTab('downloads')}
+      />
     </View>
   );
 
@@ -507,6 +649,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
           {renderTabButton('artists', 'Artistas', 'people')}
           {renderTabButton('songs', 'Canciones', 'musical-notes')}
           {renderTabButton('playlists', 'Playlists', 'list')}
+          {appMode === 'tidal' && !isOffline ? renderTabButton('favorites', 'Favoritos', 'heart') : null}
           {renderTabButton('downloads', 'Descargas', 'download')}
         </ScrollView>
       </View>
@@ -516,7 +659,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
         {activeTab === 'albums' && renderAlbums()}
         {activeTab === 'artists' && renderArtists()}
         {activeTab === 'songs' && ((isOffline && appMode !== 'local') ? renderOfflineMessage() : renderSongs())}
-        {activeTab === 'playlists' && (isOffline ? renderOfflineMessage() : renderPlaylists())}
+        {activeTab === 'playlists' && ((isOffline && appMode === 'cloud') ? renderOfflineMessage() : renderPlaylists())}
+        {activeTab === 'favorites' && renderFavorites()}
         {activeTab === 'downloads' && renderDownloads()}
       </View>
     </View>
@@ -586,6 +730,20 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 100,
   },
+  favoritesSectionTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginBottom: 12,
+  },
+  favoritesEmptyLine: {
+    fontSize: 14,
+    marginBottom: 16,
+  },
+  favoritesGridRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+  },
   columnWrapper: {
     justifyContent: 'space-between',
     marginBottom: 16,
@@ -628,6 +786,20 @@ const styles = StyleSheet.create({
   playlistMeta: {
     fontSize: 14,
     marginTop: 4,
+  },
+  playlistStatusBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    marginTop: 6,
+  },
+  playlistStatusText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
 });
 

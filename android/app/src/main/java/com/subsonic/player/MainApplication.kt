@@ -2,6 +2,9 @@ package com.subsonic.player
 
 import android.app.Application
 import android.content.res.Configuration
+import android.content.pm.PackageManager
+import android.app.UiModeManager
+import android.content.Context
 
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
@@ -24,6 +27,13 @@ import com.subsonic.player.metadata.MusicMetadataPackage
 
 class MainApplication : Application(), ReactApplication {
 
+  private fun isTvDevice(): Boolean {
+    val pm = packageManager
+    if (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return true
+    val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+  }
+
   override val reactNativeHost: ReactNativeHost = ReactNativeHostWrapper(
       this,
       object : DefaultReactNativeHost(this) {
@@ -34,7 +44,9 @@ class MainApplication : Application(), ReactApplication {
               add(SleepTimerPackage())
               add(AlarmPackage())
               add(WidgetPackage())
-              add(TvPackage())
+              if (isTvDevice()) {
+                add(TvPackage())
+              }
               add(MusicMetadataPackage())
             }
 

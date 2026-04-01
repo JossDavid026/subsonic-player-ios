@@ -19,9 +19,20 @@ import {
     KeyboardAvoidingView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useThemeStore, useAlarmStore, useLibraryStore } from '../store';
+import { useThemeStore, useAlarmStore, useLibraryStore, useAuthStore, useConfigStore } from '../store';
 import { AnimatedBackground } from './AnimatedBackground';
 import type { Alarm, AlarmMode } from '../store/alarmStore';
+import { useLocalPlaylistStore } from '../store/localPlaylistStore';
+import { CacheManager } from '../services/CacheManager';
+
+function resolvePlaylistCoverUri(playlistId: string, customUri?: string | null, remoteUri?: string | null): string | null {
+    const candidate = customUri || remoteUri || null;
+    if (!candidate) return null;
+    if (/^https?:\/\//i.test(candidate)) {
+        return CacheManager.getPlaylistCoverUri(playlistId, candidate) || candidate;
+    }
+    return candidate;
+}
 
 const { AlarmModule } = NativeModules;
 
@@ -303,6 +314,10 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
     const { currentTheme } = useThemeStore();
     const { alarms, addAlarm, updateAlarm, deleteAlarm, toggleAlarm } = useAlarmStore();
     const { playlists, fetchPlaylists } = useLibraryStore();
+    const { appMode, hasTidalCloudCredentials } = useConfigStore();
+    const { isReady: isAuthReady, token: authToken } = useAuthStore();
+    const localPlaylists = useLocalPlaylistStore(state => state.playlists);
+    const loadLocalPlaylists = useLocalPlaylistStore(state => state.loadPlaylists);
     const customPlaylistImages = useLibraryStore(state => state.customPlaylistImages);
     const lastDraftRef = useRef<AlarmFormState | null>(null);
     const wasVisibleRef = useRef(false);
@@ -377,10 +392,14 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
     // Fixed: Only fetch playlists when first becoming visible, don't reset edit state
     useEffect(() => {
         if (visible && !wasVisibleRef.current) {
-            fetchPlaylists();
+            if (appMode === 'local') {
+                loadLocalPlaylists();
+            } else if (appMode !== 'tidal' || (isAuthReady && (!!authToken || hasTidalCloudCredentials))) {
+                fetchPlaylists();
+            }
         }
         wasVisibleRef.current = visible;
-    }, [visible]);
+    }, [visible, appMode, isAuthReady, authToken, hasTidalCloudCredentials, fetchPlaylists, loadLocalPlaylists]);
 
     // Track last draft for create form - update ref when form changes
     useEffect(() => {
@@ -527,13 +546,31 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
     };
 
     const getModeLabel = () => {
-        if (selectedMode === 'all_random') return 'Toda la música (Aleatorio)';
+        if (selectedMode === 'all_random') {
+            if (appMode === 'tidal') return 'Tu mezcla personal';
+            if (appMode === 'local') return 'Tu música local';
+            return 'Toda la música (Aleatorio)';
+        }
         if (selectedMode === 'playlist' && selectedPlaylistId) {
-            const pl = playlists.find(p => p.id === selectedPlaylistId);
+            const sourcePlaylists = appMode === 'local'
+                ? localPlaylists.map((pl) => ({ id: pl.id, name: pl.name }))
+                : playlists;
+            const pl = sourcePlaylists.find(p => p.id === selectedPlaylistId);
             return pl ? pl.name : 'Seleccionar playlist';
         }
         return 'Seleccionar playlist';
     };
+
+    const playlistOptions = useMemo(() => {
+        if (appMode === 'local') {
+            return localPlaylists.map((pl) => ({
+                id: pl.id,
+                name: pl.name,
+                coverArt: pl.coverArtUri ?? undefined,
+            }));
+        }
+        return playlists;
+    }, [appMode, localPlaylists, playlists]);
 
     const colors = currentTheme.colors;
     const hasAnimatedBg = !!currentTheme.flags?.animatedBackground;
@@ -738,8 +775,16 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                                             <Ionicons name="shuffle" size={20} color={colors.primary} />
                                         </View>
                                         <View style={styles.musicOptionInfo}>
-                                            <Text style={[styles.musicOptionTitle, { color: colors.text }]}>Aleatorio</Text>
-                                            <Text style={[styles.musicOptionSub, { color: colors.textSecondary }]}>Toda tu música</Text>
+                                            <Text style={[styles.musicOptionTitle, { color: colors.text }]}>
+                                                {appMode === 'tidal' ? 'Tu mezcla' : 'Aleatorio'}
+                                            </Text>
+                                            <Text style={[styles.musicOptionSub, { color: colors.textSecondary }]}>
+                                                {appMode === 'tidal'
+                                                    ? 'Prioriza lo que ya escuchas'
+                                                    : appMode === 'local'
+                                                        ? 'Tu biblioteca del dispositivo'
+                                                        : 'Toda tu música'}
+                                            </Text>
                                         </View>
                                         {selectedMode === 'all_random' && <Ionicons name="checkmark-circle" size={22} color={colors.primary} />}
                                     </TouchableOpacity>
@@ -761,16 +806,16 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                                         {selectedMode === 'playlist' && <Ionicons name="checkmark-circle" size={22} color={colors.primary} />}
                                     </TouchableOpacity>
 
-                                    {selectedMode === 'playlist' && playlists.length > 0 && (
+                                    {selectedMode === 'playlist' && playlistOptions.length > 0 && (
                                         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.playlistScrollRow} contentContainerStyle={styles.playlistScrollContent}>
-                                            {playlists.map(pl => (
+                                            {playlistOptions.map(pl => (
                                                 <TouchableOpacity
                                                     key={pl.id}
                                                     style={[styles.playlistCard, { borderColor: selectedPlaylistId === pl.id ? colors.primary : 'transparent', backgroundColor: colors.black + '60' }]}
                                                     onPress={() => setSelectedPlaylistId(pl.id)}
                                                 >
-                                                    {customPlaylistImages[pl.id] ? (
-                                                        <Image source={{ uri: customPlaylistImages[pl.id] }} style={styles.playlistCardImage} />
+                                                    {resolvePlaylistCoverUri(pl.id, customPlaylistImages[pl.id], pl.coverArt) ? (
+                                                        <Image source={{ uri: resolvePlaylistCoverUri(pl.id, customPlaylistImages[pl.id], pl.coverArt) || '' }} style={styles.playlistCardImage} />
                                                     ) : (
                                                         <View style={[styles.playlistCardPlaceholder, { backgroundColor: colors.primary + '20' }]}>
                                                             <Ionicons name="musical-notes" size={24} color={colors.primary} />
@@ -826,7 +871,7 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                     </View>
 
                     {/* Delete button (only when editing) */}
-                    {editingAlarmId && (
+                    {Boolean(editingAlarmId) && (
                         <TouchableOpacity
                             style={styles.deleteButton}
                             onPress={() => {

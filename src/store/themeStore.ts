@@ -12,6 +12,8 @@ export interface Theme {
         text: string; // Main text color
         textSecondary: string; // Subtitle, less important text
         black: string; // Pure black or very dark equivalent
+        /** Letras sincronizadas: línea actual (p. ej. Starry con primary muy pálido) */
+        lyricsActive?: string;
     };
     flags?: {
         useNyanCatSlider?: boolean;
@@ -94,6 +96,7 @@ export const starryCottonCandyTheme: Theme = {
         text: '#FFFFFF',
         textSecondary: '#fff4f4',
         black: '#000000',
+        lyricsActive: '#FF4FD8',
     },
     flags: {
         useBackgroundImage: false,
@@ -117,6 +120,7 @@ export const starryForestTheme: Theme = {
         text: '#FFFFFF',
         textSecondary: '#ADB5BD',
         black: '#000000',
+        lyricsActive: '#7CFFB2',
     },
     flags: {
         useBackgroundImage: false,
@@ -140,6 +144,7 @@ export const starryGalaxyTheme: Theme = {
         text: '#ffe4f2',
         textSecondary: '#FFFFFF',
         black: '#000000',
+        lyricsActive: '#00F5FF',
     },
     flags: {
         useBackgroundImage: false,
@@ -163,6 +168,7 @@ export const starryOrangeTheme: Theme = {
         text: '#FFFFFF',
         textSecondary: '#FFFFFF',
         black: '#000000',
+        lyricsActive: '#FF6B00',
     },
     flags: {
         useBackgroundImage: false,
@@ -186,6 +192,7 @@ export const starrySkyTheme: Theme = {
         text: '#FFFFFF',
         textSecondary: '#040a18',
         black: '#000000',
+        lyricsActive: '#40D9FF',
     },
     flags: {
         useBackgroundImage: false,
@@ -209,6 +216,7 @@ export const starrySunriseTheme: Theme = {
         text: '#FFFFFF',
         textSecondary: '#E0E0E0',
         black: '#000000',
+        lyricsActive: '#FFEA00',
     },
     flags: {
         useBackgroundImage: false,
@@ -232,6 +240,7 @@ export const starryWineRedTheme: Theme = {
         text: '#FFFFFF',
         textSecondary: '#ffc1c1',
         black: '#000000',
+        lyricsActive: '#FFD54F',
     },
     flags: {
         useBackgroundImage: false,
@@ -255,6 +264,7 @@ export const starryGoldTheme: Theme = {
         text: '#FFFFFF',
         textSecondary: '#ffe066',
         black: '#000000',
+        lyricsActive: '#E65100',
     },
     flags: {
         useBackgroundImage: false,

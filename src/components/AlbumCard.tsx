@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { AlbumArt } from './AlbumArt';
 import type { Album } from '../types';
+import { useThemeStore } from '../store';
 
 interface AlbumCardProps {
   album: Album;
@@ -14,6 +15,7 @@ export const AlbumCard: React.FC<AlbumCardProps> = React.memo(({
   onPress,
   size = 130,
 }) => {
+  const currentTheme = useThemeStore(state => state.currentTheme);
   const handlePress = () => {
     onPress?.(album);
   };
@@ -24,16 +26,18 @@ export const AlbumCard: React.FC<AlbumCardProps> = React.memo(({
       onPress={handlePress}
       activeOpacity={0.7}
     >
-      <AlbumArt
-        coverArtId={album.coverArt}
-        size={size}
-        borderRadius={8}
-      />
+      <View style={[styles.artShell, { backgroundColor: currentTheme.colors.surface }]}>
+        <AlbumArt
+          coverArtId={album.coverArt}
+          size={size}
+          borderRadius={14}
+        />
+      </View>
       <View style={styles.info}>
-        <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail">
+        <Text style={[styles.name, { color: currentTheme.colors.text }]} numberOfLines={1} ellipsizeMode="tail">
           {album.name}
         </Text>
-        <Text style={styles.artist} numberOfLines={1} ellipsizeMode="tail">
+        <Text style={[styles.artist, { color: currentTheme.colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
           {album.artist}
         </Text>
       </View>
@@ -45,18 +49,22 @@ const styles = StyleSheet.create({
   container: {
     marginRight: 12,
   },
+  artShell: {
+    borderRadius: 16,
+    padding: 2,
+  },
   info: {
-    marginTop: 8,
+    marginTop: 10,
+    paddingHorizontal: 2,
   },
   name: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 14,
+    fontWeight: '700',
   },
   artist: {
-    color: '#b3b3b3',
     fontSize: 11,
-    marginTop: 2,
+    marginTop: 4,
+    fontWeight: '500',
   },
 });
 

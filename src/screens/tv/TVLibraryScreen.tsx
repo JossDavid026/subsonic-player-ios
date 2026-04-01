@@ -4,6 +4,16 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLibraryStore, useThemeStore, useConfigStore, usePlayerStore } from '../../store';
 import { AlbumCard, ArtistCard, TVFocusable, TVSidebar } from '../../components';
 import { subsonicApi } from '../../api/subsonic';
+import { CacheManager } from '../../services/CacheManager';
+
+function resolvePlaylistCoverUri(playlistId: string, customUri?: string | null, remoteUri?: string | null): string | null {
+    const candidate = customUri || remoteUri || null;
+    if (!candidate) return null;
+    if (/^https?:\/\//i.test(candidate)) {
+        return CacheManager.getPlaylistCoverUri(playlistId, candidate) || candidate;
+    }
+    return candidate;
+}
 
 type LibraryTab = 'albums' | 'artists' | 'playlists';
 
@@ -153,7 +163,7 @@ export const TVLibraryScreen = ({ navigation }: any) => {
                         <View style={styles.playlistList}>
                             {playlists.map((playlist) => (
                                 <TVPlaylistListItem key={playlist.id} playlist={playlist}
-                                    customImage={customPlaylistImages[playlist.id]}
+                                    customImage={resolvePlaylistCoverUri(playlist.id, customPlaylistImages[playlist.id], playlist.coverArt)}
                                     onPress={() => handlePlaylistPress(playlist)}
                                     colors={colors} nextFocusLeft={homeNodeHandle} />
                             ))}

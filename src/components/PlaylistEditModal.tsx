@@ -2,9 +2,17 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, TextInput, Alert, Image, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { useLibraryStore, useDownloadStore } from '../store';
+import { useLibraryStore, useDownloadStore, useThemeStore } from '../store';
+import { useLocalPlaylistStore } from '../store/localPlaylistStore';
 import type { Playlist, Song } from '../types';
 import { subsonicApi } from '../api/subsonic';
+import { getPlaylistDuplicateIndices } from '../utils/playlistDedupe';
+import { CacheManager } from '../services/CacheManager';
+
+function isDirectImageUri(value?: string | null): boolean {
+    if (!value) return false;
+    return value.startsWith('http://') || value.startsWith('https://') || value.startsWith('file://') || value.startsWith('content://') || value.startsWith('/');
+}
 
 interface Props {
     visible: boolean;
@@ -16,8 +24,10 @@ interface Props {
 }
 
 export const PlaylistEditModal: React.FC<Props> = ({ visible, playlist, onClose, onDeleted, onAddSongs, songs }) => {
-    const { updatePlaylistName, deletePlaylist, setCustomPlaylistImage, customPlaylistImages } = useLibraryStore();
+    const { updatePlaylistName, deletePlaylist, setCustomPlaylistImage, customPlaylistImages, removeDuplicateSongsFromPlaylist } = useLibraryStore();
+    const { renamePlaylist: renameLocalPlaylist, deletePlaylist: deleteLocalPlaylist, dedupePlaylist } = useLocalPlaylistStore();
     const { downloadPlaylist, removeDownload, isDownloaded, playlistDownloadProgress, cancelPlaylistDownload } = useDownloadStore();
+    const currentTheme = useThemeStore(state => state.currentTheme);
     const [isEditing, setIsEditing] = useState(false);
     const [newName, setNewName] = useState('');
 
@@ -29,6 +39,7 @@ export const PlaylistEditModal: React.FC<Props> = ({ visible, playlist, onClose,
     }, [visible, playlist]);
 
     if (!playlist) return null;
+    const isLocalPlaylist = playlist.id.startsWith('local-playlist-');
 
     const isDownloadingThisPlaylist = playlistDownloadProgress?.playlistId === playlist.id;
 
@@ -38,7 +49,11 @@ export const PlaylistEditModal: React.FC<Props> = ({ visible, playlist, onClose,
 
     const handleSaveName = async () => {
         if (newName.trim() && newName !== playlist.name) {
-            await updatePlaylistName(playlist.id, newName.trim());
+            if (isLocalPlaylist) {
+                await renameLocalPlaylist(playlist.id, newName.trim());
+            } else {
+                await updatePlaylistName(playlist.id, newName.trim());
+            }
             onClose();
         } else {
             setIsEditing(false);
@@ -55,7 +70,11 @@ export const PlaylistEditModal: React.FC<Props> = ({ visible, playlist, onClose,
                     text: "Eliminar",
                     style: "destructive",
                     onPress: async () => {
-                        await deletePlaylist(playlist.id);
+                        if (isLocalPlaylist) {
+                            await deleteLocalPlaylist(playlist.id);
+                        } else {
+                            await deletePlaylist(playlist.id);
+                        }
                         onClose();
                         if (onDeleted) onDeleted();
                     }
@@ -125,60 +144,104 @@ export const PlaylistEditModal: React.FC<Props> = ({ visible, playlist, onClose,
         cancelPlaylistDownload();
     };
 
-    const customImage = customPlaylistImages[playlist?.id || ''];
+    const handleRemoveDuplicates = () => {
+        if (!songs || songs.length === 0) {
+            Alert.alert('Sin canciones', 'No hay canciones cargadas en esta playlist.');
+            return;
+        }
+        const dupIndices = getPlaylistDuplicateIndices(songs);
+        if (dupIndices.length === 0) {
+            Alert.alert('Sin duplicados', 'No se encontraron canciones duplicadas.');
+            return;
+        }
+        Alert.alert(
+            'Eliminar duplicados',
+            `Se quitarán ${dupIndices.length} entradas repetidas: mismo id, mismo título+artista+duración, o preview corto (≈30s) cuando ya existe la versión larga del mismo tema.`,
+            [
+                { text: 'Cancelar', style: 'cancel' },
+                {
+                    text: 'Eliminar duplicados',
+                    style: 'destructive',
+                    onPress: async () => {
+                        try {
+                            let removed: number;
+                            if (isLocalPlaylist) {
+                                removed = await dedupePlaylist(playlist.id);
+                            } else {
+                                removed = await removeDuplicateSongsFromPlaylist(playlist.id, songs);
+                            }
+                            if (removed > 0) {
+                                Alert.alert('Listo', `Se eliminaron ${removed} duplicado(s).`);
+                            }
+                            onClose();
+                        } catch (e) {
+                            console.error('[PlaylistEdit] dedupe failed:', e);
+                            Alert.alert('Error', 'No se pudieron eliminar los duplicados.');
+                        }
+                    },
+                },
+            ]
+        );
+    };
+
+    const customImage = customPlaylistImages[playlist?.id || ''] || playlist?.coverArt;
+    const resolvedPlaylistImage =
+        playlist?.id && isDirectImageUri(customImage)
+            ? (CacheManager.getPlaylistCoverUri(playlist.id, customImage || null) || customImage)
+            : customImage;
 
     return (
         <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
             <TouchableWithoutFeedback onPress={onClose}>
                 <View style={styles.overlay}>
                     <TouchableWithoutFeedback>
-                        <View style={styles.container}>
+                        <View style={[styles.container, { backgroundColor: currentTheme.colors.surface }]}>
                             <View style={styles.header}>
-                                <Text style={styles.title}>Opciones de Playlist</Text>
+                                <Text style={[styles.title, { color: currentTheme.colors.text }]}>Opciones de Playlist</Text>
                                 <TouchableOpacity onPress={onClose} style={{ padding: 4 }}>
-                                    <Ionicons name="close" size={24} color="#ffffff" />
+                                    <Ionicons name="close" size={24} color={currentTheme.colors.text} />
                                 </TouchableOpacity>
                             </View>
 
                             {isEditing ? (
                                 <View style={styles.editContainer}>
                                     <TextInput
-                                        style={styles.input}
+                                        style={[styles.input, { backgroundColor: currentTheme.colors.background, color: currentTheme.colors.text }]}
                                         value={newName}
                                         onChangeText={setNewName}
                                         placeholder="Nombre de la playlist"
-                                        placeholderTextColor="#b3b3b3"
+                                        placeholderTextColor={currentTheme.colors.textSecondary}
                                         autoFocus
-                                        selectionColor="#B22222"
+                                        selectionColor={currentTheme.colors.primary}
                                     />
                                     <View style={styles.actions}>
                                         <TouchableOpacity style={styles.cancelButton} onPress={() => setIsEditing(false)}>
-                                            <Text style={styles.cancelButtonText}>Cancelar</Text>
+                                            <Text style={[styles.cancelButtonText, { color: currentTheme.colors.textSecondary }]}>Cancelar</Text>
                                         </TouchableOpacity>
-                                        <TouchableOpacity style={styles.saveButton} onPress={handleSaveName}>
-                                            <Text style={styles.saveButtonText}>Guardar</Text>
+                                        <TouchableOpacity style={[styles.saveButton, { backgroundColor: currentTheme.colors.primary }]} onPress={handleSaveName}>
+                                            <Text style={[styles.saveButtonText, { color: currentTheme.colors.black }]}>Guardar</Text>
                                         </TouchableOpacity>
                                     </View>
                                 </View>
                             ) : (
                                 <>
-                                    <View style={styles.playlistInfo}>
-                                        {customImage ? (
-                                            <Image source={{ uri: customImage }} style={styles.customImage} />
+                                    <View style={[styles.playlistInfo, { borderBottomColor: currentTheme.colors.textSecondary + '33' }]}>
+                                        {resolvedPlaylistImage ? (
+                                            <Image source={{ uri: resolvedPlaylistImage }} style={styles.customImage} />
                                         ) : (
-                                            <Ionicons name="musical-notes" size={48} color="#b3b3b3" />
+                                            <Ionicons name="musical-notes" size={48} color={currentTheme.colors.textSecondary} />
                                         )}
-                                        <Text style={styles.playlistName} numberOfLines={2}>{playlist.name}</Text>
+                                        <Text style={[styles.playlistName, { color: currentTheme.colors.text }]} numberOfLines={2}>{playlist.name}</Text>
                                     </View>
 
                                     <TouchableOpacity style={styles.option} onPress={() => setIsEditing(true)}>
-                                        <Ionicons name="pencil" size={24} color="#ffffff" />
-                                        <Text style={styles.optionText}>Renombrar playlist</Text>
+                                        <Ionicons name="pencil" size={24} color={currentTheme.colors.text} />
+                                        <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Renombrar playlist</Text>
                                     </TouchableOpacity>
 
                                     <TouchableOpacity style={styles.option} onPress={handlePickImage}>
-                                        <Ionicons name="image" size={24} color="#ffffff" />
-                                        <Text style={styles.optionText}>Cambiar imagen de portada</Text>
+                                        <Ionicons name="image" size={24} color={currentTheme.colors.text} />
+                                        <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Cambiar imagen de portada</Text>
                                     </TouchableOpacity>
 
                                     {/* Add songs custom option */}
@@ -188,14 +251,19 @@ export const PlaylistEditModal: React.FC<Props> = ({ visible, playlist, onClose,
                                             onAddSongs();
                                         }
                                     }}>
-                                        <Ionicons name="add-circle-outline" size={24} color="#ffffff" />
-                                        <Text style={styles.optionText}>Añadir canciones</Text>
+                                        <Ionicons name="add-circle-outline" size={24} color={currentTheme.colors.text} />
+                                        <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Añadir canciones</Text>
                                     </TouchableOpacity>
 
-                                    {customImage && (
+                                    <TouchableOpacity style={styles.option} onPress={handleRemoveDuplicates}>
+                                        <Ionicons name="copy-outline" size={24} color={currentTheme.colors.text} />
+                                        <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Detectar duplicados y eliminar</Text>
+                                    </TouchableOpacity>
+
+                                    {Boolean(customImage) && (
                                         <TouchableOpacity style={styles.option} onPress={handleRemoveImage}>
-                                            <Ionicons name="trash-outline" size={24} color="#ffffff" />
-                                            <Text style={styles.optionText}>Quitar imagen personalizada</Text>
+                                            <Ionicons name="trash-outline" size={24} color={currentTheme.colors.text} />
+                                            <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Quitar imagen personalizada</Text>
                                         </TouchableOpacity>
                                     )}
 
@@ -207,7 +275,7 @@ export const PlaylistEditModal: React.FC<Props> = ({ visible, playlist, onClose,
                                                 <Text style={[styles.optionText, { color: '#1DB954' }]}>
                                                     Descargando {playlistDownloadProgress.completed}/{playlistDownloadProgress.total}
                                                 </Text>
-                                                <Text style={styles.downloadProgressSong} numberOfLines={1}>
+                                                <Text style={[styles.downloadProgressSong, { color: currentTheme.colors.textSecondary }]} numberOfLines={1}>
                                                     {playlistDownloadProgress.currentSongTitle}
                                                 </Text>
                                             </View>
@@ -219,8 +287,8 @@ export const PlaylistEditModal: React.FC<Props> = ({ visible, playlist, onClose,
                                         </TouchableOpacity>
                                     ) : (
                                         <TouchableOpacity style={styles.option} onPress={handleDownloadPlaylist}>
-                                            <Ionicons name="download-outline" size={24} color="#ffffff" />
-                                            <Text style={styles.optionText}>
+                                            <Ionicons name="download-outline" size={24} color={currentTheme.colors.text} />
+                                            <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>
                                                 {someSongsDownloaded ? 'Descargar canciones restantes' : 'Descargar playlist'}
                                             </Text>
                                         </TouchableOpacity>
@@ -228,7 +296,7 @@ export const PlaylistEditModal: React.FC<Props> = ({ visible, playlist, onClose,
 
                                     <TouchableOpacity style={styles.optionDestructive} onPress={handleDelete}>
                                         <Ionicons name="trash" size={24} color="#B22222" />
-                                        <Text style={styles.optionTextDestructive}>Eliminar playlist</Text>
+                                        <Text style={[styles.optionTextDestructive, { color: '#B22222' }]}>Eliminar playlist</Text>
                                     </TouchableOpacity>
                                 </>
                             )}

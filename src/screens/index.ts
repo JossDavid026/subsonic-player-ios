@@ -7,3 +7,6 @@ export { ArtistDetailScreen } from './ArtistDetailScreen';
 export { PlaylistDetailScreen } from './PlaylistDetailScreen';
 export { ThemesScreen } from './ThemesScreen';
 export { DevicesScreen } from './DevicesScreen';
+export { AuthScreen } from './AuthScreen';
+export { JamScreen } from './JamScreen';
+export { DownloadsScreen } from './DownloadsScreen';

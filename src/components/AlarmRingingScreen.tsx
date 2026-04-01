@@ -125,7 +125,7 @@ export const AlarmRingingScreen: React.FC = () => {
                     </Text>
 
                     {/* Album Art */}
-                    {coverArtUrl && (
+                    {Boolean(coverArtUrl) && (
                         <View style={styles.albumArtContainer}>
                             <Image
                                 source={{ uri: coverArtUrl }}

@@ -2,9 +2,15 @@ import { create } from 'zustand/react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CacheManager } from '../services/CacheManager';
 import { subsonicApi } from '../api/subsonic';
-import type { Song } from '../types';
+import type { Playlist, Song } from '../types';
+import { useNetworkStore } from './networkStore';
+import { useConfigStore } from './configStore';
+import { useAuthStore } from './authStore';
+import { LyricsService } from '../services/LyricsService';
 
 const DOWNLOADS_KEY = '@downloaded_songs';
+const AUTH_USER_KEY = 'auth_user';
+const MAX_COVER_ART_BACKFILL_AT_STARTUP = 40;
 
 export interface DownloadedSong {
     song: Song;
@@ -25,47 +31,98 @@ interface PlaylistDownloadProgress {
 }
 
 export interface DownloadedPlaylist {
-    playlist: import('../types').Playlist;
+    playlist: Playlist;
     songs: Song[];
     downloadedAt: number;
+}
+
+export interface DownloadFailure {
+    id: string;
+    type: 'song' | 'playlist';
+    title: string;
+    reason: string;
+    song?: Song;
+    playlist?: Playlist;
+    songs?: Song[];
+    createdAt: number;
 }
 
 interface DownloadStore {
     // State
     downloadedSongs: Record<string, DownloadedSong>;
     downloadedPlaylists: Record<string, DownloadedPlaylist>;
+    offlineLyricsSongIds: Record<string, true>;
+    failures: DownloadFailure[];
     currentDownload: DownloadProgress | null;
     playlistDownloadProgress: PlaylistDownloadProgress | null;
 
     // Actions
     loadDownloads: () => Promise<void>;
     downloadSong: (song: Song) => Promise<void>;
-    downloadPlaylist: (playlist: import('../types').Playlist, songs: Song[]) => Promise<void>;
+    downloadPlaylist: (playlist: Playlist, songs: Song[]) => Promise<void>;
     removeDownload: (songId: string) => Promise<void>;
     removePlaylistDownload: (playlistId: string) => Promise<void>;
     removeAllDownloads: () => Promise<void>;
     isDownloaded: (songId: string) => boolean;
+    hasOfflineLyrics: (songId: string) => boolean;
+    markOfflineLyrics: (songId: string, available: boolean) => void;
+    getDownloadedCountForPlaylist: (playlistId: string, songs?: Song[]) => number;
+    isPlaylistFullyDownloaded: (playlistId: string, songs?: Song[]) => boolean;
+    isPlaylistPartiallyDownloaded: (playlistId: string, songs?: Song[]) => boolean;
     validateDownload: (songId: string) => boolean;
     getTotalSize: () => number;
     cancelPlaylistDownload: () => void;
+    retryFailure: (failureId: string) => Promise<void>;
+    clearFailure: (failureId: string) => void;
+    clearFailures: () => void;
+    /** Si esta playlist está en caché offline, vuelve a pedirla al servidor y actualiza AsyncStorage. */
+    refreshCachedPlaylistIfAny: (playlistId: string) => Promise<void>;
+    /** Re-sincroniza playlists marcadas para descarga (solo Wi-Fi/estable) y baja canciones faltantes. */
+    syncAutoDownloadPlaylists: () => Promise<void>;
 }
 
 let playlistDownloadCancelled = false;
 const PLAYLISTS_KEY = '@downloaded_playlists';
 
+function createFailure(input: Omit<DownloadFailure, 'id' | 'createdAt'>): DownloadFailure {
+    return {
+        ...input,
+        id: `${input.type}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        createdAt: Date.now(),
+    };
+}
+
+async function getScopedStorageKeys(): Promise<{ downloadsKey: string; playlistsKey: string }> {
+    try {
+        const raw = await AsyncStorage.getItem(AUTH_USER_KEY);
+        if (!raw) {
+            return { downloadsKey: `${DOWNLOADS_KEY}:guest`, playlistsKey: `${PLAYLISTS_KEY}:guest` };
+        }
+        const parsed = JSON.parse(raw) as { email?: string };
+        const scope = String(parsed?.email || 'guest').trim().toLowerCase() || 'guest';
+        return { downloadsKey: `${DOWNLOADS_KEY}:${scope}`, playlistsKey: `${PLAYLISTS_KEY}:${scope}` };
+    } catch {
+        return { downloadsKey: `${DOWNLOADS_KEY}:guest`, playlistsKey: `${PLAYLISTS_KEY}:guest` };
+    }
+}
+
 export const useDownloadStore = create<DownloadStore>((set, get) => ({
     downloadedSongs: {},
     downloadedPlaylists: {},
+    offlineLyricsSongIds: {},
+    failures: [],
     currentDownload: null,
     playlistDownloadProgress: null,
 
     loadDownloads: async () => {
         try {
-            const stored = await AsyncStorage.getItem(DOWNLOADS_KEY);
-            const storedPlaylists = await AsyncStorage.getItem(PLAYLISTS_KEY);
+            const { downloadsKey, playlistsKey } = await getScopedStorageKeys();
+            const stored = await AsyncStorage.getItem(downloadsKey);
+            const storedPlaylists = await AsyncStorage.getItem(playlistsKey);
 
             let downloadedSongs: Record<string, DownloadedSong> = {};
             let downloadedPlaylists: Record<string, DownloadedPlaylist> = {};
+            let offlineLyricsSongIds: Record<string, true> = {};
 
             if (stored) {
                 const parsed = JSON.parse(stored) as Record<string, DownloadedSong>;
@@ -93,7 +150,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
                 if (invalidIds.length > 0) {
                     console.log(`[Downloads] Cleaned up ${invalidIds.length} invalid download(s)`);
                     // Persist the cleaned-up list
-                    await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(validEntries));
+                    await AsyncStorage.setItem(downloadsKey, JSON.stringify(validEntries));
                 }
 
                 downloadedSongs = validEntries;
@@ -103,7 +160,27 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
                 downloadedPlaylists = JSON.parse(storedPlaylists) as Record<string, DownloadedPlaylist>;
             }
 
-            set({ downloadedSongs, downloadedPlaylists });
+            const lyricCandidates = new Map<string, Song>();
+            Object.values(downloadedSongs).forEach((entry) => {
+                lyricCandidates.set(entry.song.id, entry.song);
+            });
+            Object.values(downloadedPlaylists).forEach((entry) => {
+                entry.songs.forEach((song) => {
+                    if (!lyricCandidates.has(song.id)) {
+                        lyricCandidates.set(song.id, song);
+                    }
+                });
+            });
+
+            await Promise.all(
+                Array.from(lyricCandidates.values()).map(async (song) => {
+                    if (await LyricsService.hasCachedLyrics(song)) {
+                        offlineLyricsSongIds[song.id] = true;
+                    }
+                })
+            );
+
+            set({ downloadedSongs, downloadedPlaylists, offlineLyricsSongIds });
 
             // Register all valid downloaded songs as protected from LRU eviction
             CacheManager.setProtectedIds(Object.keys(downloadedSongs));
@@ -113,9 +190,11 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
             // also have their artwork available offline.
             const songsNeedingArt = Object.values(downloadedSongs).filter(
                 (d) => d.song?.coverArt
-            );
+            ).slice(0, MAX_COVER_ART_BACKFILL_AT_STARTUP);
             if (songsNeedingArt.length > 0) {
                 (async () => {
+                    const net = useNetworkStore.getState();
+                    if (net.isOffline || net.isCellular || net.isPoorConnection) return;
                     for (const d of songsNeedingArt) {
                         const coverUrl = subsonicApi.getCoverArtUrl(d.song.coverArt, 600);
                         if (coverUrl) {
@@ -144,7 +223,8 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
                 const newDownloads = { ...get().downloadedSongs };
                 delete newDownloads[song.id];
                 set({ downloadedSongs: newDownloads });
-                await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(newDownloads));
+                const { downloadsKey } = await getScopedStorageKeys();
+                await AsyncStorage.setItem(downloadsKey, JSON.stringify(newDownloads));
             }
         }
 
@@ -154,14 +234,63 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
         CacheManager.addProtectedId(song.id);
 
         try {
-            const remoteUrl = subsonicApi.getStreamUrl(song.id);
+            const streamUrl = subsonicApi.getStreamUrl(song.id);
+            // For Tidal, resolve the placeholder URL to a real stream URL
+            const remoteUrl = streamUrl.startsWith('tidal://')
+                ? await subsonicApi.getPlaybackUrl(song.id, { purpose: 'offline' })
+                : streamUrl;
+            if (!remoteUrl) {
+                console.error(`[Downloads] Could not resolve stream URL for: ${song.title}`);
+                CacheManager.removeProtectedId(song.id);
+                set({
+                    currentDownload: null,
+                    failures: [
+                        createFailure({
+                            type: 'song',
+                            title: song.title,
+                            reason: 'No se pudo resolver una URL de descarga valida.',
+                            song,
+                        }),
+                        ...get().failures,
+                    ].slice(0, 25),
+                });
+                return;
+            }
+            if (!CacheManager.isOfflineDownloadSupportedUrl(remoteUrl)) {
+                console.warn(`[Downloads] Skipping unsupported offline stream (manifest): ${song.title}`);
+                CacheManager.removeProtectedId(song.id);
+                set({
+                    currentDownload: null,
+                    failures: [
+                        createFailure({
+                            type: 'song',
+                            title: song.title,
+                            reason: 'El proveedor entrego un manifiesto de streaming y no una descarga offline.',
+                            song,
+                        }),
+                        ...get().failures,
+                    ].slice(0, 25),
+                });
+                return;
+            }
             // downloadSong returns the validated file size directly (0 on failure)
             const fileSize = await CacheManager.downloadSong(song, remoteUrl);
 
             if (fileSize === 0) {
                 console.error(`[Downloads] Download failed for: ${song.title}`);
                 CacheManager.removeProtectedId(song.id); // Unprotect on failure
-                set({ currentDownload: null });
+                set({
+                    currentDownload: null,
+                    failures: [
+                        createFailure({
+                            type: 'song',
+                            title: song.title,
+                            reason: 'La descarga fallo o devolvio un archivo invalido.',
+                            song,
+                        }),
+                        ...get().failures,
+                    ].slice(0, 25),
+                });
                 return;
             }
 
@@ -173,7 +302,8 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
 
             const newDownloads = { ...get().downloadedSongs, [song.id]: downloadedSong };
             set({ downloadedSongs: newDownloads, currentDownload: null });
-            await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(newDownloads));
+            const { downloadsKey } = await getScopedStorageKeys();
+            await AsyncStorage.setItem(downloadsKey, JSON.stringify(newDownloads));
 
             // Cache cover art for offline use
             if (song.coverArt) {
@@ -187,13 +317,27 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
         } catch (error) {
             console.error('[Downloads] Error downloading song:', error);
             CacheManager.removeProtectedId(song.id); // Unprotect on failure
-            set({ currentDownload: null });
+            set({
+                currentDownload: null,
+                failures: [
+                    createFailure({
+                        type: 'song',
+                        title: song.title,
+                        reason: 'Ocurrio un error durante la descarga.',
+                        song,
+                    }),
+                    ...get().failures,
+                ].slice(0, 25),
+            });
         }
     },
 
-    downloadPlaylist: async (playlist: import('../types').Playlist, songs: Song[]) => {
+    downloadPlaylist: async (playlist: Playlist, songs: Song[]) => {
         const { downloadedSongs } = get();
+        const shouldDownloadLyrics = useConfigStore.getState().downloadLyricsForOffline;
         playlistDownloadCancelled = false;
+        let unsupportedManifestCount = 0;
+        let failedDownloadCount = 0;
 
         // Always try to cache the playlist info itself when 'download' is issued
         const downloadedPlaylist: DownloadedPlaylist = {
@@ -204,7 +348,8 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
 
         const newPlaylists = { ...get().downloadedPlaylists, [playlist.id]: downloadedPlaylist };
         set({ downloadedPlaylists: newPlaylists });
-        await AsyncStorage.setItem(PLAYLISTS_KEY, JSON.stringify(newPlaylists));
+        const { playlistsKey } = await getScopedStorageKeys();
+        await AsyncStorage.setItem(playlistsKey, JSON.stringify(newPlaylists));
 
         // Filter out already downloaded songs (but validate them first)
         const songsToDownload = songs.filter((s) => {
@@ -249,12 +394,25 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
                 // Protect BEFORE downloading so LRU never evicts this song
                 CacheManager.addProtectedId(song.id);
 
-                const remoteUrl = subsonicApi.getStreamUrl(song.id);
+                const streamUrl = subsonicApi.getStreamUrl(song.id);
+                const remoteUrl = streamUrl.startsWith('tidal://')
+                    ? await subsonicApi.getPlaybackUrl(song.id, { purpose: 'offline' })
+                    : streamUrl;
+                if (!remoteUrl) {
+                    console.error(`[Downloads] Could not resolve stream URL for: ${song.title}, skipping`);
+                    CacheManager.removeProtectedId(song.id);
+                    continue;
+                }
+                if (!CacheManager.isOfflineDownloadSupportedUrl(remoteUrl)) {
+                    unsupportedManifestCount++;
+                    CacheManager.removeProtectedId(song.id);
+                    continue;
+                }
                 // downloadSong returns validated file size directly (0 on failure)
                 const fileSize = await CacheManager.downloadSong(song, remoteUrl);
 
                 if (fileSize === 0) {
-                    console.error(`[Downloads] Playlist download failed for: ${song.title}, skipping`);
+                    failedDownloadCount++;
                     CacheManager.removeProtectedId(song.id); // Unprotect on failure
                     continue;
                 }
@@ -267,7 +425,8 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
 
                 const newDownloads = { ...get().downloadedSongs, [song.id]: downloadedSong };
                 set({ downloadedSongs: newDownloads });
-                await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(newDownloads));
+                const { downloadsKey } = await getScopedStorageKeys();
+                await AsyncStorage.setItem(downloadsKey, JSON.stringify(newDownloads));
 
                 // Cache cover art for offline use
                 if (song.coverArt) {
@@ -276,12 +435,64 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
                         CacheManager.downloadCoverArt(song.coverArt, coverUrl).catch(() => { });
                     }
                 }
+
+                if (shouldDownloadLyrics) {
+                    const lyrics = await LyricsService.fetchLyricsForSong(song, {
+                        allowNetwork: true,
+                        preferCache: true,
+                    }).catch((error) => {
+                        console.warn(`[Downloads] Lyrics cache failed for "${song.title}":`, error);
+                        return null;
+                    });
+                    if (lyrics) {
+                        set({
+                            offlineLyricsSongIds: {
+                                ...get().offlineLyricsSongIds,
+                                [song.id]: true,
+                            },
+                        });
+                    }
+                }
             } catch (error) {
                 console.error(`[Downloads] Error downloading ${song.title}:`, error);
                 CacheManager.removeProtectedId(song.id); // Unprotect on failure
             }
         }
 
+        if (unsupportedManifestCount > 0) {
+            console.warn(
+                `[Downloads] Playlist "${playlist.name}": ${unsupportedManifestCount} canciones no se pudieron guardar offline porque Tidal entrego URL de manifiesto (stream-only).`
+            );
+            set({
+                failures: [
+                    createFailure({
+                        type: 'playlist',
+                        title: playlist.name,
+                        reason: `${unsupportedManifestCount} canciones no se pudieron guardar offline porque el proveedor entrego streaming solamente.`,
+                        playlist,
+                        songs,
+                    }),
+                    ...get().failures,
+                ].slice(0, 25),
+            });
+        }
+        if (failedDownloadCount > 0) {
+            console.warn(
+                `[Downloads] Playlist "${playlist.name}": ${failedDownloadCount} canciones fallaron al descargar (respuesta no valida o bloqueada por origen).`
+            );
+            set({
+                failures: [
+                    createFailure({
+                        type: 'playlist',
+                        title: playlist.name,
+                        reason: `${failedDownloadCount} canciones fallaron al descargar correctamente.`,
+                        playlist,
+                        songs,
+                    }),
+                    ...get().failures,
+                ].slice(0, 25),
+            });
+        }
         set({ playlistDownloadProgress: null });
     },
 
@@ -294,7 +505,8 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
             const newDownloads = { ...get().downloadedSongs };
             delete newDownloads[songId];
             set({ downloadedSongs: newDownloads });
-            await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(newDownloads));
+            const { downloadsKey } = await getScopedStorageKeys();
+            await AsyncStorage.setItem(downloadsKey, JSON.stringify(newDownloads));
         } catch (error) {
             console.error('[Downloads] Error removing download:', error);
         }
@@ -305,7 +517,8 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
             const newPlaylists = { ...get().downloadedPlaylists };
             delete newPlaylists[playlistId];
             set({ downloadedPlaylists: newPlaylists });
-            await AsyncStorage.setItem(PLAYLISTS_KEY, JSON.stringify(newPlaylists));
+            const { playlistsKey } = await getScopedStorageKeys();
+            await AsyncStorage.setItem(playlistsKey, JSON.stringify(newPlaylists));
         } catch (error) {
             console.error('[Downloads] Error removing playlist info:', error);
         }
@@ -315,9 +528,10 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
         try {
             CacheManager.clearProtectedIds();
             await CacheManager.clearAll();
-            set({ downloadedSongs: {}, downloadedPlaylists: {} });
-            await AsyncStorage.removeItem(DOWNLOADS_KEY);
-            await AsyncStorage.removeItem(PLAYLISTS_KEY);
+            set({ downloadedSongs: {}, downloadedPlaylists: {}, offlineLyricsSongIds: {}, failures: [] });
+            const { downloadsKey, playlistsKey } = await getScopedStorageKeys();
+            await AsyncStorage.removeItem(downloadsKey);
+            await AsyncStorage.removeItem(playlistsKey);
         } catch (error) {
             console.error('[Downloads] Error removing all downloads:', error);
         }
@@ -325,6 +539,37 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
 
     isDownloaded: (songId: string) => {
         return !!get().downloadedSongs[songId];
+    },
+
+    hasOfflineLyrics: (songId: string) => {
+        return Boolean(get().offlineLyricsSongIds[songId]);
+    },
+
+    markOfflineLyrics: (songId: string, available: boolean) => {
+        const next = { ...get().offlineLyricsSongIds };
+        if (available) next[songId] = true;
+        else delete next[songId];
+        set({ offlineLyricsSongIds: next });
+    },
+
+    getDownloadedCountForPlaylist: (playlistId: string, songs?: Song[]) => {
+        const playlistSongs = songs || get().downloadedPlaylists[playlistId]?.songs || [];
+        if (playlistSongs.length === 0) return 0;
+        const downloadedSongs = get().downloadedSongs;
+        return playlistSongs.filter((song) => Boolean(downloadedSongs[song.id])).length;
+    },
+
+    isPlaylistFullyDownloaded: (playlistId: string, songs?: Song[]) => {
+        const playlistSongs = songs || get().downloadedPlaylists[playlistId]?.songs || [];
+        if (playlistSongs.length === 0) return false;
+        return get().getDownloadedCountForPlaylist(playlistId, playlistSongs) === playlistSongs.length;
+    },
+
+    isPlaylistPartiallyDownloaded: (playlistId: string, songs?: Song[]) => {
+        const playlistSongs = songs || get().downloadedPlaylists[playlistId]?.songs || [];
+        if (playlistSongs.length === 0) return false;
+        const count = get().getDownloadedCountForPlaylist(playlistId, playlistSongs);
+        return count > 0 && count < playlistSongs.length;
     },
 
     /**
@@ -343,7 +588,9 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
             const newDownloads = { ...downloadedSongs };
             delete newDownloads[songId];
             set({ downloadedSongs: newDownloads });
-            AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(newDownloads)).catch(() => { });
+            getScopedStorageKeys()
+                .then(({ downloadsKey }) => AsyncStorage.setItem(downloadsKey, JSON.stringify(newDownloads)))
+                .catch(() => { });
         }
         return isValid;
     },
@@ -355,5 +602,69 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
 
     cancelPlaylistDownload: () => {
         playlistDownloadCancelled = true;
+    },
+
+    retryFailure: async (failureId: string) => {
+        const failure = get().failures.find((entry) => entry.id === failureId);
+        if (!failure) return;
+        if (failure.type === 'song' && failure.song) {
+            await get().downloadSong(failure.song);
+            return;
+        }
+        if (failure.type === 'playlist' && failure.playlist && failure.songs) {
+            await get().downloadPlaylist(failure.playlist, failure.songs);
+        }
+    },
+
+    clearFailure: (failureId: string) => {
+        set({ failures: get().failures.filter((entry) => entry.id !== failureId) });
+    },
+
+    clearFailures: () => {
+        set({ failures: [] });
+    },
+
+    refreshCachedPlaylistIfAny: async (playlistId: string) => {
+        const cached = get().downloadedPlaylists[playlistId];
+        if (!cached) return;
+        try {
+            const { playlist, songs } = await subsonicApi.getPlaylist(playlistId);
+            const next = {
+                ...get().downloadedPlaylists,
+                [playlistId]: {
+                    ...cached,
+                    playlist,
+                    songs,
+                    downloadedAt: Date.now(),
+                },
+            };
+            set({ downloadedPlaylists: next });
+            const { playlistsKey } = await getScopedStorageKeys();
+            await AsyncStorage.setItem(playlistsKey, JSON.stringify(next));
+        } catch (e) {
+            console.warn('[Downloads] refreshCachedPlaylistIfAny failed:', e);
+        }
+    },
+
+    syncAutoDownloadPlaylists: async () => {
+        const net = useNetworkStore.getState();
+        const config = useConfigStore.getState();
+        const auth = useAuthStore.getState();
+        // Mitigate mobile data usage: avoid auto-download on cellular or poor links.
+        if (net.isOffline || net.isCellular || net.isPoorConnection) return;
+        if (config.appMode === 'cloud' && !config.isConfigured) return;
+        if (config.appMode === 'tidal' && (!auth.isReady || (!auth.token && !config.hasTidalCloudCredentials))) return;
+
+        const entries = Object.values(get().downloadedPlaylists);
+        if (entries.length === 0) return;
+
+        for (const cached of entries) {
+            try {
+                const remote = await subsonicApi.getPlaylist(cached.playlist.id);
+                await get().downloadPlaylist(remote.playlist, remote.songs);
+            } catch (e) {
+                console.warn(`[Downloads] auto-sync playlist failed: ${cached.playlist.name}`, e);
+            }
+        }
     },
 }));

@@ -1,0 +1,51 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: subsonic-playlist-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-subsonic_playlists}
+      POSTGRES_USER: ${POSTGRES_USER:-subsonic}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-subsonic_dev_password}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - playlist_db_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-subsonic} -d ${POSTGRES_DB:-subsonic_playlists}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: subsonic-playlist-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-subsonic}:${POSTGRES_PASSWORD:-subsonic_dev_password}@db:5432/${POSTGRES_DB:-subsonic_playlists}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      PLAYLIST_API_USERNAME: ${PLAYLIST_API_USERNAME:-david}
+      PLAYLIST_API_PASSWORD: ${PLAYLIST_API_PASSWORD:-change_me}
+      CREDENTIALS_ENC_KEY: ${CREDENTIALS_ENC_KEY:-}
+    ports:
+      - "${API_PORT:-3000}:3000"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: subsonic-playlist-cloudflared
+    restart: unless-stopped
+    depends_on:
+      - api
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARED_TUNNEL_TOKEN}
+    profiles:
+      - tunnel
+
+volumes:
+  playlist_db_data:

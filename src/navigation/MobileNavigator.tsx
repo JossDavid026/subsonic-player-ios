@@ -3,8 +3,9 @@ import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
-import { View, StyleSheet, Modal, ImageBackground } from 'react-native';
+import { View, StyleSheet, Modal, ImageBackground, ActivityIndicator, Text } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as Linking from 'expo-linking';
 
 import {
   HomeScreen,
@@ -15,13 +16,17 @@ import {
   PlaylistDetailScreen,
   ServerConfigScreen,
   ThemesScreen,
-  DevicesScreen
+  DevicesScreen,
+  AuthScreen,
+  JamScreen,
+  DownloadsScreen,
 } from '../screens';
-import { MiniPlayer, FullPlayer, SongOptionsModal, PlaylistSelectModal, AnimatedBackground, AlarmRingingScreen, LocalMetadataEditModal } from '../components';
-import { usePlayerStore, useLibraryStore, useConfigStore, useThemeStore, useModalStore, useLocalMetadataStore, useLocalPlaylistStore } from '../store';
+import { MiniPlayer, FullPlayer, SongOptionsModal, PlaylistSelectModal, AnimatedBackground, AlarmRingingScreen, LocalMetadataEditModal, ThemedDialogs } from '../components';
+import { usePlayerStore, useThemeStore, useModalStore, useAuthStore, useStartupStore, useConfigStore } from '../store';
 
 // Type definitions
 export type RootStackParamList = {
+  Auth: undefined;
   MainTabs: undefined;
   AlbumDetail: { albumId: string; albumName: string };
   ArtistDetail: { artistId: string; artistName: string };
@@ -30,6 +35,8 @@ export type RootStackParamList = {
   Themes: undefined;
   Player: undefined;
   Devices: undefined;
+  Jam: { code?: string } | undefined;
+  Downloads: undefined;
 };
 
 export type MainTabParamList = {
@@ -40,6 +47,55 @@ export type MainTabParamList = {
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
+
+const StartupLoadingScreen: React.FC = () => {
+  const { currentTheme } = useThemeStore();
+  const startupStatus = useStartupStore(state => state.status);
+  const startupHealth = useStartupStore(state => state.health);
+
+  const message =
+    startupStatus === 'hydrating_config'
+      ? 'Cargando configuracion...'
+      : startupStatus === 'healthcheck_network'
+        ? 'Verificando red...'
+        : startupStatus === 'healthcheck_backend'
+          ? 'Verificando servidor...'
+          : startupStatus === 'healthcheck_finalizing'
+            ? 'Ajustando arranque seguro...'
+      : startupStatus === 'hydrating_scoped_data'
+        ? 'Preparando tu biblioteca...'
+        : 'Restaurando sesion...';
+
+  return (
+    <View style={styles.startupContainer}>
+      <ActivityIndicator size="large" color={currentTheme.colors.primary} />
+      <Text style={[styles.startupText, { color: currentTheme.colors.textSecondary }]}>
+        {message}
+      </Text>
+      {startupHealth ? (
+        <View style={[styles.startupHealthCard, { backgroundColor: currentTheme.colors.surface }]}>
+          <Text style={[styles.startupHealthTitle, { color: currentTheme.colors.text }]}>
+            Diagnóstico inicial
+          </Text>
+          <Text style={[styles.startupHealthLine, { color: currentTheme.colors.textSecondary }]}>
+            Modo: {startupHealth.mode}
+          </Text>
+          <Text style={[styles.startupHealthLine, { color: currentTheme.colors.textSecondary }]}>
+            Red: {startupHealth.isOffline ? 'sin conexión' : startupHealth.networkQuality}
+          </Text>
+          {startupHealth.backendReachable !== null ? (
+            <Text style={[styles.startupHealthLine, { color: currentTheme.colors.textSecondary }]}>
+              Servidor: {startupHealth.backendReachable ? 'ok' : 'no responde'}
+            </Text>
+          ) : null}
+          <Text style={[styles.startupHealthLine, { color: currentTheme.colors.primary }]}>
+            Arranque: {startupHealth.shouldUseLightStartup ? 'ligero/progresivo' : 'completo'}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+};
 
 // Main Tab Navigator
 const MainTabNavigator: React.FC = () => {
@@ -105,10 +161,22 @@ const MainTabNavigator: React.FC = () => {
 
 // Root Navigator with Stack
 export const MobileNavigator: React.FC = () => {
+  const linking = {
+    prefixes: [Linking.createURL('/'), 'subsonic-player://'],
+    config: {
+      screens: {
+        Jam: 'jam',
+      },
+    },
+  };
+
   const [playerVisible, setPlayerVisible] = useState(false);
-  const { isConfigured, loadConfig } = useConfigStore();
+  const { isReady: isAuthReady, user, skippedLocalOnly } = useAuthStore();
+  const startupReady = useStartupStore(state => state.isReady);
+  const appMode = useConfigStore(state => state.appMode);
   const player = usePlayerStore(state => state.player);
   const { currentTheme } = useThemeStore();
+  const shouldUseAnimatedBackground = Boolean(currentTheme.flags?.animatedBackground) && appMode !== 'tidal';
 
   // Modal state from isolated store — no contamination of musicStore
   const optionsModalSong = useModalStore(state => state.optionsModalSong);
@@ -118,15 +186,6 @@ export const MobileNavigator: React.FC = () => {
   const setPlaylistModalSongs = useModalStore(state => state.setPlaylistModalSongs);
   const setEditMetadataTarget = useModalStore(state => state.setEditMetadataTarget);
 
-  useEffect(() => {
-    loadConfig();
-    useLibraryStore.getState().loadCustomPlaylistImages();
-    // Load local metadata overrides from AsyncStorage
-    useLocalMetadataStore.getState().loadOverrides();
-    // Load local playlists from AsyncStorage
-    useLocalPlaylistStore.getState().loadPlaylists();
-  }, []);
-
   const NavigatorContent = (
     <>
       <Stack.Navigator
@@ -134,6 +193,13 @@ export const MobileNavigator: React.FC = () => {
           headerShown: false,
         }}
       >
+        {!startupReady ? (
+          <Stack.Screen name="Auth" component={StartupLoadingScreen} />
+        ) : !isAuthReady ? (
+          <Stack.Screen name="Auth" component={StartupLoadingScreen} />
+        ) : (!user && !skippedLocalOnly) ? (
+          <Stack.Screen name="Auth" component={AuthScreen} />
+        ) : null}
         <Stack.Screen name="MainTabs" component={MainTabNavigator} />
         <Stack.Screen
           name="AlbumDetail"
@@ -177,6 +243,20 @@ export const MobileNavigator: React.FC = () => {
           options={{
             animation: 'slide_from_bottom',
             presentation: 'modal',
+          }}
+        />
+        <Stack.Screen
+          name="Jam"
+          component={JamScreen}
+          options={{
+            animation: 'slide_from_right',
+          }}
+        />
+        <Stack.Screen
+          name="Downloads"
+          component={DownloadsScreen}
+          options={{
+            animation: 'slide_from_right',
           }}
         />
       </Stack.Navigator>
@@ -224,6 +304,8 @@ export const MobileNavigator: React.FC = () => {
         }}
       />
 
+      <ThemedDialogs />
+
       {/* Alarm Ringing Screen */}
       <AlarmRingingScreen />
     </>
@@ -239,8 +321,8 @@ export const MobileNavigator: React.FC = () => {
 
   return (
     <SafeAreaProvider>
-      <NavigationContainer theme={navTheme}>
-        {currentTheme.flags?.animatedBackground ? (
+      <NavigationContainer theme={navTheme} linking={linking}>
+        {shouldUseAnimatedBackground ? (
           <View style={styles.container}>
             <AnimatedBackground {...currentTheme.flags.animatedBackground} />
             {NavigatorContent}
@@ -266,6 +348,35 @@ export const MobileNavigator: React.FC = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  startupContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  startupText: {
+    marginTop: 14,
+    fontSize: 15,
+    fontWeight: '500',
+  },
+  startupHealthCard: {
+    marginTop: 18,
+    width: '100%',
+    maxWidth: 340,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  startupHealthTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  startupHealthLine: {
+    fontSize: 12,
+    lineHeight: 18,
+    fontWeight: '600',
   },
 });
 

@@ -271,7 +271,7 @@ export const LocalMetadataEditModal: React.FC<Props> = ({ visible, target, onClo
                                     <Ionicons name="camera-outline" size={18} color={colors.text} />
                                     <Text style={[styles.artBtnText, { color: colors.text }]}>Cámara</Text>
                                 </TouchableOpacity>
-                                {coverArtUri && (
+                                {Boolean(coverArtUri) && (
                                     <TouchableOpacity
                                         style={[styles.artBtn, { backgroundColor: '#3a1a1a' }]}
                                         onPress={handleRemoveArtwork}

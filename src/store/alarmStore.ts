@@ -9,6 +9,27 @@ import { subsonicApi } from '../api/subsonic';
 
 const { AlarmModule } = NativeModules;
 
+function buildAlarmTrack(song: any, uri: string, artwork?: string | null) {
+    const track: any = {
+        id: song.id,
+        url: uri,
+        title: song.title,
+        artist: song.artist,
+        album: song.album,
+        duration: song.duration,
+        artwork: artwork || undefined,
+    };
+
+    const lowered = String(uri || '').toLowerCase();
+    if (lowered.includes('.m3u8') || lowered.includes('manifesttype=hls') || lowered.includes('format=m3u8')) {
+        track.type = 'hls';
+    } else if (lowered.includes('.mpd') || lowered.includes('manifesttype=mpeg_dash') || lowered.includes('format=mpd')) {
+        track.type = 'dash';
+    }
+
+    return track;
+}
+
 export type AlarmMode = 'all_random' | 'playlist' | 'song';
 
 export interface Alarm {
@@ -317,14 +338,30 @@ export const useAlarmStore = create<AlarmStore>()(
                     if (configState.serverConfig) {
                         console.log(`⏰ PASO 7/8: Config cargada: ${configState.serverConfig.url}`);
                         subsonicApi.setConfig(configState.serverConfig);
-                    } else {
+                    } else if (configState.appMode === 'cloud') {
                         console.warn('⏰ ERROR: No se pudo cargar la config del servidor.');
                     }
 
                     let songsToPlay: any[] = [];
-                    console.log(`⏰ PASO 8/8: Obteniendo música... [Modo: ${mode}]`);
+                    console.log(`⏰ PASO 8/8: Obteniendo música... [Modo: ${mode}] [AppMode: ${configState.appMode}]`);
 
-                    if (mode === 'all_random') {
+                    if (configState.appMode === 'local') {
+                        const libraryState = useLibraryStore.getState();
+                        if (libraryState.localSongs.length === 0 && configState.localLibraryPath) {
+                            await libraryState.scanLocalLibrary(configState.localLibraryPath);
+                        }
+
+                        if (mode === 'all_random') {
+                            songsToPlay = [...useLibraryStore.getState().localSongs];
+                        } else if (mode === 'playlist' && playlistId) {
+                            const { useLocalPlaylistStore } = await import('./localPlaylistStore');
+                            await useLocalPlaylistStore.getState().loadPlaylists();
+                            songsToPlay = useLocalPlaylistStore.getState().getPlaylist(playlistId)?.songs || [];
+                        } else if (mode === 'song' && alarm?.songId) {
+                            const localSong = useLibraryStore.getState().localSongs.find((song) => song.id === alarm.songId);
+                            if (localSong) songsToPlay = [localSong];
+                        }
+                    } else if (mode === 'all_random') {
                         songsToPlay = await subsonicApi.getRandomSongs(30);
                     } else if (mode === 'playlist' && playlistId) {
                         const details = await subsonicApi.getPlaylist(playlistId);
@@ -341,22 +378,16 @@ export const useAlarmStore = create<AlarmStore>()(
                         console.log('⏰ 🔥 ¡Música maestro! Reproduciendo...');
 
                         const firstSong = songsToPlay[0];
-                        const remoteUrl = subsonicApi.getStreamUrl(firstSong.id);
                         const { CacheManager } = await import('../services/CacheManager');
-                        const firstUri = await CacheManager.getPlaybackUri(firstSong, remoteUrl, true);
+                        const remoteUrl = subsonicApi.getStreamUrl(firstSong.id);
+                        const firstUri = remoteUrl.startsWith('tidal://')
+                            ? await subsonicApi.getPlaybackUrl(firstSong.id)
+                            : await CacheManager.getPlaybackUri(firstSong, remoteUrl, true);
                         const remoteArtworkUrl = subsonicApi.getCoverArtUrl(firstSong.coverArt, 600);
                         const artworkUrl = CacheManager.getCoverArtUri(firstSong.coverArt, remoteArtworkUrl);
 
                         await TrackPlayer.reset();
-                        await TrackPlayer.add({
-                            id: firstSong.id,
-                            url: firstUri,
-                            title: firstSong.title,
-                            artist: firstSong.artist,
-                            album: firstSong.album,
-                            duration: firstSong.duration,
-                            artwork: artworkUrl || undefined,
-                        });
+                        await TrackPlayer.add(buildAlarmTrack(firstSong, firstUri, artworkUrl));
                         await TrackPlayer.play();
                         console.log(`⏰ ▶️ Reproduciendo: ${firstSong.title}`);
 
@@ -377,16 +408,13 @@ export const useAlarmStore = create<AlarmStore>()(
                         (async () => {
                             for (const song of nextBatch) {
                                 try {
-                                    const uri = await CacheManager.getPlaybackUri(
-                                        song, subsonicApi.getStreamUrl(song.id), false
-                                    );
+                                    const streamUrl = subsonicApi.getStreamUrl(song.id);
+                                    const uri = streamUrl.startsWith('tidal://')
+                                        ? await subsonicApi.getPlaybackUrl(song.id)
+                                        : await CacheManager.getPlaybackUri(song, streamUrl, false);
                                     const art = subsonicApi.getCoverArtUrl(song.coverArt, 600);
                                     const cachedArt = CacheManager.getCoverArtUri(song.coverArt, art);
-                                    await TrackPlayer.add({
-                                        id: song.id, url: uri, title: song.title,
-                                        artist: song.artist, album: song.album,
-                                        duration: song.duration, artwork: cachedArt || undefined,
-                                    });
+                                    await TrackPlayer.add(buildAlarmTrack(song, uri, cachedArt));
                                 } catch (err) {
                                     console.warn(`⏰ Error adding song: ${song.title}`, err);
                                 }
@@ -397,16 +425,13 @@ export const useAlarmStore = create<AlarmStore>()(
                                 const batch = remaining.slice(i, i + 10);
                                 await Promise.all(batch.map(async (song) => {
                                     try {
-                                        const uri = await CacheManager.getPlaybackUri(
-                                            song, subsonicApi.getStreamUrl(song.id), false
-                                        );
+                                        const streamUrl = subsonicApi.getStreamUrl(song.id);
+                                        const uri = streamUrl.startsWith('tidal://')
+                                            ? await subsonicApi.getPlaybackUrl(song.id)
+                                            : await CacheManager.getPlaybackUri(song, streamUrl, false);
                                         const art = subsonicApi.getCoverArtUrl(song.coverArt, 600);
                                         const cachedArt = CacheManager.getCoverArtUri(song.coverArt, art);
-                                        await TrackPlayer.add({
-                                            id: song.id, url: uri, title: song.title,
-                                            artist: song.artist, album: song.album,
-                                            duration: song.duration, artwork: cachedArt || undefined,
-                                        });
+                                        await TrackPlayer.add(buildAlarmTrack(song, uri, cachedArt));
                                     } catch { }
                                 }));
                             }

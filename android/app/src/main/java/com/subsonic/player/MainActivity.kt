@@ -3,8 +3,11 @@ package com.subsonic.player
 import android.os.Build
 import android.os.Bundle
 import android.content.Intent
-import android.app.KeyguardManager
 import android.view.WindowManager
+import android.content.pm.PackageManager
+import android.app.UiModeManager
+import android.content.Context
+import android.content.res.Configuration
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -14,6 +17,13 @@ import com.facebook.react.defaults.DefaultReactActivityDelegate
 import expo.modules.ReactActivityDelegateWrapper
 
 class MainActivity : ReactActivity() {
+  private fun isTvDevice(): Boolean {
+    val pm = packageManager
+    if (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return true
+    val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     // Set the theme to AppTheme BEFORE onCreate to support
     // coloring the background, status bar, and navigation bar.
@@ -130,7 +140,7 @@ class MainActivity : ReactActivity() {
    */
   override fun onWindowFocusChanged(hasFocus: Boolean) {
       super.onWindowFocusChanged(hasFocus)
-      if (hasFocus) {
+      if (hasFocus && isTvDevice()) {
           // Request focus on the root view so D-pad focus traversal
           // starts correctly in the React Native view hierarchy
           window.decorView.findViewById<android.view.View>(android.R.id.content)?.let { rootView ->

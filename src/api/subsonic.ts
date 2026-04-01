@@ -1,344 +1,218 @@
-import md5 from 'md5';
-import type {
-  ServerConfig,
-  SubsonicResponse,
-  Artist,
-  Album,
-  Song,
-  Playlist,
-  Directory,
-  SearchResult,
-} from '../types';
+/**
+ * API Facade that dispatches to either SubsonicClient or TidalAPI
+ * based on the current app mode. All stores import `subsonicApi` from
+ * this module — switching mode here switches the entire app's backend.
+ */
+import { subsonicClient } from './subsonicClient';
+import { tidalApi } from './tidal';
+import type { ServerConfig, Artist, Album, Song, Playlist, SearchResult } from '../types';
 
-const DEFAULT_API_VERSION = '1.16.1';
+type AppMode = 'cloud' | 'local' | 'tidal' | null;
 
-class SubsonicAPI {
-  private config: ServerConfig | null = null;
-  private salt: string = '';
+class ApiFacade {
+  private _appMode: AppMode = null;
 
-  private get apiVersion(): string {
-    return this.config?.apiVersion || DEFAULT_API_VERSION;
+  get appMode(): AppMode {
+    return this._appMode;
   }
 
+  setAppMode(mode: AppMode) {
+    this._appMode = mode;
+  }
+
+  setTidalCloudCredentials(username: string, password: string) {
+    tidalApi.setCloudCredentials(username, password);
+  }
+
+  private get isTidal(): boolean {
+    return this._appMode === 'tidal';
+  }
+
+  // ── Subsonic-specific (no-op for Tidal) ──
+
   setConfig(config: ServerConfig) {
-    this.config = config;
-    this.salt = this.generateSalt();
+    subsonicClient.setConfig(config);
   }
 
   getConfig(): ServerConfig | null {
-    return this.config;
+    return subsonicClient.getConfig();
   }
 
-  private generateSalt(): string {
-    return Math.random().toString(36).substring(2, 15);
-  }
+  // ── Shared API surface ──
 
-  private getAuthParams(): Record<string, string> {
-    if (!this.config) {
-      throw new Error('Server not configured');
-    }
-
-    const { username, password, useLegacyAuth } = this.config;
-
-    if (useLegacyAuth) {
-      // Legacy authentication (hex encoded password)
-      // Convert password to hex without using Buffer (not available in React Native)
-      const hexPassword = password
-        .split('')
-        .map((c) => c.charCodeAt(0).toString(16).padStart(2, '0'))
-        .join('');
-      return {
-        u: username,
-        p: 'enc:' + hexPassword,
-      };
-    }
-
-    // Token authentication
-    const token = md5(password + this.salt);
-    return {
-      u: username,
-      t: token,
-      s: this.salt,
-    };
-  }
-
-  private async request<T>(
-    endpoint: string,
-    params: Record<string, string | number | string[] | number[] | undefined> = {}
-  ): Promise<T> {
-    if (!this.config) {
-      throw new Error('Server not configured');
-    }
-
-    const authParams = this.getAuthParams();
-    const queryParams = new URLSearchParams({
-      ...authParams,
-      v: this.apiVersion,
-      c: 'subsonic-player',
-      f: 'json',
-      ...Object.fromEntries(
-        Object.entries(params)
-          .filter(([_, v]) => v !== undefined && !Array.isArray(v))
-          .map(([k, v]) => [k, String(v)])
-      ),
-    });
-
-    // Add array parameters (like songIdToAdd or songIndexToRemove)
-    Object.entries(params).forEach(([k, v]) => {
-      if (Array.isArray(v)) {
-        v.forEach(val => queryParams.append(k, String(val)));
-      }
-    });
-
-    const url = `${this.config.url}/rest/${endpoint}?${queryParams.toString()}`;
-
-    try {
-      const response = await fetch(url);
-      const data = await response.json();
-
-      if (data['subsonic-response']?.status === 'failed') {
-        throw new Error(data['subsonic-response']?.error?.message || 'API request failed');
-      }
-
-      return data['subsonic-response'];
-    } catch (error) {
-      console.error(`API Error (${endpoint}):`, error);
-      throw error;
-    }
-  }
-
-  // Ping server to test connection
   async ping(): Promise<boolean> {
-    try {
-      const response = await this.request<SubsonicResponse>('ping');
-      return response.status === 'ok';
-    } catch {
-      return false;
-    }
+    if (this.isTidal) return tidalApi.ping();
+    return subsonicClient.ping();
   }
 
-  // Get streaming URL for a song
   getStreamUrl(songId: string): string {
-    if (!this.config) {
-      throw new Error('Server not configured');
-    }
-
-    const authParams = this.getAuthParams();
-    const queryParams = new URLSearchParams({
-      ...authParams,
-      v: this.apiVersion,
-      c: 'subsonic-player',
-      id: songId,
-    });
-
-    return `${this.config.url}/rest/stream?${queryParams.toString()}`;
+    if (this.isTidal) return tidalApi.getStreamUrl(songId);
+    return subsonicClient.getStreamUrl(songId);
   }
 
-  // Get cover art URL
+  /**
+   * Resolve a real playback URL for Tidal songs (the tidal:// scheme
+   * is just a placeholder). For Subsonic this is a no-op — getStreamUrl
+   * already returns a valid URL.
+   */
+  async resolveStreamUrl(songId: string): Promise<string> {
+    if (this.isTidal) return tidalApi.resolveStreamUrl(songId);
+    return subsonicClient.getStreamUrl(songId);
+  }
+
+  /**
+   * Get a playback-ready stream URL for a song.
+   * For Subsonic, this returns the stream URL directly (synchronous-equivalent).
+   * For Tidal, this resolves the tidal:// placeholder to a real URL.
+   */
+  async getPlaybackUrl(songId: string, options?: { purpose?: 'stream' | 'offline' }): Promise<string> {
+    if (this.isTidal) {
+      if (options?.purpose === 'offline') {
+        return tidalApi.resolveDownloadUrl(songId);
+      }
+      return tidalApi.resolveStreamUrl(songId);
+    }
+    return subsonicClient.getStreamUrl(songId);
+  }
+
   getCoverArtUrl(coverArtId: string | undefined, size: number = 300): string | null {
-    if (!coverArtId || !this.config) {
-      return null;
-    }
-
-    const authParams = this.getAuthParams();
-    const queryParams = new URLSearchParams({
-      ...authParams,
-      v: this.apiVersion,
-      c: 'subsonic-player',
-      id: coverArtId,
-      size: String(size),
-    });
-
-    return `${this.config.url}/rest/getCoverArt?${queryParams.toString()}`;
+    if (this.isTidal) return tidalApi.getCoverArtUrl(coverArtId, size);
+    return subsonicClient.getCoverArtUrl(coverArtId, size);
   }
 
-  // Get all artists
+  // ── Library ──
+
   async getArtists(): Promise<Artist[]> {
-    const response = await this.request<{ artists: { index: Array<{ artist: Artist[] }> } }>('getArtists');
-    const rawArtists: Artist[] = [];
-
-    response.artists?.index?.forEach((index) => {
-      if (Array.isArray(index.artist)) {
-        rawArtists.push(...index.artist);
-      }
-    });
-
-    // Split multi-artist entries into individual artists
-    // Common separators: ", ", " / ", " & ", " feat. ", " ft. ", " x ", " y "
-    const splitRegex = /\s*[,\/&]\s*|\s+feat\.?\s+|\s+ft\.?\s+|\s+x\s+|\s+y\s+/i;
-    const artistMap = new Map<string, Artist>();
-
-    for (const artist of rawArtists) {
-      const parts = artist.name.split(splitRegex).map(s => s.trim()).filter(s => s.length > 0);
-
-      if (parts.length <= 1) {
-        // Single artist, keep as-is
-        if (!artistMap.has(artist.name.toLowerCase())) {
-          artistMap.set(artist.name.toLowerCase(), artist);
-        }
-      } else {
-        // Multi-artist: create an entry for each individual name
-        for (const part of parts) {
-          const key = part.toLowerCase();
-          if (!artistMap.has(key)) {
-            artistMap.set(key, {
-              id: artist.id, // Keep original combined ID for fetching albums
-              name: part,
-              coverArt: artist.coverArt,
-              albumCount: artist.albumCount,
-            });
-          }
-        }
-      }
-    }
-
-    return Array.from(artistMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+    if (this.isTidal) return tidalApi.getArtists();
+    return subsonicClient.getArtists();
   }
 
-  // Get all albums
-  async getAlbums(type: 'random' | 'newest' | 'highest' | 'frequent' | 'recent' = 'newest', size: number = 50): Promise<Album[]> {
-    const response = await this.request<{ albumList: { album: Album[] } }>('getAlbumList', {
-      type,
-      size,
-    });
-    return response.albumList?.album || [];
+  async getAlbums(type: 'random' | 'newest' | 'highest' | 'frequent' | 'recent' | string = 'newest', size: number = 50): Promise<Album[]> {
+    if (this.isTidal) return tidalApi.getAlbums(type, size);
+    return subsonicClient.getAlbums(type as any, size);
   }
 
-  // Get album details
   async getAlbum(albumId: string): Promise<{ album: Album; songs: Song[] }> {
-    const response = await this.request<{ album: Album & { song: Song[] } }>('getAlbum', {
-      id: albumId,
-    });
-    return {
-      album: response.album,
-      songs: response.album?.song || [],
-    };
+    if (this.isTidal) return tidalApi.getAlbum(albumId);
+    return subsonicClient.getAlbum(albumId);
   }
 
-  // Get artist details
   async getArtist(artistId: string): Promise<{ artist: Artist; albums: Album[] }> {
-    const response = await this.request<{ artist: Artist & { album: Album[] } }>('getArtist', {
-      id: artistId,
-    });
-    return {
-      artist: response.artist,
-      albums: response.artist?.album || [],
-    };
+    if (this.isTidal) return tidalApi.getArtist(artistId);
+    return subsonicClient.getArtist(artistId);
   }
 
-  // Get single song details
   async getSong(songId: string): Promise<Song | null> {
-    try {
-      const response = await this.request<{ song: Song }>('getSong', {
-        id: songId,
-      });
-      return response.song || null;
-    } catch (e) {
-      console.error('Error fetching song:', e);
-      return null;
-    }
+    if (this.isTidal) return tidalApi.getSong(songId);
+    return subsonicClient.getSong(songId);
   }
 
-  // Get directory contents
-  async getDirectory(directoryId: string): Promise<Directory> {
-    const response = await this.request<{ directory: Directory }>('getMusicDirectory', {
-      id: directoryId,
-    });
-    return response.directory;
+  async search(query: string, count?: number): Promise<SearchResult> {
+    if (this.isTidal) return tidalApi.search(query, count);
+    return subsonicClient.search(query, count);
   }
 
-  // Get all playlists
+  async getRandomSongs(size?: number): Promise<Song[]> {
+    if (this.isTidal) return tidalApi.getRandomSongs(size);
+    return subsonicClient.getRandomSongs(size);
+  }
+
+  // ── Playlists ──
+
   async getPlaylists(): Promise<Playlist[]> {
-    const response = await this.request<{ playlists: { playlist: Playlist[] } }>('getPlaylists');
-    return response.playlists?.playlist || [];
+    if (this.isTidal) return tidalApi.getPlaylists();
+    return subsonicClient.getPlaylists();
   }
 
-  // Get playlist details
   async getPlaylist(playlistId: string): Promise<{ playlist: Playlist; songs: Song[] }> {
-    const response = await this.request<{ playlist: Playlist & { entry: Song[] } }>('getPlaylist', {
-      id: playlistId,
-    });
-    return {
-      playlist: response.playlist,
-      songs: response.playlist?.entry || [],
-    };
+    if (this.isTidal) return tidalApi.getPlaylist(playlistId);
+    return subsonicClient.getPlaylist(playlistId);
   }
 
-  // Create playlist
   async createPlaylist(name: string): Promise<void> {
-    await this.request('createPlaylist', { name });
+    if (this.isTidal) return tidalApi.createPlaylist(name);
+    return subsonicClient.createPlaylist(name);
   }
 
-  // Delete playlist
   async deletePlaylist(playlistId: string): Promise<void> {
-    await this.request('deletePlaylist', { id: playlistId });
+    if (this.isTidal) return tidalApi.deletePlaylist(playlistId);
+    return subsonicClient.deletePlaylist(playlistId);
   }
 
-  // Update playlist
   async updatePlaylist(
     playlistId: string,
     songIdToAdd?: string | string[],
     name?: string,
     comment?: string,
-    songIndexToRemove?: number | number[]
+    songIndexToRemove?: number | number[],
+    coverArtUri?: string | null
   ): Promise<void> {
-    const params: Record<string, string | string[] | number | number[]> = { playlistId };
-
-    if (songIdToAdd !== undefined) params.songIdToAdd = songIdToAdd;
-    if (name) params.name = name;
-    if (comment) params.comment = comment;
-    if (songIndexToRemove !== undefined) params.songIndexToRemove = songIndexToRemove;
-
-    await this.request('updatePlaylist', params);
+    if (this.isTidal) {
+      return tidalApi.updatePlaylist(
+        playlistId,
+        songIdToAdd,
+        name,
+        comment,
+        songIndexToRemove,
+        coverArtUri
+      );
+    }
+    return subsonicClient.updatePlaylist(playlistId, songIdToAdd, name, comment, songIndexToRemove);
   }
 
-  // Search
-  async search(query: string, count: number = 20): Promise<SearchResult> {
-    const response = await this.request<{ searchResult2: SearchResult }>('search2', {
-      query,
-      artistCount: count,
-      albumCount: count,
-      songCount: count,
-    });
-    return response.searchResult2 || {};
+  async uploadPlaylistCover(
+    playlistId: string,
+    ownerKey: string,
+    cover: { uri: string; type?: string; name?: string }
+  ): Promise<void> {
+    if (this.isTidal) return tidalApi.uploadPlaylistCover(playlistId, ownerKey, cover);
   }
 
-  // Get random songs
-  async getRandomSongs(size: number = 50): Promise<Song[]> {
-    const response = await this.request<{ randomSongs: { song: Song[] } }>('getRandomSongs', {
-      size,
-    });
-    return response.randomSongs?.song || [];
+  // ── Cloud library (Tidal + playlist API on completa): favoritos y seguir ──
+
+  async getCloudFavoriteAlbums(): Promise<Album[]> {
+    if (this.isTidal) return tidalApi.getCloudFavoriteAlbums();
+    return [];
   }
 
-  // Star/unstar
+  async addCloudFavoriteAlbum(album: Album): Promise<void> {
+    if (this.isTidal) return tidalApi.addCloudFavoriteAlbum(album);
+  }
+
+  async removeCloudFavoriteAlbum(albumId: string): Promise<void> {
+    if (this.isTidal) return tidalApi.removeCloudFavoriteAlbum(albumId);
+  }
+
+  async getCloudFollowedArtists(): Promise<Artist[]> {
+    if (this.isTidal) return tidalApi.getCloudFollowedArtists();
+    return [];
+  }
+
+  async addCloudFollowArtist(artist: Artist): Promise<void> {
+    if (this.isTidal) return tidalApi.addCloudFollowArtist(artist);
+  }
+
+  async removeCloudFollowArtist(artistId: string): Promise<void> {
+    if (this.isTidal) return tidalApi.removeCloudFollowArtist(artistId);
+  }
+
+  // ── Social / Scrobbling ──
+
   async star(id: string, type: 'song' | 'album' | 'artist'): Promise<void> {
-    const params: Record<string, string> = {};
-    if (type === 'song') params.id = id;
-    else if (type === 'album') params.albumId = id;
-    else if (type === 'artist') params.artistId = id;
-
-    await this.request('star', params);
+    if (this.isTidal) return tidalApi.star();
+    return subsonicClient.star(id, type);
   }
 
   async unstar(id: string, type: 'song' | 'album' | 'artist'): Promise<void> {
-    const params: Record<string, string> = {};
-    if (type === 'song') params.id = id;
-    else if (type === 'album') params.albumId = id;
-    else if (type === 'artist') params.artistId = id;
-
-    await this.request('unstar', params);
+    if (this.isTidal) return tidalApi.unstar();
+    return subsonicClient.unstar(id, type);
   }
 
-  // Scrobble (for Last.fm)
-  async scrobble(id: string, time?: number, submission: boolean = true): Promise<void> {
-    await this.request('scrobble', {
-      id,
-      time: time ? String(time) : undefined,
-      submission: String(submission),
-    });
+  async scrobble(id: string, time?: number, submission?: boolean): Promise<void> {
+    if (this.isTidal) return tidalApi.scrobble();
+    return subsonicClient.scrobble(id, time, submission);
   }
 }
 
-export const subsonicApi = new SubsonicAPI();
+export const subsonicApi = new ApiFacade();
 export default subsonicApi;

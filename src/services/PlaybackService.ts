@@ -17,10 +17,13 @@ export async function PlaybackService() {
 
     TrackPlayer.addEventListener(Event.RemotePause, () => {
         TrackPlayer.pause();
+        // User explicitly paused from notification / headset — safe to idle-stop later.
+        usePlayerStore.getState().scheduleBackgroundStop();
     });
 
     TrackPlayer.addEventListener(Event.RemoteStop, () => {
         TrackPlayer.stop();
+        usePlayerStore.getState().scheduleBackgroundStop();
     });
 
     TrackPlayer.addEventListener(Event.RemoteNext, () => {

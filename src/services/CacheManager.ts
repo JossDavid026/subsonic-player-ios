@@ -1,13 +1,15 @@
 import { File, Directory, Paths } from 'expo-file-system';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Song } from '../types';
+import tidalApi from '../api/tidal';
 
 const CACHE_DIR_NAME = 'music_cache';
 const CACHE_INDEX_KEY = '@music_cache_index_v2';
 const MAX_CACHE_SIZE_BYTES = 1 * 1024 * 1024 * 1024; // 1 GB
 
-// Minimum valid file size in bytes — anything smaller is considered corrupt
-const MIN_VALID_FILE_SIZE = 1024; // 1 KB
+// Minimum valid file size in bytes — anything smaller is considered invalid.
+// 64 KB prevents manifests/HTML error pages from being treated as songs.
+const MIN_VALID_FILE_SIZE = 64 * 1024; // 64 KB
 
 // Maximum number of retry attempts for a download
 const MAX_DOWNLOAD_RETRIES = 2;
@@ -82,9 +84,39 @@ function isFileValid(file: File): boolean {
     }
 }
 
+function formatSizeForLog(bytes: number): string {
+    if (bytes <= 0) return '0 B';
+    const kb = bytes / 1024;
+    if (kb < 1024) return `${kb.toFixed(0)} KB`;
+    return `${(kb / 1024).toFixed(2)} MB`;
+}
+
+function looksLikeNonAudioSmallPayload(file: File): boolean {
+    try {
+        if (!file.exists || file.size > 8192) return false;
+        const payload = (file.textSync() || '').toLowerCase();
+        if (!payload) return false;
+        return (
+            payload.includes('#extm3u') ||
+            payload.includes('<mpd') ||
+            payload.includes('accessdenied') ||
+            payload.includes('forbidden') ||
+            payload.includes('unauthorized') ||
+            payload.includes('signaturedoesnotmatch') ||
+            payload.includes('<html') ||
+            payload.includes('"error"')
+        );
+    } catch {
+        return false;
+    }
+}
+
 // --- Cover art cache ---
 const COVER_ART_DIR_NAME = 'cover_art_cache';
 let coverArtDir: Directory | null = null;
+const PLAYLIST_COVER_DIR_NAME = 'playlist_cover_cache';
+let playlistCoverDir: Directory | null = null;
+const activePlaylistCoverDownloads = new Map<string, Promise<void>>();
 
 function getCoverArtDir(): Directory {
     if (!coverArtDir) {
@@ -93,7 +125,33 @@ function getCoverArtDir(): Directory {
     return coverArtDir;
 }
 
+function getPlaylistCoverDir(): Directory {
+    if (!playlistCoverDir) {
+        playlistCoverDir = new Directory(Paths.document, PLAYLIST_COVER_DIR_NAME);
+    }
+    return playlistCoverDir;
+}
+
+function sanitizePlaylistCoverId(playlistId: string): string {
+    return String(playlistId || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .slice(0, 120);
+}
+
 export const CacheManager = {
+    /**
+     * Returns true when the URL points to a directly downloadable media file.
+     * HLS/DASH manifests are stream-only and should not be marked as offline downloads.
+     */
+    isOfflineDownloadSupportedUrl: (url: string): boolean => {
+        const lower = (url || '').toLowerCase();
+        if (!lower) return false;
+        if (lower.includes('.m3u8') || lower.includes('.mpd')) return false;
+        if (lower.includes('manifesttype=hls') || lower.includes('manifesttype=mpeg_dash')) return false;
+        if (lower.includes('format=m3u8') || lower.includes('format=mpd')) return false;
+        return true;
+    },
     /**
      * Initialize the cache folder on the device.
      * Must be called once at app startup before any cache operations.
@@ -106,6 +164,10 @@ export const CacheManager = {
         const artDir = getCoverArtDir();
         if (!artDir.exists) {
             artDir.create();
+        }
+        const playlistArtDir = getPlaylistCoverDir();
+        if (!playlistArtDir.exists) {
+            playlistArtDir.create();
         }
         console.log('[Cache] Initialized at:', dir.uri);
     },
@@ -127,7 +189,7 @@ export const CacheManager = {
 
         if (file.exists) {
             if (isFileValid(file)) {
-                console.log(`[Cache] Serving local (${(file.size / 1024 / 1024).toFixed(1)} MB): ${song.title}`);
+                console.log(`[Cache] Serving local (${formatSizeForLog(file.size)}): ${song.title}`);
                 // Update lastAccessed in the LRU index
                 CacheManager._touchEntry(song.id).catch(() => { });
                 return file.uri;
@@ -144,19 +206,28 @@ export const CacheManager = {
             }
         }
 
+        // Resolve Tidal URL if necessary
+        let finalRemoteUrl = remoteUrl;
+        if (remoteUrl.startsWith('tidal://')) {
+            const resolved = await tidalApi.resolveStreamUrl(song.id);
+            if (resolved) {
+                finalRemoteUrl = resolved;
+            }
+        }
+
         // File not cached or was corrupt — stream remotely
-        if (startDownload) {
+        if (startDownload && finalRemoteUrl && !finalRemoteUrl.startsWith('tidal://')) {
             // If a download is already in progress for this song, don't start another
             if (activeDownloadPromises.has(song.id)) {
                 console.log(`[Cache] Download already in progress, streaming remote: ${song.title}`);
             } else {
                 console.log(`[Cache] Streaming remote and caching: ${song.title}`);
-                CacheManager.downloadSong(song, remoteUrl);
+                CacheManager.downloadSong(song, finalRemoteUrl);
             }
         } else {
             console.log(`[Cache] Streaming remote without caching: ${song.title}`);
         }
-        return remoteUrl;
+        return finalRemoteUrl;
     },
 
     /**
@@ -171,12 +242,24 @@ export const CacheManager = {
      * The file size is captured at the moment of validation (before LRU
      * eviction), so it's always accurate.
      */
-    downloadSong: async (song: Song, remoteUrl: string): Promise<number> => {
+    downloadSong: async (song: Song, remoteUrlArg: string): Promise<number> => {
         // If a download for this song is already in progress, reuse it
         const existingPromise = activeDownloadPromises.get(song.id);
         if (existingPromise) {
             console.log(`[Cache] Reusing existing download for: ${song.title}`);
             return existingPromise;
+        }
+
+        let remoteUrl = remoteUrlArg;
+        if (remoteUrl.startsWith('tidal://')) {
+            const resolved = await tidalApi.resolveStreamUrl(song.id);
+            if (!resolved) return 0;
+            remoteUrl = resolved;
+        }
+
+        if (!CacheManager.isOfflineDownloadSupportedUrl(remoteUrl)) {
+            console.warn(`[Cache] Stream-only URL is not offline-downloadable, skipping: ${song.title}`);
+            return 0;
         }
 
         const controller = new AbortController();
@@ -241,15 +324,22 @@ export const CacheManager = {
 
                         const fileSize = destination.size;
                         if (fileSize < MIN_VALID_FILE_SIZE) {
-                            console.error(`[Cache] Download completed but file is too small (${fileSize} bytes): ${song.title}`);
+                            console.error(
+                                `[Cache] Download completed but file is too small (${fileSize} bytes, min ${MIN_VALID_FILE_SIZE}): ${song.title}`
+                            );
+                            const nonRecoverable = looksLikeNonAudioSmallPayload(destination);
                             try { destination.delete(); } catch { }
+                            if (nonRecoverable) {
+                                console.warn(`[Cache] Non-audio payload detected, skipping retries: ${song.title}`);
+                                break;
+                            }
                             continue; // retry
                         }
 
                         // Download is valid! Capture the size NOW before any eviction
                         validFileSize = fileSize;
                         await CacheManager._addToIndex(song.id, ext, fileSize);
-                        console.log(`[Cache] Downloaded: ${song.title} (${(fileSize / 1024 / 1024).toFixed(1)} MB)`);
+                        console.log(`[Cache] Downloaded: ${song.title} (${formatSizeForLog(fileSize)})`);
                         break;
                     } catch (innerError: any) {
                         if (innerError?.name === 'AbortError' || controller.signal.aborted) {
@@ -678,9 +768,59 @@ export const CacheManager = {
                 dir.delete();
                 dir.create();
             }
+            const playlistDir = getPlaylistCoverDir();
+            if (playlistDir.exists) {
+                playlistDir.delete();
+                playlistDir.create();
+            }
             console.log('[Cache] Cover art cache cleared');
         } catch (error) {
             console.error('[Cache Error] Clear cover art failed:', error);
         }
+    },
+
+    cachePlaylistCover: async (playlistId: string, remoteUrl: string): Promise<void> => {
+        if (!playlistId || !remoteUrl || !/^https?:\/\//i.test(remoteUrl)) return;
+        const safeId = sanitizePlaylistCoverId(playlistId);
+        if (!safeId) return;
+        const fileName = `${safeId}.jpg`;
+        const destination = new File(getPlaylistCoverDir(), fileName);
+        if (destination.exists && destination.size > 100) return;
+
+        const activeKey = `${safeId}:${remoteUrl}`;
+        const existing = activePlaylistCoverDownloads.get(activeKey);
+        if (existing) return existing;
+
+        const task = (async () => {
+            try {
+                await File.downloadFileAsync(remoteUrl, destination, { idempotent: true });
+                if (!(destination.exists && destination.size > 100)) {
+                    if (destination.exists) {
+                        try { destination.delete(); } catch { }
+                    }
+                }
+            } catch (error) {
+                console.warn(`[Cache] Playlist cover download failed for ${playlistId}:`, error);
+                if (destination.exists) {
+                    try { destination.delete(); } catch { }
+                }
+            } finally {
+                activePlaylistCoverDownloads.delete(activeKey);
+            }
+        })();
+
+        activePlaylistCoverDownloads.set(activeKey, task);
+        return task;
+    },
+
+    getPlaylistCoverUri: (playlistId: string | undefined, remoteUrl: string | null): string | null => {
+        if (!playlistId) return remoteUrl;
+        const safeId = sanitizePlaylistCoverId(playlistId);
+        if (!safeId) return remoteUrl;
+        const file = new File(getPlaylistCoverDir(), `${safeId}.jpg`);
+        if (file.exists && file.size > 100) {
+            return file.uri;
+        }
+        return remoteUrl;
     },
 };

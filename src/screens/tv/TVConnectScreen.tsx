@@ -127,7 +127,7 @@ export const TVConnectScreen = ({ navigation }: any) => {
                         )}
                     </View>
 
-                    {ipAddress && (
+                    {Boolean(ipAddress) && (
                         <Text style={[styles.ipText, { color: colors.textSecondary }]}>
                             Esperando conexión {ipAddress}:4533
                         </Text>

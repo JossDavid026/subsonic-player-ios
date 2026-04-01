@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { AlbumArt } from './AlbumArt';
 import type { Artist } from '../types';
+import { useThemeStore } from '../store';
 
 interface ArtistCardProps {
   artist: Artist;
@@ -14,6 +15,7 @@ export const ArtistCard: React.FC<ArtistCardProps> = React.memo(({
   onPress,
   size = 130,
 }) => {
+  const currentTheme = useThemeStore(state => state.currentTheme);
   const handlePress = () => {
     onPress?.(artist);
   };
@@ -24,19 +26,21 @@ export const ArtistCard: React.FC<ArtistCardProps> = React.memo(({
       onPress={handlePress}
       activeOpacity={0.7}
     >
-      <AlbumArt
-        coverArtId={artist.coverArt}
-        size={size}
-        borderRadius={size / 2}
-        iconSize={40}
-        placeholderIcon="person"
-      />
+      <View style={[styles.artShell, { backgroundColor: currentTheme.colors.surface }]}>
+        <AlbumArt
+          coverArtId={artist.coverArt}
+          size={size}
+          borderRadius={size / 2}
+          iconSize={40}
+          placeholderIcon="person"
+        />
+      </View>
       <View style={styles.info}>
-        <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail">
+        <Text style={[styles.name, { color: currentTheme.colors.text }]} numberOfLines={1} ellipsizeMode="tail">
           {artist.name}
         </Text>
-        {artist.albumCount && (
-          <Text style={styles.albumCount} numberOfLines={1}>
+        {(artist.albumCount ?? 0) > 0 && (
+          <Text style={[styles.albumCount, { color: currentTheme.colors.textSecondary }]} numberOfLines={1}>
             {artist.albumCount} {artist.albumCount === 1 ? 'álbum' : 'álbumes'}
           </Text>
         )}
@@ -49,20 +53,25 @@ const styles = StyleSheet.create({
   container: {
     marginRight: 12,
   },
+  artShell: {
+    borderRadius: 999,
+    padding: 2,
+    alignSelf: 'center',
+  },
   info: {
-    marginTop: 8,
+    marginTop: 10,
     alignItems: 'center',
+    paddingHorizontal: 4,
   },
   name: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 14,
+    fontWeight: '700',
     textAlign: 'center',
   },
   albumCount: {
-    color: '#b3b3b3',
     fontSize: 11,
-    marginTop: 2,
+    marginTop: 4,
+    fontWeight: '500',
   },
 });
 

@@ -12,6 +12,9 @@ import { CacheManager } from '../services/CacheManager';
 import { handleSleepTimerTrackChange } from './sleepTimerStore';
 import { useThemeStore } from './themeStore';
 import { useWidgetStore } from './widgetStore';
+import { useListeningStatsStore } from './listeningStatsStore';
+import { useNetworkStore } from './networkStore';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NativeModules } from 'react-native';
 import type { ToastAndroidStatic } from 'react-native';
 import { Alert, Platform, ToastAndroid } from 'react-native';
@@ -38,13 +41,40 @@ interface PlayerState {
     idleStopEnabled: boolean;
 }
 
+type AppMode = 'local' | 'cloud' | 'tidal' | null;
+
+interface PlaybackSession {
+    queue: Song[];
+    originalQueue: Song[];
+    currentIndex: number;
+    currentSong: Song | null;
+    position: number;
+    duration: number;
+    appMode: AppMode;
+    shuffleMode: boolean;
+    repeatMode: 'none' | 'all' | 'one';
+    savedAt: number;
+}
+
+interface PlaybackHistoryEntry {
+    song: Song;
+    playedAt: number;
+    appMode: AppMode;
+}
+
 interface PlayerStore {
     player: PlayerState;
     isTrackPlayerReady: boolean;
+    lastPlaybackSession: PlaybackSession | null;
+    playbackHistory: PlaybackHistoryEntry[];
 
     // Init
     initTrackPlayer: () => Promise<void>;
     ensureNativeQueueSynced: () => Promise<void>;
+    persistPlaybackSession: () => Promise<void>;
+    restorePlaybackSession: () => Promise<boolean>;
+    clearPlaybackSession: () => Promise<void>;
+    pushPlaybackHistory: (song: Song) => Promise<void>;
 
     // Power/cleanup
     scheduleBackgroundStop: () => void;
@@ -76,6 +106,7 @@ interface PlayerStore {
     // Star (modifies queue state)
     toggleStar: (id: string, type: 'song' | 'album' | 'artist', currentlyStarred: boolean) => Promise<void>;
     clearError: () => void;
+    resetForModeSwitch: () => Promise<void>;
 }
 
 // ---- Helpers ----
@@ -88,7 +119,7 @@ function buildTrack(song: Song, uri: string) {
     const remoteArtworkUrl = isLocal ? null : subsonicApi.getCoverArtUrl(song.coverArt, 600);
     // Use cached cover art for offline support (lock screen, notifications)
     const artworkUrl = isLocal ? null : CacheManager.getCoverArtUri(song.coverArt, remoteArtworkUrl);
-    return {
+    const track = {
         id: song.id,
         url: uri,
         title: song.title,
@@ -97,6 +128,22 @@ function buildTrack(song: Song, uri: string) {
         duration: song.duration,
         artwork: artworkUrl || undefined,
     };
+
+    // Help ExoPlayer parse manifest URLs that don't end in standard extensions.
+    const lowered = uri.toLowerCase();
+    if (lowered.includes('.m3u8') || lowered.includes('manifesttype=hls')) {
+        (track as any).type = 'hls';
+    } else if (lowered.includes('.mpd') || lowered.includes('manifesttype=mpeg_dash')) {
+        (track as any).type = 'dash';
+    }
+
+    return track;
+}
+
+type TPTrack = ReturnType<typeof buildTrack>;
+
+function isValidTrack(track: TPTrack | null): track is TPTrack {
+    return track !== null;
 }
 
 function notifyError(message: string) {
@@ -111,6 +158,7 @@ function notifyError(message: string) {
  * Resolve the playback URI for a song.
  * ALWAYS prioritises the local cached/downloaded file. Only falls back
  * to remote streaming when there is no valid local file.
+ * For Tidal songs, resolves the tidal:// placeholder to a real stream URL.
  */
 async function getResolvedUri(song: Song, startDownload: boolean = true): Promise<string> {
     // 0. Check if this is a strictly local scanned file
@@ -118,7 +166,7 @@ async function getResolvedUri(song: Song, startDownload: boolean = true): Promis
         return song.path;
     }
 
-    // 1. Check for a valid cached/downloaded Subsonic file first — zero network cost
+    // 1. Check for a valid cached/downloaded file first — zero network cost
     const localUri = CacheManager.getLocalUri(song.id, song.suffix);
     if (localUri) {
         console.log(`[Resolve] Using local file: ${song.title}`);
@@ -126,9 +174,49 @@ async function getResolvedUri(song: Song, startDownload: boolean = true): Promis
         return localUri;
     }
 
-    // 2. Not cached locally — fall back to remote streaming (+ optional background download)
+    // 2. Not cached locally — get remote URL
     const remoteUrl = subsonicApi.getStreamUrl(song.id);
-    return CacheManager.getPlaybackUri(song, remoteUrl, startDownload);
+
+    // 3. For Tidal, the stream URL is a placeholder (tidal://id) that must be resolved
+    if (remoteUrl.startsWith('tidal://')) {
+        try {
+            const resolvedUrl = await subsonicApi.resolveStreamUrl(song.id);
+            if (resolvedUrl) {
+                let streamKind = 'unknown';
+                const lower = resolvedUrl.toLowerCase();
+                if (lower.includes('.m3u8') || lower.includes('manifesttype=hls')) streamKind = 'hls';
+                else if (lower.includes('.mpd') || lower.includes('manifesttype=mpeg_dash')) streamKind = 'dash';
+                else if (lower.includes('.m4a') || lower.includes('.mp4') || lower.includes('.aac')) streamKind = 'progressive';
+                console.log(`[Resolve] Tidal stream resolved (${streamKind}): ${song.title}`);
+                return resolvedUrl;
+            }
+            console.warn(`[Resolve] Tidal stream resolution returned empty for: ${song.title}`);
+            return '';
+        } catch (e) {
+            console.error(`[Resolve] Tidal stream resolution failed for: ${song.title}`, e);
+            return '';
+        }
+    }
+
+    // 4. Subsonic: use cache manager for streaming + optional background download.
+    // On cellular/poor links we avoid implicit background download to reduce data usage.
+    const net = useNetworkStore.getState();
+    const shouldBackgroundDownload = startDownload && !net.isCellular && !net.isPoorConnection;
+    return CacheManager.getPlaybackUri(song, remoteUrl, shouldBackgroundDownload);
+}
+
+async function resolveTrackForQueue(song: Song, startDownload: boolean = true): Promise<TPTrack | null> {
+    try {
+        const uri = await getResolvedUri(song, startDownload);
+        if (!uri || !uri.trim()) {
+            console.warn(`[Resolve] URL vacia, se omite: ${song.title}`);
+            return null;
+        }
+        return buildTrack(song, uri);
+    } catch (err) {
+        console.warn(`[Resolve] No se pudo resolver track: ${song.title}`, err);
+        return null;
+    }
 }
 
 // Guard to prevent concurrent togglePlay calls
@@ -147,11 +235,140 @@ const SKIP_BACK_DOUBLE_PRESS_WINDOW_MS = 1000; // 1 second window for double pre
 const INITIAL_BATCH_SIZE = 15;   // Songs loaded before playback starts
 const BACKGROUND_BATCH_SIZE = 20; // Songs per background batch
 const BATCH_DELAY_MS = 300;       // Pause between background batches to avoid overwhelming
+const QUEUE_PREFETCH_COUNT = 25;   // Next songs to pre-cache
+const QUEUE_PREFETCH_CONCURRENCY = 4;
 let queueLoadSessionId = 0;       // Incremented on every playSong call; background loader checks this to cancel
 
 // Background idle shutdown timer to avoid keeping the service alive forever
 const BACKGROUND_IDLE_STOP_MS = 120_000; // 2 min of inactivity in background
 let backgroundStopTimeout: ReturnType<typeof setTimeout> | null = null;
+let trackPlayerListenersAttached = false;
+let persistSessionTimeout: ReturnType<typeof setTimeout> | null = null;
+const PLAYBACK_SESSION_KEY = 'playback_session_v1';
+const PLAYBACK_HISTORY_KEY = 'playback_history_v1';
+const MAX_PLAYBACK_HISTORY = 40;
+const SESSION_PERSIST_MIN_INTERVAL_MS = 20_000;
+let lastPersistedSessionSignature: string | null = null;
+let lastPersistedSessionAt = 0;
+
+function buildPlaybackSessionSnapshot(player: PlayerState): PlaybackSession | null {
+    if (!player.currentSong || player.queue.length === 0 || player.currentIndex < 0) return null;
+    return {
+        queue: player.queue,
+        originalQueue: player.originalQueue,
+        currentIndex: player.currentIndex,
+        currentSong: player.currentSong,
+        position: player.position,
+        duration: player.duration,
+        appMode: subsonicApi.appMode,
+        shuffleMode: player.shuffleMode,
+        repeatMode: player.repeatMode,
+        savedAt: Date.now(),
+    };
+}
+
+async function writePlaybackSessionToStorage(session: PlaybackSession | null) {
+    if (!session) {
+        await AsyncStorage.removeItem(PLAYBACK_SESSION_KEY);
+        return;
+    }
+    await AsyncStorage.setItem(PLAYBACK_SESSION_KEY, JSON.stringify(session));
+}
+
+function buildSessionSignature(session: PlaybackSession | null): string {
+    if (!session || !session.currentSong) return 'empty';
+    const positionBucket = Math.floor((session.position || 0) / 20_000);
+    return [
+        session.appMode || 'none',
+        session.currentSong.id,
+        session.currentIndex,
+        session.queue.length,
+        session.shuffleMode ? '1' : '0',
+        session.repeatMode,
+        positionBucket,
+    ].join('|');
+}
+
+async function readPlaybackSessionFromStorage(): Promise<PlaybackSession | null> {
+    try {
+        const raw = await AsyncStorage.getItem(PLAYBACK_SESSION_KEY);
+        return raw ? JSON.parse(raw) as PlaybackSession : null;
+    } catch {
+        return null;
+    }
+}
+
+async function readPlaybackHistoryFromStorage(): Promise<PlaybackHistoryEntry[]> {
+    try {
+        const raw = await AsyncStorage.getItem(PLAYBACK_HISTORY_KEY);
+        return raw ? JSON.parse(raw) as PlaybackHistoryEntry[] : [];
+    } catch {
+        return [];
+    }
+}
+
+async function prefetchSongForSmoothPlayback(song: Song): Promise<void> {
+    const net = useNetworkStore.getState();
+    if (net.isCellular || net.isPoorConnection) return;
+    if (subsonicApi.appMode === 'tidal') return;
+
+    // Skip strictly local files.
+    if (song.id.startsWith('local-') && song.path) return;
+
+    const alreadyLocal = CacheManager.getLocalUri(song.id, song.suffix);
+    if (alreadyLocal) return;
+
+    try {
+        const remote = subsonicApi.getStreamUrl(song.id);
+        if (remote.startsWith('tidal://')) {
+            const resolved = await subsonicApi.resolveStreamUrl(song.id);
+            if (!resolved) return;
+            if (!CacheManager.isOfflineDownloadSupportedUrl(resolved)) return;
+            await CacheManager.downloadSong(song, resolved);
+            return;
+        }
+        // Subsonic/local-cloud path: this starts background caching.
+        await getResolvedUri(song, true);
+    } catch (e) {
+        console.warn('[QueuePrefetch] song prefetch failed:', song.title, e);
+    }
+}
+
+function getUpcomingQueueSongs(queue: Song[], fromIndex: number, count: number): Song[] {
+    if (queue.length === 0 || fromIndex < 0) return [];
+    const start = fromIndex + 1;
+    if (start >= queue.length) return [];
+    return queue.slice(start, Math.min(queue.length, start + count));
+}
+
+async function prefetchUpcomingQueueSongs(queue: Song[], fromIndex: number, expectedSessionId: number) {
+    if (subsonicApi.appMode === 'tidal') return;
+    const upcoming = getUpcomingQueueSongs(queue, fromIndex, QUEUE_PREFETCH_COUNT);
+    if (upcoming.length === 0) return;
+
+    console.log(`[QueuePrefetch] Starting prefetch for next ${upcoming.length} song(s)`);
+
+    for (let i = 0; i < upcoming.length; i += QUEUE_PREFETCH_CONCURRENCY) {
+        // Stop prefetching if queue/play session changed.
+        if (queueLoadSessionId !== expectedSessionId) return;
+
+        const batch = upcoming.slice(i, i + QUEUE_PREFETCH_CONCURRENCY);
+        await Promise.allSettled(batch.map((song) => prefetchSongForSmoothPlayback(song)));
+    }
+}
+
+function mapNativeTrackToSong(t: any): Song {
+    return {
+        id: String(t?.id || ''),
+        parent: '',
+        isDir: false,
+        title: String(t?.title || ''),
+        album: String(t?.album || ''),
+        artist: String(t?.artist || ''),
+        duration: Number(t?.duration || 0),
+        coverArt: typeof t?.artwork === 'string' ? t.artwork : undefined,
+    };
+}
 
 // ---- Store ----
 
@@ -174,12 +391,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         try {
             await TrackPlayer.reset();
 
-            const tracks = await Promise.all(
-                player.queue.map(async (s) => {
-                    const uri = await getResolvedUri(s, s.id === player.currentSong?.id);
-                    return buildTrack(s, uri);
-                })
-            );
+            const tracks = (await Promise.all(
+                player.queue.map((s) => resolveTrackForQueue(s, s.id === player.currentSong?.id))
+            )).filter(isValidTrack);
 
             if (tracks.length === 0) return;
 
@@ -217,6 +431,103 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         idleStopEnabled: true,
     },
     isTrackPlayerReady: false,
+    lastPlaybackSession: null,
+    playbackHistory: [],
+
+    persistPlaybackSession: async () => {
+        const session = buildPlaybackSessionSnapshot(get().player);
+        set({ lastPlaybackSession: session });
+        const signature = buildSessionSignature(session);
+        const now = Date.now();
+        if (
+            signature === lastPersistedSessionSignature &&
+            now - lastPersistedSessionAt < SESSION_PERSIST_MIN_INTERVAL_MS
+        ) {
+            return;
+        }
+        await writePlaybackSessionToStorage(session);
+        lastPersistedSessionSignature = signature;
+        lastPersistedSessionAt = now;
+    },
+
+    restorePlaybackSession: async () => {
+        const existingNativeQueue = await TrackPlayer.getQueue().catch(() => []);
+        if (existingNativeQueue.length > 0) return false;
+
+        const session = await readPlaybackSessionFromStorage();
+        const history = await readPlaybackHistoryFromStorage();
+        if (history.length > 0) {
+            set({ playbackHistory: history });
+        }
+        if (!session) return false;
+
+        const currentMode = subsonicApi.appMode;
+        if (session.appMode !== currentMode) {
+            set({ lastPlaybackSession: session });
+            return false;
+        }
+
+        const tracks = (await Promise.all(
+            session.queue.map((song) => resolveTrackForQueue(song, song.id === session.currentSong?.id))
+        )).filter(isValidTrack);
+
+        if (tracks.length === 0) {
+            await get().clearPlaybackSession();
+            return false;
+        }
+
+        const targetSongId = session.currentSong?.id;
+        const restoredQueue = session.queue.filter((song) => tracks.some((track) => String(track.id) === song.id));
+        const restoredIndex = Math.max(0, restoredQueue.findIndex((song) => song.id === targetSongId));
+        const restoredSong = restoredQueue[restoredIndex] || restoredQueue[0] || null;
+
+        await TrackPlayer.reset();
+        await TrackPlayer.add(tracks);
+        await TrackPlayer.skip(restoredIndex >= 0 ? restoredIndex : 0);
+        if (session.position > 0) {
+            await TrackPlayer.seekTo(session.position / 1000);
+        }
+
+        set({
+            lastPlaybackSession: {
+                ...session,
+                queue: restoredQueue,
+                originalQueue: session.originalQueue.length > 0 ? session.originalQueue : restoredQueue,
+                currentIndex: restoredIndex,
+                currentSong: restoredSong,
+            },
+            playbackHistory: history,
+            player: {
+                ...get().player,
+                queue: restoredQueue,
+                originalQueue: session.originalQueue.length > 0 ? session.originalQueue : restoredQueue,
+                currentIndex: restoredIndex,
+                currentSong: restoredSong,
+                isPlaying: false,
+                position: session.position,
+                duration: session.duration || restoredSong?.duration || 0,
+                shuffleMode: session.shuffleMode,
+                repeatMode: session.repeatMode,
+            },
+        });
+        return true;
+    },
+
+    clearPlaybackSession: async () => {
+        set({ lastPlaybackSession: null });
+        await writePlaybackSessionToStorage(null);
+    },
+
+    pushPlaybackHistory: async (song: Song) => {
+        const entry: PlaybackHistoryEntry = {
+            song,
+            playedAt: Date.now(),
+            appMode: subsonicApi.appMode,
+        };
+        const next = [entry, ...get().playbackHistory.filter((item) => item.song.id !== song.id)].slice(0, MAX_PLAYBACK_HISTORY);
+        set({ playbackHistory: next });
+        await AsyncStorage.setItem(PLAYBACK_HISTORY_KEY, JSON.stringify(next));
+    },
 
     // ── Background idle stop helpers ──
     scheduleBackgroundStop: () => {
@@ -277,9 +588,18 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         }
 
         try {
-            await TrackPlayer.setupPlayer({
-                autoHandleInterruptions: true,
-            });
+            try {
+                await TrackPlayer.setupPlayer({
+                    autoHandleInterruptions: true,
+                });
+            } catch (err: any) {
+                const message = String(err?.message || err || '');
+                if (message.includes('already been initialized')) {
+                    console.log('[TrackPlayer] Native player already initialized. Reusing existing instance.');
+                } else {
+                    throw err;
+                }
+            }
 
             await TrackPlayer.updateOptions({
                 android: {
@@ -308,8 +628,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                 progressUpdateEventInterval: 1,
             });
 
-            // Listen for playback state changes
-            TrackPlayer.addEventListener(Event.PlaybackState, (event) => {
+            if (!trackPlayerListenersAttached) {
+                // Listen for playback state changes
+                TrackPlayer.addEventListener(Event.PlaybackState, (event) => {
                 // Only update isPlaying for definitive states to avoid flickering
                 // during transient states like Buffering, Connecting, etc.
                 const isPlaying = event.state === State.Playing;
@@ -319,15 +640,23 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                     set((state) => ({
                         player: { ...state.player, isPlaying },
                     }));
+                    if (persistSessionTimeout) clearTimeout(persistSessionTimeout);
+                    persistSessionTimeout = setTimeout(() => {
+                        get().persistPlaybackSession().catch(console.warn);
+                    }, isPlaying ? 1200 : 0);
                 }
 
                 // Reset idle stop when user resumes
                 if (isPlaying) {
                     get().cancelBackgroundStop();
-                } else if (isPaused) {
-                    // Schedule a stop only if playback is definitively paused/stopped
+                } else if (event.state === State.Error) {
+                    // Release the service after a hard playback error
                     get().scheduleBackgroundStop();
                 }
+                // Do NOT schedule idle stop on every State.Paused: Android often emits Paused for
+                // short audio-focus dips, between-track gaps, or rebuffering. That incorrectly
+                // armed a 2 min stop() and felt like random pauses. Idle stop is scheduled from
+                // togglePlay (user pause), RemotePause in PlaybackService, and queue end.
 
                 const { player } = get();
                 if (player.currentSong) {
@@ -336,10 +665,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                     const primaryColor = useThemeStore.getState().currentTheme.colors.primary;
                     WidgetModule?.updateWidget(player.currentSong.title, player.currentSong.artist, isPlaying, artworkUrl || null, primaryColor, widgetStyle);
                 }
-            });
+                });
 
-            // Listen for track changes
-            TrackPlayer.addEventListener(Event.PlaybackActiveTrackChanged, async (event) => {
+                // Listen for track changes
+                TrackPlayer.addEventListener(Event.PlaybackActiveTrackChanged, async (event) => {
                 if (event.track) {
                     const { player } = get();
                     const songIndex = player.queue.findIndex((s) => s.id === event.track?.id);
@@ -419,8 +748,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                                         const song = player.originalQueue.find((s) => s.id === id);
                                         if (!song) continue;
                                         try {
-                                            const uri = await getResolvedUri(song, song.id === newSong.id);
-                                            const track = buildTrack(song, uri);
+                                            const track = await resolveTrackForQueue(song, song.id === newSong.id);
+                                            if (!track) continue;
                                             await TrackPlayer.add(track);
                                         } catch (err) {
                                             console.warn('[Shuffle] no se pudo añadir a ventana', id, err);
@@ -456,17 +785,26 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                             await refillIfNeeded();
                         }
 
+                        useListeningStatsStore.getState().recordPlay(newSong);
+                        get().pushPlaybackHistory(newSong).catch(console.warn);
+
                         setTimeout(() => {
                             subsonicApi.scrobble(newSong.id);
                         }, Math.min(30000, (newSong.duration * 1000) / 2));
 
                         handleSleepTimerTrackChange();
+
+                        // Keep the next N songs cached to avoid playback interruptions.
+                        prefetchUpcomingQueueSongs(player.queue, songIndex, queueLoadSessionId)
+                            .catch((err) => console.warn('[QueuePrefetch] failed:', err));
+
+                        get().persistPlaybackSession().catch(console.warn);
                     }
                 }
-            });
+                });
 
-            // Listen for track ending to handle repeat/shuffle
-            TrackPlayer.addEventListener(Event.PlaybackQueueEnded, async () => {
+                // Listen for track ending to handle repeat/shuffle
+                TrackPlayer.addEventListener(Event.PlaybackQueueEnded, async () => {
                 const { player } = get();
                 if (player.repeatMode === 'all' && player.queue.length > 0) {
                     await TrackPlayer.skip(0);
@@ -475,10 +813,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                     // Queue finished, schedule idle stop to release service
                     get().scheduleBackgroundStop();
                 }
-            });
+                });
 
-            // Listen for progress updates
-            TrackPlayer.addEventListener(Event.PlaybackProgressUpdated, (event) => {
+                // Listen for progress updates
+                TrackPlayer.addEventListener(Event.PlaybackProgressUpdated, (event) => {
                 set((state) => ({
                     player: {
                         ...state.player,
@@ -486,15 +824,57 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                         duration: (event.duration || 0) * 1000,
                     },
                 }));
-            });
+                if (persistSessionTimeout) clearTimeout(persistSessionTimeout);
+                persistSessionTimeout = setTimeout(() => {
+                    get().persistPlaybackSession().catch(console.warn);
+                }, 10000);
+                });
 
-            // Listen for error events
-            TrackPlayer.addEventListener(Event.PlaybackError, (event) => {
+                // Listen for error events
+                TrackPlayer.addEventListener(Event.PlaybackError, (event) => {
                 console.error('[TrackPlayer] Error:', event);
                 set((state) => ({
                     player: { ...state.player, isPlaying: false }
                 }));
-            });
+                });
+
+                trackPlayerListenersAttached = true;
+            }
+
+            // Rehydrate Zustand from native player when app process returns,
+            // so reopening the app does not interrupt/pause active playback.
+            try {
+                const tpQueue = await TrackPlayer.getQueue();
+                if (tpQueue.length > 0) {
+                    const nativeState = await TrackPlayer.getPlaybackState();
+                    let activeIndex = 0;
+                    const anyTP = TrackPlayer as any;
+                    if (typeof anyTP.getActiveTrackIndex === 'function') {
+                        const idx = await anyTP.getActiveTrackIndex();
+                        if (typeof idx === 'number' && idx >= 0) activeIndex = idx;
+                    } else if (typeof anyTP.getCurrentTrack === 'function') {
+                        const idx = await anyTP.getCurrentTrack();
+                        if (typeof idx === 'number' && idx >= 0) activeIndex = idx;
+                    }
+                    const queueSongs = tpQueue.map(mapNativeTrackToSong).filter((s) => s.id);
+                    const clampedIndex = Math.max(0, Math.min(activeIndex, queueSongs.length - 1));
+                    const currentSong = queueSongs[clampedIndex] || null;
+                    set((state) => ({
+                        player: {
+                            ...state.player,
+                            queue: queueSongs,
+                            originalQueue: queueSongs,
+                            currentIndex: queueSongs.length > 0 ? clampedIndex : -1,
+                            currentSong,
+                            isPlaying: nativeState.state === State.Playing,
+                        },
+                    }));
+                    const history = await readPlaybackHistoryFromStorage();
+                    set({ playbackHistory: history });
+                }
+            } catch (rehydrateErr) {
+                console.warn('[TrackPlayer] Native rehydrate warning:', rehydrateErr);
+            }
 
             set({ isTrackPlayerReady: true });
             console.log('[TrackPlayer] Initialized successfully');
@@ -509,6 +889,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         set((state) => ({
             player: { ...state.player, currentSong: song },
         }));
+        get().persistPlaybackSession().catch(console.warn);
     },
 
     setQueue: (songs: Song[]) => {
@@ -520,12 +901,13 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                 currentIndex: songs.length > 0 ? 0 : -1
             },
         }));
+        get().persistPlaybackSession().catch(console.warn);
     },
 
     addToQueue: (song: Song) => {
         const addTrackToQueue = async () => {
-            const finalUri = await getResolvedUri(song);
-            const track = buildTrack(song, finalUri);
+            const track = await resolveTrackForQueue(song);
+            if (!track) return;
             await TrackPlayer.add(track);
         };
         addTrackToQueue().catch(console.error);
@@ -537,6 +919,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                 originalQueue: [...state.player.originalQueue, song]
             },
         }));
+        get().persistPlaybackSession().catch(console.warn);
     },
 
     addNext: (song: Song) => {
@@ -544,8 +927,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         const insertIndex = player.currentIndex >= 0 ? player.currentIndex + 1 : 0;
 
         const addTrackToQueue = async () => {
-            const finalUri = await getResolvedUri(song);
-            const track = buildTrack(song, finalUri);
+            const track = await resolveTrackForQueue(song);
+            if (!track) return;
             await TrackPlayer.add(track, insertIndex);
         };
         addTrackToQueue().catch(console.error);
@@ -570,6 +953,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                 },
             };
         });
+        get().persistPlaybackSession().catch(console.warn);
     },
 
     removeFromQueue: (index: number) => {
@@ -611,6 +995,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                 },
             };
         });
+        get().persistPlaybackSession().catch(console.warn);
     },
 
     reorderQueue: async (fromIndex: number, toIndex: number) => {
@@ -665,12 +1050,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                 console.warn('[reorderQueue] Native queue out of sync, rebuilding...');
                 const updatedPlayer = get().player;
                 await TrackPlayer.reset();
-                const tracks = await Promise.all(
-                    updatedPlayer.queue.map(async (s) => {
-                        const uri = await getResolvedUri(s, s.id === updatedPlayer.currentSong?.id);
-                        return buildTrack(s, uri);
-                    })
-                );
+                const tracks = (await Promise.all(
+                    updatedPlayer.queue.map((s) => resolveTrackForQueue(s, s.id === updatedPlayer.currentSong?.id))
+                )).filter(isValidTrack);
                 if (tracks.length > 0) {
                     await TrackPlayer.add(tracks);
                     const targetIndex = updatedPlayer.currentIndex >= 0
@@ -691,12 +1073,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             try {
                 const updatedPlayer = get().player;
                 await TrackPlayer.reset();
-                const tracks = await Promise.all(
-                    updatedPlayer.queue.map(async (s) => {
-                        const uri = await getResolvedUri(s, s.id === updatedPlayer.currentSong?.id);
-                        return buildTrack(s, uri);
-                    })
-                );
+                const tracks = (await Promise.all(
+                    updatedPlayer.queue.map((s) => resolveTrackForQueue(s, s.id === updatedPlayer.currentSong?.id))
+                )).filter(isValidTrack);
                 if (tracks.length > 0) {
                     await TrackPlayer.add(tracks);
                     const targetIndex = updatedPlayer.currentIndex >= 0
@@ -715,6 +1094,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                 notifyError('No se pudo reordenar la cola de reproducción.');
             }
         }
+        get().persistPlaybackSession().catch(console.warn);
     },
 
     playNext: async () => {
@@ -747,6 +1127,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         set((state) => ({
             player: { ...state.player, currentSong: nextSong, currentIndex: nextIndex },
         }));
+        get().persistPlaybackSession().catch(console.warn);
     },
 
     playPrevious: async () => {
@@ -780,6 +1161,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             set((state) => ({
                 player: { ...state.player, currentSong: prevSong, currentIndex: prevIndex, position: 0 },
             }));
+            get().persistPlaybackSession().catch(console.warn);
             return;
         }
 
@@ -798,6 +1180,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             set((state) => ({
                 player: { ...state.player, currentSong: prevSong, currentIndex: prevIndex, position: 0 },
             }));
+            get().persistPlaybackSession().catch(console.warn);
             return;
         }
 
@@ -806,6 +1189,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         set((state) => ({
             player: { ...state.player, position: 0 },
         }));
+        get().persistPlaybackSession().catch(console.warn);
     },
 
     togglePlay: async () => {
@@ -837,6 +1221,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
             // Let the PlaybackState event listener handle the isPlaying state update
             // to avoid conflicts between optimistic updates and native state events.
+            get().persistPlaybackSession().catch(console.warn);
         } catch (err) {
             console.warn('[togglePlay] Error:', err);
         } finally {
@@ -854,6 +1239,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         set((state) => ({
             player: { ...state.player, position },
         }));
+        if (persistSessionTimeout) clearTimeout(persistSessionTimeout);
+        persistSessionTimeout = setTimeout(() => {
+            get().persistPlaybackSession().catch(console.warn);
+        }, 8000);
     },
 
     setDuration: (duration: number) => {
@@ -869,6 +1258,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         set((state) => ({
             player: { ...state.player, repeatMode: mode },
         }));
+        get().persistPlaybackSession().catch(console.warn);
     },
 
     toggleShuffle: () => {
@@ -896,8 +1286,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                     const song = player.originalQueue.find((s) => s.id === id);
                     if (!song) continue;
                     try {
-                        const uri = await getResolvedUri(song, song.id === currentSong.id);
-                        const track = buildTrack(song, uri);
+                        const track = await resolveTrackForQueue(song, song.id === currentSong.id);
+                        if (!track) continue;
                         await TrackPlayer.add(track);
                     } catch (err) {
                         console.warn('[Shuffle] no se pudo añadir a ventana', id, err);
@@ -964,6 +1354,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                     currentIndex: 0
                 },
             }));
+            get().persistPlaybackSession().catch(console.warn);
         } else {
             const restoredQueue = [...originalQueue];
             let newIndex = restoredQueue.findIndex(s => s.id === currentSong.id);
@@ -974,10 +1365,12 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
             TrackPlayer.reset()
                 .then(async () => {
-                    const tracks = await Promise.all(restoredQueue.map(async (s) => {
-                        const uri = await getResolvedUri(s, s.id === currentSong.id);
-                        return buildTrack(s, uri);
-                    }));
+                    const tracks = (await Promise.all(
+                        restoredQueue.map((s) => resolveTrackForQueue(s, s.id === currentSong.id))
+                    )).filter(isValidTrack);
+                    if (tracks.length === 0) {
+                        throw new Error('No valid tracks found while restoring shuffle queue');
+                    }
                     await TrackPlayer.add(tracks);
                     await TrackPlayer.skip(newIndex);
                     if (player.isPlaying) await TrackPlayer.play();
@@ -998,6 +1391,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                     currentIndex: newIndex
                 },
             }));
+            get().persistPlaybackSession().catch(console.warn);
         }
     },
 
@@ -1011,6 +1405,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
     seekTo: async (positionMs: number) => {
         await TrackPlayer.seekTo(positionMs / 1000);
+        set((state) => ({
+            player: { ...state.player, position: positionMs },
+        }));
+        get().persistPlaybackSession().catch(console.warn);
     },
 
     loadAndPlaySong: async (song: Song) => {
@@ -1020,8 +1418,14 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
             if (!isQueueLoaded) {
                 await TrackPlayer.reset();
-                const finalUri = await getResolvedUri(song, true);
-                const track = buildTrack(song, finalUri);
+                const track = await resolveTrackForQueue(song, true);
+                if (!track) {
+                    set((state) => ({
+                        player: { ...state.player, lastError: 'No se pudo reproducir esta canción.' },
+                    }));
+                    notifyError('No se pudo reproducir esta canción.');
+                    return;
+                }
                 await TrackPlayer.add(track);
             } else {
                 // Defensive: ensure native queue exists before trying to skip
@@ -1036,6 +1440,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             }
 
             await TrackPlayer.play();
+            useListeningStatsStore.getState().recordPlay(song);
+            get().pushPlaybackHistory(song).catch(console.warn);
+            get().persistPlaybackSession().catch(console.warn);
 
             setTimeout(() => {
                 subsonicApi.scrobble(song.id);
@@ -1067,6 +1474,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                     shuffleMode: false,
                 },
             }));
+            get().persistPlaybackSession().catch(console.warn);
 
             // ── Progressive loading strategy ──
             // Slice the initial batch starting from the selected song
@@ -1074,21 +1482,31 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             const initialBatch = queue.slice(startIndex, initialEnd);
 
             // Resolve URIs and add initial batch
-            const initialTracks = await Promise.all(
-                initialBatch.map(async (s) => {
-                    const uri = await getResolvedUri(s, s.id === song.id);
-                    return buildTrack(s, uri);
-                })
-            );
+            const initialTracks = (await Promise.all(
+                initialBatch.map((s) => resolveTrackForQueue(s, s.id === song.id))
+            )).filter(isValidTrack);
 
             // Check cancellation before adding
             if (queueLoadSessionId !== sessionId) return;
+
+            if (initialTracks.length === 0) {
+                set((state) => ({
+                    player: { ...state.player, lastError: 'No se pudo cargar la cola inicial.' },
+                }));
+                notifyError('No se pudo cargar la cola inicial.');
+                return;
+            }
 
             await TrackPlayer.add(initialTracks);
             // The song is at index 0 of the native queue since we sliced from startIndex
             await TrackPlayer.skip(0);
             await TrackPlayer.play();
             get().cancelBackgroundStop();
+            useListeningStatsStore.getState().recordPlay(song);
+
+            // Start prefetching next songs in parallel with playback.
+            prefetchUpcomingQueueSongs(queue, startIndex, sessionId)
+                .catch((err) => console.warn('[QueuePrefetch] failed:', err));
 
             setTimeout(() => {
                 subsonicApi.scrobble(song.id);
@@ -1114,12 +1532,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
                         const batch = remaining.slice(i, i + BACKGROUND_BATCH_SIZE);
                         try {
-                            const batchTracks = await Promise.all(
-                                batch.map(async (s) => {
-                                    const uri = await getResolvedUri(s, false);
-                                    return buildTrack(s, uri);
-                                })
-                            );
+                            const batchTracks = (await Promise.all(
+                                batch.map((s) => resolveTrackForQueue(s, false))
+                            )).filter(isValidTrack);
 
                             // Check cancellation again after resolving URIs
                             if (queueLoadSessionId !== sessionId) {
@@ -1127,7 +1542,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                                 return;
                             }
 
-                            await TrackPlayer.add(batchTracks);
+                            if (batchTracks.length > 0) {
+                                await TrackPlayer.add(batchTracks);
+                            }
                             console.log(`[ProgressiveLoad] Added batch ${Math.floor(i / BACKGROUND_BATCH_SIZE) + 1}: ${batchTracks.length} songs`);
                         } catch (err) {
                             console.warn('[ProgressiveLoad] Batch error:', err);
@@ -1153,19 +1570,29 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                         // now that all tracks are loaded.
                         try {
                             if (queueLoadSessionId !== sessionId) return;
+                            if (subsonicApi.appMode === 'tidal') {
+                                // In Tidal this reset/rebuild can cause a brief pause right after play starts.
+                                // Keep current native order to prioritize uninterrupted playback.
+                                console.log('[ProgressiveLoad] Skip final reorder in Tidal mode.');
+                                return;
+                            }
 
                             const currentPlayer = get().player;
                             const currentPos = currentPlayer.position;
-                            const wasPlaying = currentPlayer.isPlaying;
+                            // Prefer native state: Zustand isPlaying can lag around buffering / focus.
+                            const nativeBefore = await TrackPlayer.getPlaybackState();
+                            const wasPlayingNative = nativeBefore.state === State.Playing;
+                            const wasPlaying = wasPlayingNative || currentPlayer.isPlaying;
 
                             await TrackPlayer.reset();
 
-                            const allTracks = await Promise.all(
-                                queue.map(async (s) => {
-                                    const uri = await getResolvedUri(s, false);
-                                    return buildTrack(s, uri);
-                                })
-                            );
+                            const allTracks = (await Promise.all(
+                                queue.map((s) => resolveTrackForQueue(s, false))
+                            )).filter(isValidTrack);
+
+                            if (allTracks.length === 0) {
+                                return;
+                            }
 
                             if (queueLoadSessionId !== sessionId) return;
 
@@ -1213,6 +1640,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
             await get().loadAndPlaySong(song);
             get().cancelBackgroundStop();
+            get().persistPlaybackSession().catch(console.warn);
 
             // ── Pre-fetch n+1 on manual play ──
             const currentQueue = get().player.queue;
@@ -1282,6 +1710,35 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
     clearError: () => {
         set((state) => ({ player: { ...state.player, lastError: null } }));
+    },
+
+    resetForModeSwitch: async () => {
+        // Cancel in-flight queue work and idle timers before hard reset.
+        queueLoadSessionId += 1;
+        get().cancelBackgroundStop();
+        try {
+            await TrackPlayer.pause().catch(() => { });
+            await TrackPlayer.reset().catch(() => { });
+        } finally {
+            set((state) => ({
+                ...state,
+                player: {
+                    ...state.player,
+                    currentSong: null,
+                    queue: [],
+                    originalQueue: [],
+                    currentIndex: -1,
+                    isPlaying: false,
+                    position: 0,
+                    duration: 0,
+                    shuffleMode: false,
+                    shuffleOrder: [],
+                    shufflePointer: 0,
+                    lastError: null,
+                },
+            }));
+            get().clearPlaybackSession().catch(console.warn);
+        }
     },
 }));
 

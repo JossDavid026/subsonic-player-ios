@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, TextInput, FlatList, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useLibraryStore } from '../store';
+import { useLibraryStore, useThemeStore } from '../store';
 import type { Song } from '../types';
 import { SongItem } from './SongItem';
 
@@ -13,6 +13,7 @@ interface Props {
 
 export const PlaylistAddSongsModal: React.FC<Props> = ({ visible, playlistId, onClose }) => {
     const { search, addSongToPlaylist } = useLibraryStore();
+    const currentTheme = useThemeStore(state => state.currentTheme);
     const [query, setQuery] = useState('');
     const [results, setResults] = useState<Song[]>([]);
     const [isSearching, setIsSearching] = useState(false);
@@ -56,20 +57,20 @@ export const PlaylistAddSongsModal: React.FC<Props> = ({ visible, playlistId, on
             <TouchableWithoutFeedback onPress={onClose}>
                 <View style={styles.overlay}>
                     <TouchableWithoutFeedback>
-                        <View style={styles.container}>
+                        <View style={[styles.container, { backgroundColor: currentTheme.colors.surface }]}>
                             <View style={styles.header}>
-                                <Text style={styles.title}>Añadir canciones</Text>
+                                <Text style={[styles.title, { color: currentTheme.colors.text }]}>Añadir canciones</Text>
                                 <TouchableOpacity onPress={onClose} style={styles.closeButton}>
-                                    <Ionicons name="close" size={24} color="#ffffff" />
+                                    <Ionicons name="close" size={24} color={currentTheme.colors.text} />
                                 </TouchableOpacity>
                             </View>
 
-                            <View style={styles.searchContainer}>
-                                <Ionicons name="search" size={20} color="#b3b3b3" style={styles.searchIcon} />
+                            <View style={[styles.searchContainer, { backgroundColor: currentTheme.colors.background }]}>
+                                <Ionicons name="search" size={20} color={currentTheme.colors.textSecondary} style={styles.searchIcon} />
                                 <TextInput
-                                    style={styles.searchInput}
+                                    style={[styles.searchInput, { color: currentTheme.colors.text }]}
                                     placeholder="Buscar canciones..."
-                                    placeholderTextColor="#b3b3b3"
+                                    placeholderTextColor={currentTheme.colors.textSecondary}
                                     value={query}
                                     onChangeText={setQuery}
                                     autoFocus
@@ -77,14 +78,14 @@ export const PlaylistAddSongsModal: React.FC<Props> = ({ visible, playlistId, on
                                 />
                                 {query.length > 0 && (
                                     <TouchableOpacity onPress={() => setQuery('')} style={styles.clearButton}>
-                                        <Ionicons name="close-circle" size={16} color="#b3b3b3" />
+                                        <Ionicons name="close-circle" size={16} color={currentTheme.colors.textSecondary} />
                                     </TouchableOpacity>
                                 )}
                             </View>
 
                             {isSearching ? (
                                 <View style={styles.centerContainer}>
-                                    <ActivityIndicator size="large" color="#B22222" />
+                                    <ActivityIndicator size="large" color={currentTheme.colors.primary} />
                                 </View>
                             ) : results.length > 0 ? (
                                 <FlatList
@@ -93,7 +94,7 @@ export const PlaylistAddSongsModal: React.FC<Props> = ({ visible, playlistId, on
                                     style={styles.list}
                                     contentContainerStyle={styles.listContent}
                                     renderItem={({ item, index }) => (
-                                        <View style={styles.songRow}>
+                                        <View style={[styles.songRow, { borderBottomColor: currentTheme.colors.textSecondary + '22' }]}>
                                             <View style={styles.songItemWrapper}>
                                                 <SongItem song={item} showArt={true} index={index} />
                                             </View>
@@ -103,9 +104,9 @@ export const PlaylistAddSongsModal: React.FC<Props> = ({ visible, playlistId, on
                                                 disabled={addingSongId === item.id}
                                             >
                                                 {addingSongId === item.id ? (
-                                                    <ActivityIndicator size="small" color="#1DB954" />
+                                                    <ActivityIndicator size="small" color={currentTheme.colors.primary} />
                                                 ) : (
-                                                    <Ionicons name="add-circle-outline" size={28} color="#b3b3b3" />
+                                                    <Ionicons name="add-circle-outline" size={28} color={currentTheme.colors.textSecondary} />
                                                 )}
                                             </TouchableOpacity>
                                         </View>
@@ -113,13 +114,13 @@ export const PlaylistAddSongsModal: React.FC<Props> = ({ visible, playlistId, on
                                 />
                             ) : query.length > 2 ? (
                                 <View style={styles.centerContainer}>
-                                    <Ionicons name="search-outline" size={48} color="#404040" />
-                                    <Text style={styles.emptyText}>No se encontraron canciones</Text>
+                                    <Ionicons name="search-outline" size={48} color={currentTheme.colors.textSecondary} />
+                                    <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary }]}>No se encontraron canciones</Text>
                                 </View>
                             ) : (
                                 <View style={styles.centerContainer}>
-                                    <Ionicons name="musical-notes-outline" size={48} color="#404040" />
-                                    <Text style={styles.emptyText}>Busca por título o artista</Text>
+                                    <Ionicons name="musical-notes-outline" size={48} color={currentTheme.colors.textSecondary} />
+                                    <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary }]}>Busca por título o artista</Text>
                                 </View>
                             )}
                         </View>

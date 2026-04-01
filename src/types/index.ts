@@ -88,6 +88,39 @@ export interface SearchResult {
   song?: Song[];
 }
 
+export type GlobalSearchSource = 'recent' | 'local' | 'navidrome' | 'tidal';
+
+export interface GlobalSearchPlaylist {
+  playlist: Playlist;
+  source: Extract<GlobalSearchSource, 'local' | 'navidrome' | 'tidal'>;
+}
+
+export interface GlobalSearchResults {
+  recentSongs: Song[];
+  localSongs: Song[];
+  localAlbums: Album[];
+  localArtists: Artist[];
+  localPlaylists: Playlist[];
+  remoteSongs: Song[];
+  remoteAlbums: Album[];
+  remoteArtists: Artist[];
+  remotePlaylists: GlobalSearchPlaylist[];
+}
+
+export interface GlobalSearchMeta {
+  query: string;
+  appMode: 'cloud' | 'local' | 'tidal' | null;
+  isOffline: boolean;
+  isPoorConnection: boolean;
+  completedSources: string[];
+  pendingSources: string[];
+}
+
+export interface GlobalSearchSnapshot {
+  results: GlobalSearchResults;
+  meta: GlobalSearchMeta;
+}
+
 export interface PlayerState {
   currentSong: Song | null;
   queue: Song[];

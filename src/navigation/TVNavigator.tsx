@@ -4,7 +4,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { View, StyleSheet, ImageBackground, Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { useThemeStore, useConfigStore } from '../store';
+import { useThemeStore, useConfigStore, useStartupStore } from '../store';
 import { AnimatedBackground } from '../components';
 import { TVHomeScreen } from '../screens/tv/TVHomeScreen';
 import { TVPlayerScreen } from '../screens/tv/TVPlayerScreen';
@@ -20,11 +20,9 @@ const Stack = createNativeStackNavigator();
 
 export const TVNavigator: React.FC = () => {
     const { currentTheme } = useThemeStore();
-    const { loadConfig, isConfigured } = useConfigStore();
-
-    useEffect(() => {
-        loadConfig();
-    }, []);
+    const { isConfigured } = useConfigStore();
+    const startupReady = useStartupStore(state => state.isReady);
+    const startupStatus = useStartupStore(state => state.status);
 
     const navTheme = {
         ...DefaultTheme,
@@ -41,7 +39,18 @@ export const TVNavigator: React.FC = () => {
                 animation: 'fade',
             }}
         >
-            {isConfigured ? (
+            {!startupReady ? (
+                <Stack.Screen
+                    name="TVBoot"
+                    component={() => (
+                        <View style={styles.loadingContainer}>
+                            <Text style={[styles.loadingText, { color: currentTheme.colors.textSecondary }]}>
+                                {startupStatus === 'hydrating_config' ? 'Cargando configuracion...' : 'Preparando la app...'}
+                            </Text>
+                        </View>
+                    )}
+                />
+            ) : isConfigured ? (
                 <>
                     <Stack.Screen name="TVHome" component={TVHomeScreen} />
                     <Stack.Screen name="TVSearch" component={TVSearchScreen} />
@@ -91,6 +100,15 @@ export const TVNavigator: React.FC = () => {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
+    },
+    loadingContainer: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    loadingText: {
+        fontSize: 20,
+        fontWeight: '600',
     },
 });
 
