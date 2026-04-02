@@ -32,7 +32,7 @@ const formatFileSize = (bytes: number): string => {
 
 function isDirectImageUri(value?: string | null): boolean {
   if (!value) return false;
-  return value.startsWith('http://') || value.startsWith('https://') || value.startsWith('file://') || value.startsWith('content://') || value.startsWith('/');
+  return value.startsWith('http://') || value.startsWith('https://') || value.startsWith('file://') || value.startsWith('content://') || value.startsWith('/') || value.startsWith('data:');
 }
 
 function resolvePlaylistCoverUri(
@@ -253,10 +253,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   );
 
   const renderAlbums = () => (
-    <FlatList
+    <FlatList<any>
       key={`albums-${numColumns}`}
       data={isLoadingAlbums ? [0, 1, 2, 3] : albums}
-      keyExtractor={(item, index) => `${typeof item === 'number' ? `skeleton-${item}` : item.id}-${index}`}
+      keyExtractor={(item: any, index: number) => `${typeof item === 'number' ? `skeleton-${item}` : item.id}-${index}`}
       numColumns={numColumns}
       contentContainerStyle={styles.gridContent}
       columnWrapperStyle={styles.columnWrapper}
@@ -284,10 +284,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   );
 
   const renderArtists = () => (
-    <FlatList
+    <FlatList<any>
       key={`artists-${numColumns}`}
       data={isLoadingArtists ? [0, 1, 2, 3] : artists}
-      keyExtractor={(item, index) => `${typeof item === 'number' ? `skeleton-${item}` : item.id}-${index}`}
+      keyExtractor={(item: any, index: number) => `${typeof item === 'number' ? `skeleton-${item}` : item.id}-${index}`}
       numColumns={numColumns}
       contentContainerStyle={styles.gridContent}
       columnWrapperStyle={styles.columnWrapper}
@@ -315,9 +315,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   );
 
   const renderSongs = () => (
-    <FlatList
+    <FlatList<any>
       data={isLoadingSongs ? [0, 1, 2, 3, 4] : (appMode === 'local' ? localSongs : songs)}
-      keyExtractor={(item, index) => `${typeof item === 'number' ? `song-skeleton-${item}` : item.id}-${index}`}
+      keyExtractor={(item: any, index: number) => `${typeof item === 'number' ? `song-skeleton-${item}` : item.id}-${index}`}
       contentContainerStyle={styles.listContent}
       refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={currentTheme.colors.primary} />
@@ -681,7 +681,19 @@ const styles = StyleSheet.create({
     fontSize: 16,
     textAlign: 'center',
     marginTop: 16,
-    marginBottom: 32,
+    marginBottom: 8,
+  },
+  secondaryConfigButton: {
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    borderWidth: 1,
+    borderRadius: 24,
+    marginTop: 16,
+  },
+  secondaryConfigButtonText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    textAlign: 'center',
   },
   configButton: {
     paddingHorizontal: 32,

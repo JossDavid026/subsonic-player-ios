@@ -25,7 +25,8 @@ function isLocalUri(value: string): boolean {
     value.startsWith('file://') ||
     value.startsWith('content://') ||
     value.startsWith('/') ||
-    value.startsWith('ph://')
+    value.startsWith('ph://') ||
+    value.startsWith('data:')
   );
 }
 

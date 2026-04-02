@@ -33,7 +33,7 @@ function resolvePlaylistCoverUri(playlistId: string, customUri?: string | null, 
     if (/^https?:\/\//i.test(candidate)) {
         return CacheManager.getPlaylistCoverUri(playlistId, candidate) || candidate;
     }
-    if (/^\/|^file:\/\/|^content:\/\//i.test(candidate)) return candidate;
+    if (/^\/|^file:\/\/|^content:\/\/|^data:/i.test(candidate)) return candidate;
     return CacheManager.getCoverArtUri(candidate, subsonicApi.getCoverArtUrl(candidate, 300) || null);
 }
 
@@ -878,9 +878,11 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                         <TouchableOpacity
                             style={styles.deleteButton}
                             onPress={() => {
-                                deleteAlarm(editingAlarmId);
-                                dispatch({ type: 'RESET' });
-                                setScreen('list');
+                                if (editingAlarmId) {
+                                    deleteAlarm(editingAlarmId);
+                                    dispatch({ type: 'RESET' });
+                                    setScreen('list');
+                                }
                             }}
                         >
                             <Ionicons name="trash-outline" size={18} color="#FF6B6B" />

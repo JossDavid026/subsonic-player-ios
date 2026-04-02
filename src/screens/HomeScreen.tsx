@@ -30,7 +30,7 @@ function pickRandomSubset<T>(arr: T[], n: number): T[] {
 
 function isDirectImageUri(value?: string | null): boolean {
   if (!value) return false;
-  return value.startsWith('http://') || value.startsWith('https://') || value.startsWith('file://') || value.startsWith('content://') || value.startsWith('/');
+  return value.startsWith('http://') || value.startsWith('https://') || value.startsWith('file://') || value.startsWith('content://') || value.startsWith('/') || value.startsWith('data:');
 }
 
 function resolvePlaylistCoverUri(
@@ -299,7 +299,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       if (pendingForcedRefreshRef.current) {
         pendingForcedRefreshRef.current = false;
         setTimeout(() => {
-          loadTidalInPhases(true).catch(() => {});
+          loadTidalInPhases(true).catch(() => { });
         }, 120);
       }
     }
@@ -329,7 +329,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     } else {
       InteractionManager.runAfterInteractions(() => {
         setTimeout(() => {
-          loadFrequentAlbums().catch(() => {});
+          loadFrequentAlbums().catch(() => { });
         }, 1200);
       });
     }
@@ -340,7 +340,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     if (!isConfigured || !tidalReady || isOffline) return;
 
     if (appMode === 'cloud') {
-      loadData(false).catch(() => {});
+      loadData(false).catch(() => { });
     }
   }, [isConfigured, isOffline, appMode, isAuthReady, authToken, hasTidalCloudCredentials, loadData]);
 
@@ -472,7 +472,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           <Ionicons name="musical-notes-outline" size={80} color={currentTheme.colors.primary} />
           <Text style={[styles.emptyTitle, { color: currentTheme.colors.text, fontSize: 26, marginTop: 16 }]}>Bienvenido</Text>
           <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary, marginBottom: 40 }]}>¿Cómo te gustaría usar la aplicación?</Text>
-          
+
           <View style={{ gap: 16, width: '100%', maxWidth: 320 }}>
             <TouchableOpacity
               style={[styles.configButton, { backgroundColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
@@ -496,9 +496,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
     return (
       <View style={[styles.emptyContainer, { backgroundColor: currentTheme.colors.surface }]}>
-        <TouchableOpacity 
-           style={{ position: 'absolute', top: 60, left: 20, zIndex: 10, padding: 10 }}
-           onPress={() => setAppMode(null)}
+        <TouchableOpacity
+          style={{ position: 'absolute', top: 60, left: 20, zIndex: 10, padding: 10 }}
+          onPress={() => setAppMode(null)}
         >
           <Ionicons name="arrow-back" size={28} color={currentTheme.colors.text} />
         </TouchableOpacity>
@@ -705,27 +705,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                     dp.playlist.coverArt
                   );
                   return (
-                <TouchableOpacity
-                  key={`offline-pl-${dp.playlist.id}-${index}`}
-                  style={[styles.playlistCard, { backgroundColor: currentTheme.colors.surface }]}
-                  onPress={() => handleOfflinePlaylistPress(dp)}
-                  activeOpacity={0.7}
-                >
-                  <AlbumArt
-                    localUri={cover.localUri}
-                    coverArtId={cover.coverArtId}
-                    size={140}
-                    borderRadius={16}
-                    iconSize={28}
-                  />
-                  <Text style={[styles.playlistCardName, { color: currentTheme.colors.text }]} numberOfLines={1}>
-                    {dp.playlist.name}
-                  </Text>
-                  {renderPlaylistStatusBadge(dp.playlist, dp.songs)}
-                  <Text style={[styles.playlistCardMeta, { color: currentTheme.colors.textSecondary }]}>
-                    {dp.songs.length} canciones
-                  </Text>
-                </TouchableOpacity>
+                    <TouchableOpacity
+                      key={`offline-pl-${dp.playlist.id}-${index}`}
+                      style={[styles.playlistCard, { backgroundColor: currentTheme.colors.surface }]}
+                      onPress={() => handleOfflinePlaylistPress(dp)}
+                      activeOpacity={0.7}
+                    >
+                      <AlbumArt
+                        localUri={cover.localUri}
+                        coverArtId={cover.coverArtId}
+                        size={140}
+                        borderRadius={16}
+                        iconSize={28}
+                      />
+                      <Text style={[styles.playlistCardName, { color: currentTheme.colors.text }]} numberOfLines={1}>
+                        {dp.playlist.name}
+                      </Text>
+                      {renderPlaylistStatusBadge(dp.playlist, dp.songs)}
+                      <Text style={[styles.playlistCardMeta, { color: currentTheme.colors.textSecondary }]}>
+                        {dp.songs.length} canciones
+                      </Text>
+                    </TouchableOpacity>
                   );
                 })()
               ))}
@@ -818,7 +818,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           <View style={[styles.heroBadge, { backgroundColor: currentTheme.colors.background }]}>
             <Ionicons name={appMode === 'tidal' ? 'sparkles-outline' : 'cloud-done-outline'} size={14} color={currentTheme.colors.primary} />
             <Text style={[styles.heroBadgeText, { color: currentTheme.colors.textSecondary }]}>
-                {appMode === 'tidal' ? 'Basado en tu escucha' : 'Servidor activo'}
+              {appMode === 'tidal' ? 'Basado en tu escucha' : 'Servidor activo'}
             </Text>
           </View>
         </View>
@@ -1012,27 +1012,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                   playlist.coverArt
                 );
                 return (
-              <TouchableOpacity
-                key={`pl-${playlist.id}-${index}`}
-                style={[styles.playlistCard, { backgroundColor: currentTheme.colors.surface }]}
-                onPress={() => handlePlaylistPress(playlist)}
-                activeOpacity={0.7}
-              >
-                <AlbumArt
-                  localUri={cover.localUri}
-                  coverArtId={cover.coverArtId}
-                  size={140}
-                  borderRadius={16}
-                  iconSize={28}
-                />
-                <Text style={[styles.playlistCardName, { color: currentTheme.colors.text }]} numberOfLines={1}>
-                  {playlist.name}
-                </Text>
-                {renderPlaylistStatusBadge(playlist)}
-                <Text style={[styles.playlistCardMeta, { color: currentTheme.colors.textSecondary }]}>
-                  {playlist.songCount >= 0 ? `${playlist.songCount} canciones` : 'Conteo cargando...'}
-                </Text>
-              </TouchableOpacity>
+                  <TouchableOpacity
+                    key={`pl-${playlist.id}-${index}`}
+                    style={[styles.playlistCard, { backgroundColor: currentTheme.colors.surface }]}
+                    onPress={() => handlePlaylistPress(playlist)}
+                    activeOpacity={0.7}
+                  >
+                    <AlbumArt
+                      localUri={cover.localUri}
+                      coverArtId={cover.coverArtId}
+                      size={140}
+                      borderRadius={16}
+                      iconSize={28}
+                    />
+                    <Text style={[styles.playlistCardName, { color: currentTheme.colors.text }]} numberOfLines={1}>
+                      {playlist.name}
+                    </Text>
+                    {renderPlaylistStatusBadge(playlist)}
+                    <Text style={[styles.playlistCardMeta, { color: currentTheme.colors.textSecondary }]}>
+                      {playlist.songCount >= 0 ? `${playlist.songCount} canciones` : 'Conteo cargando...'}
+                    </Text>
+                  </TouchableOpacity>
                 );
               })()
             ))}
@@ -1507,7 +1507,7 @@ const styles = StyleSheet.create({
     height: 100,
   },
   playlistCard: {
-    width: 140,
+    width: 160,
     marginRight: 12,
     borderRadius: 20,
     padding: 8,

@@ -23,7 +23,7 @@ import { CacheManager } from '../services/CacheManager';
 
 function isDirectImageUri(value?: string | null): boolean {
     if (!value) return false;
-    return value.startsWith('http://') || value.startsWith('https://') || value.startsWith('file://') || value.startsWith('content://') || value.startsWith('/');
+    return value.startsWith('http://') || value.startsWith('https://') || value.startsWith('file://') || value.startsWith('content://') || value.startsWith('/') || value.startsWith('data:');
 }
 
 interface PlaylistDetailScreenProps {
