@@ -1507,7 +1507,7 @@ const styles = StyleSheet.create({
     height: 100,
   },
   playlistCard: {
-    width: 160,
+    width: 156,
     marginRight: 12,
     borderRadius: 20,
     padding: 8,

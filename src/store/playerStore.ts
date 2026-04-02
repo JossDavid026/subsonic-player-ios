@@ -14,6 +14,7 @@ import { useThemeStore } from './themeStore';
 import { useWidgetStore } from './widgetStore';
 import { useListeningStatsStore } from './listeningStatsStore';
 import { useNetworkStore } from './networkStore';
+import { useConfigStore } from './configStore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NativeModules } from 'react-native';
 import type { ToastAndroidStatic } from 'react-native';
@@ -1667,44 +1668,52 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     },
 
     toggleStar: async (id: string, type: 'song' | 'album' | 'artist', currentlyStarred: boolean) => {
+        const { appMode } = useConfigStore.getState();
+
+        // Optimistic UI update
+        const { player } = get();
+        if (type === 'song') {
+            if (player.currentSong?.id === id) {
+                set((state) => ({
+                    player: {
+                        ...state.player,
+                        currentSong: {
+                            ...state.player.currentSong!,
+                            starred: currentlyStarred ? undefined : new Date().toISOString()
+                        }
+                    }
+                }));
+            }
+
+            const queueIndex = player.queue.findIndex(s => s.id === id);
+            if (queueIndex >= 0) {
+                const newQueue = [...player.queue];
+                newQueue[queueIndex] = {
+                    ...newQueue[queueIndex],
+                    starred: currentlyStarred ? undefined : new Date().toISOString()
+                };
+                set((state) => ({
+                    player: { ...state.player, queue: newQueue }
+                }));
+            }
+        }
+
+        // If local mode, we don't sync to server
+        if (appMode === 'local') {
+            return;
+        }
+
         try {
             if (currentlyStarred) {
                 await subsonicApi.unstar(id, type);
             } else {
                 await subsonicApi.star(id, type);
             }
-
-            // Update local state for songs in queue and current
-            const { player } = get();
-            if (type === 'song') {
-                if (player.currentSong?.id === id) {
-                    set((state) => ({
-                        player: {
-                            ...state.player,
-                            currentSong: {
-                                ...state.player.currentSong!,
-                                starred: currentlyStarred ? undefined : new Date().toISOString()
-                            }
-                        }
-                    }));
-                }
-
-                const queueIndex = player.queue.findIndex(s => s.id === id);
-                if (queueIndex >= 0) {
-                    const newQueue = [...player.queue];
-                    newQueue[queueIndex] = {
-                        ...newQueue[queueIndex],
-                        starred: currentlyStarred ? undefined : new Date().toISOString()
-                    };
-                    set((state) => ({
-                        player: { ...state.player, queue: newQueue }
-                    }));
-                }
-            }
         } catch (error) {
             console.error(`Error toggling star for ${type}:`, error);
-            set((state) => ({ player: { ...state.player, lastError: 'No se pudo actualizar favoritos.' } }));
-            notifyError('No se pudo actualizar favoritos.');
+            // We could revert the state here, but for now we just notify
+            set((state) => ({ player: { ...state.player, lastError: 'No se pudo actualizar favoritos en el servidor.' } }));
+            notifyError('No se pudo actualizar favoritos en el servidor.');
         }
     },
 

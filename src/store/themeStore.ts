@@ -372,9 +372,18 @@ export const useThemeStore = create<ThemeState>()(
                     }
                 }
 
+                let activeTheme = persisted?.currentTheme || currentState.currentTheme;
+                if (activeTheme) {
+                    const match = mergedThemes.find(t => t.id === activeTheme.id);
+                    if (match) {
+                        activeTheme = match;
+                    }
+                }
+
                 return {
                     ...currentState,
                     ...persisted,
+                    currentTheme: activeTheme,
                     installedThemes: mergedThemes,
                 };
             },

@@ -22,7 +22,7 @@ import {
   DownloadsScreen,
 } from '../screens';
 import { MiniPlayer, FullPlayer, SongOptionsModal, PlaylistSelectModal, AnimatedBackground, AlarmRingingScreen, LocalMetadataEditModal, ThemedDialogs } from '../components';
-import { usePlayerStore, useThemeStore, useModalStore, useAuthStore, useStartupStore, useConfigStore } from '../store';
+import { usePlayerStore, useThemeStore, useModalStore, useAuthStore, useStartupStore, useConfigStore, useLibraryStore } from '../store';
 
 // Type definitions
 export type RootStackParamList = {
@@ -176,7 +176,7 @@ export const MobileNavigator: React.FC = () => {
   const appMode = useConfigStore(state => state.appMode);
   const player = usePlayerStore(state => state.player);
   const { currentTheme } = useThemeStore();
-  const shouldUseAnimatedBackground = Boolean(currentTheme.flags?.animatedBackground) && appMode !== 'tidal';
+  const shouldUseAnimatedBackground = Boolean(currentTheme.flags?.animatedBackground);
 
   // Modal state from isolated store — no contamination of musicStore
   const optionsModalSong = useModalStore(state => state.optionsModalSong);
@@ -324,7 +324,7 @@ export const MobileNavigator: React.FC = () => {
       <NavigationContainer theme={navTheme} linking={linking}>
         {shouldUseAnimatedBackground ? (
           <View style={styles.container}>
-            <AnimatedBackground {...currentTheme.flags.animatedBackground} />
+            <AnimatedBackground {...currentTheme.flags!.animatedBackground!} />
             {NavigatorContent}
           </View>
         ) : currentTheme.flags?.useBackgroundImage ? (
