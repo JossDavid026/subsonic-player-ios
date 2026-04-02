@@ -81,6 +81,8 @@ export const useStartupStore = create<StartupStore>((set, get) => ({
         });
 
         set({ status: 'hydrating_scoped_data' });
+        await (await import('./listeningStatsStore')).useListeningStatsStore.getState().load();
+        await (await import('./downloadStore')).useDownloadStore.getState().loadDownloads();
 
         const appMode = useConfigStore.getState().appMode;
         const mode: StartupHealthReport['mode'] =
