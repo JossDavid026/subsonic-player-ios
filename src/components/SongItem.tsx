@@ -34,6 +34,13 @@ export const SongItem: React.FC<SongItemProps> = React.memo(({
   const hasOfflineLyrics = useDownloadStore(state => state.hasOfflineLyrics(song.id));
   const isCurrentlyDownloading = useDownloadStore(state => state.currentDownload?.songId === song.id);
 
+  const [isStarred, setIsStarred] = React.useState(!!song.starred);
+
+  // Sync with prop changes if it comes from server/store later
+  React.useEffect(() => {
+    setIsStarred(!!song.starred);
+  }, [song.starred]);
+
   const handlePress = () => {
     onPress?.(song);
   };
@@ -50,7 +57,9 @@ export const SongItem: React.FC<SongItemProps> = React.memo(({
   };
 
   const handleStarPress = () => {
-    usePlayerStore.getState().toggleStar(song.id, 'song', !!song.starred);
+    const nextState = !isStarred;
+    setIsStarred(nextState);
+    usePlayerStore.getState().toggleStar(song.id, 'song', !nextState);
   };
 
   return (
@@ -115,9 +124,9 @@ export const SongItem: React.FC<SongItemProps> = React.memo(({
         hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
       >
         <Ionicons
-          name={song.starred ? "heart" : "heart-outline"}
+          name={isStarred ? "heart" : "heart-outline"}
           size={20}
-          color={song.starred ? currentTheme.colors.primary : currentTheme.colors.textSecondary}
+          color={isStarred ? currentTheme.colors.primary : currentTheme.colors.textSecondary}
         />
       </TouchableOpacity>
 
@@ -132,6 +141,7 @@ export const SongItem: React.FC<SongItemProps> = React.memo(({
   );
 }, (prevProps, nextProps) => {
   return prevProps.song.id === nextProps.song.id &&
+    prevProps.song.starred === nextProps.song.starred &&
     prevProps.isPlaying === nextProps.isPlaying &&
     prevProps.index === nextProps.index &&
     prevProps.showArt === nextProps.showArt;
