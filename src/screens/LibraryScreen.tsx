@@ -46,7 +46,7 @@ function resolvePlaylistCoverUri(
   if (isDirectImageUri(remoteUri)) {
     return { localUri: CacheManager.getPlaylistCoverUri(playlistId, remoteUri || null) || undefined };
   }
-  return { coverArtId: remoteUri || undefined };
+  return { coverArtId: remoteUri || playlistId };
 }
 
 export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route }) => {

@@ -46,7 +46,7 @@ function resolvePlaylistCoverUri(
       localUri: CacheManager.getPlaylistCoverUri(playlistId, remoteUri || null) || undefined,
     };
   }
-  return { coverArtId: remoteUri || undefined };
+  return { coverArtId: remoteUri || playlistId };
 }
 
 interface HomeScreenProps {

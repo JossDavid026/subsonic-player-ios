@@ -7,12 +7,13 @@ import { subsonicApi } from '../../api/subsonic';
 import { CacheManager } from '../../services/CacheManager';
 
 function resolvePlaylistCoverUri(playlistId: string, customUri?: string | null, remoteUri?: string | null): string | null {
-    const candidate = customUri || remoteUri || null;
+    const candidate = customUri || remoteUri || playlistId;
     if (!candidate) return null;
     if (/^https?:\/\//i.test(candidate)) {
         return CacheManager.getPlaylistCoverUri(playlistId, candidate) || candidate;
     }
-    return candidate;
+    if (/^\/|^file:\/\/|^content:\/\//i.test(candidate)) return candidate;
+    return CacheManager.getCoverArtUri(candidate, subsonicApi.getCoverArtUrl(candidate, 300) || null);
 }
 
 // ── Sidebar menu button ──
