@@ -1,4 +1,5 @@
 import { create } from 'zustand/react';
+import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { readAsStringAsync, StorageAccessFramework } from 'expo-file-system/legacy';
@@ -115,6 +116,7 @@ interface LibraryStore {
     playlists: Playlist[];
     customPlaylistImages: Record<string, string>;
     localSongs: Song[]; // Added to store scanned local songs
+    frequentAlbums: Album[];
 
     // Loading states
     isLoadingArtists: boolean;
@@ -125,6 +127,7 @@ interface LibraryStore {
     setArtists: (artists: Artist[]) => void;
     setAlbums: (albums: Album[]) => void;
     setPlaylists: (playlists: Playlist[]) => void;
+    setFrequentAlbums: (albums: Album[]) => void;
 
     // Fetch actions
     fetchArtists: () => Promise<void>;
@@ -216,12 +219,15 @@ function uniquePlaylists(items: Playlist[]): Playlist[] {
     });
 }
 
-export const useLibraryStore = create<LibraryStore>((set, get) => ({
+export const useLibraryStore = create<LibraryStore>()(
+    persist(
+        (set, get) => ({
     artists: [],
     albums: [],
     playlists: [],
     customPlaylistImages: {},
     localSongs: [],
+    frequentAlbums: [],
 
     isLoadingArtists: false,
     isLoadingAlbums: false,
@@ -237,6 +243,10 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
 
     setPlaylists: (playlists: Playlist[]) => {
         set({ playlists });
+    },
+
+    setFrequentAlbums: (frequentAlbums: Album[]) => {
+        set({ frequentAlbums });
     },
 
     // ---- Fetch actions ----
@@ -791,7 +801,7 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
 
             if (useConfigStore.getState().appMode === 'tidal') {
                 if (uri && !uri.startsWith('http://') && !uri.startsWith('https://') && !uri.startsWith('data:')) {
-                    await subsonicApi.uploadPlaylistCover(playlistId, useConfigStore.getState().username, {
+                    await subsonicApi.uploadPlaylistCover(playlistId, useConfigStore.getState().tidalCloudUsername || 'david', {
                         uri,
                         type: guessMimeFromUri(uri),
                         name: 'playlist-cover',
@@ -829,6 +839,18 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
             console.error('Error loading custom playlist images:', error);
         }
     },
-}));
+        }),
+        {
+            name: 'subsonic-library-cache',
+            storage: createJSONStorage(() => AsyncStorage),
+            partialize: (state) => ({
+                artists: state.artists,
+                albums: state.albums,
+                playlists: state.playlists,
+                frequentAlbums: state.frequentAlbums,
+            }),
+        }
+    )
+);
 
 export default useLibraryStore;

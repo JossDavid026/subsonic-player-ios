@@ -67,6 +67,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     customPlaylistImages,
     localSongs,
     scanLocalLibrary,
+    frequentAlbums,
+    setFrequentAlbums,
   } = useLibraryStore();
   const { playSong } = usePlayerStore();
   const lastPlaybackSession = usePlayerStore(state => state.lastPlaybackSession);
@@ -78,7 +80,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const { isReady: isAuthReady, token: authToken } = useAuthStore();
   const startupHealth = useStartupStore(state => state.health);
   const [refreshing, setRefreshing] = React.useState(false);
-  const [frequentAlbums, setFrequentAlbums] = useState<Album[]>([]);
   const [artistSpotlightAlbums, setArtistSpotlightAlbums] = useState<Album[]>([]);
   const { currentTheme } = useThemeStore();
   const { getSize } = useIsTablet();
