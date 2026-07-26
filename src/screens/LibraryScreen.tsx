@@ -9,7 +9,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { usePlayerStore, useLibraryStore, useThemeStore, useConfigStore, useDownloadStore, useNetworkStore, useLocalPlaylistStore, useFavoritesStore, useAuthStore, useDialogStore } from '../store';
+import { usePlayerStore, useLibraryStore, useThemeStore, useConfigStore, useDownloadStore, useNetworkStore, useLocalPlaylistStore, useAuthStore, useDialogStore } from '../store';
 import { AlbumArt, AlbumCard, AlbumCardSkeleton, ArtistCard, ArtistCardSkeleton, EmptyStateCard, SongItem, SongItemSkeleton } from '../components';
 import type { Album, Artist, Song } from '../types';
 import { useIsTablet } from '../hooks/useIsTablet';
@@ -73,7 +73,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   } = useLibraryStore();
   const { playSong } = usePlayerStore();
   const { playlists: localPlaylists, loadPlaylists: loadLocalPlaylists, toPlaylist: localToPlaylist } = useLocalPlaylistStore();
-  const { favoriteAlbums, followedArtists, isLoading: favoritesLoading, loadCloudFavorites } = useFavoritesStore();
+
 
   const {
     downloadedSongs,
@@ -100,30 +100,29 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   }, [isLocalMode, appMode]);
 
   useEffect(() => {
-    if (activeTab === 'favorites' && appMode !== 'tidal') {
+    if (activeTab === 'favorites') {
       setActiveTab(isOffline ? 'downloads' : 'albums');
     }
   }, [appMode, activeTab, isOffline]);
 
   // Read local directory when in local mode
   useEffect(() => {
-    if (appMode === 'local' || (appMode === 'tidal' && isOffline)) {
+    if (appMode === 'local') {
       loadLocalPlaylists();
-      if (appMode === 'local' && localLibraryPath) {
+      if (localLibraryPath) {
         scanLocalLibrary();
       }
     }
-  }, [appMode, localLibraryPath, isOffline]);
+  }, [appMode, localLibraryPath]);
 
   const numColumns = getColumns(2, 4);
   const cardSize = getSize(160, 180);
 
   useEffect(() => {
-    const tidalReady = appMode !== 'tidal' || (isAuthReady && !!authToken);
-    if (isConfigured && tidalReady && !isLocalMode && (appMode === 'cloud' || appMode === 'tidal')) {
+    if (isConfigured && !isLocalMode && appMode === 'cloud') {
       loadData();
     }
-  }, [isConfigured, activeTab, isLocalMode, appMode, isAuthReady, authToken]);
+  }, [isConfigured, activeTab, isLocalMode, appMode]);
 
   const loadData = async () => {
     if (appMode === 'local') {
@@ -150,7 +149,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
         // Downloads are already in the store, no fetch needed
         break;
       case 'favorites':
-        await loadCloudFavorites();
+        // Cloud favorites removed (Tidal feature)
         break;
     }
   };
@@ -158,8 +157,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   const loadAllSongs = async () => {
     setIsLoadingSongs(true);
     try {
-      const cap = appMode === 'tidal' ? 6 : 10;
-      const albumIds = albums.slice(0, cap).map((a) => a.id);
+      const albumIds = albums.slice(0, 10).map((a) => a.id);
       const concurrency = 3;
       const chunks: string[][] = [];
       for (let i = 0; i < albumIds.length; i += concurrency) {
@@ -354,56 +352,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       }
     />
   );
-
-  const renderFavorites = () => {
-    if (isOffline && appMode === 'tidal') {
-      return renderOfflineMessage();
-    }
-    return (
-      <ScrollView
-        contentContainerStyle={[styles.gridContent, { paddingBottom: 100 }]}
-        refreshControl={
-          <RefreshControl refreshing={refreshing || favoritesLoading} onRefresh={onRefresh} tintColor={currentTheme.colors.primary} />
-        }
-      >
-        <Text style={[styles.favoritesSectionTitle, { color: currentTheme.colors.text }]}>Álbumes favoritos</Text>
-        {favoriteAlbums.length === 0 ? (
-          <EmptyStateCard
-            icon="heart-outline"
-            title="Aún no guardas álbumes"
-            description="Pulsa el corazón en cualquier álbum para construir esta sección."
-            compact
-          />
-        ) : (
-          <View style={[styles.favoritesGridRow, { marginBottom: 24 }]}>
-            {favoriteAlbums.map((item) => (
-              <View key={item.id} style={[styles.gridItem, { width: `${Math.floor(100 / numColumns) - 2}%` }]}>
-                <AlbumCard album={item} onPress={handleAlbumPress} size={cardSize} />
-              </View>
-            ))}
-          </View>
-        )}
-
-        <Text style={[styles.favoritesSectionTitle, { color: currentTheme.colors.text }]}>Artistas seguidos</Text>
-        {followedArtists.length === 0 ? (
-          <EmptyStateCard
-            icon="person-add-outline"
-            title="Todavía no sigues artistas"
-            description="Sigue artistas desde su ficha para personalizar mejor tu Home y tus recomendaciones."
-            compact
-          />
-        ) : (
-          <View style={styles.favoritesGridRow}>
-            {followedArtists.map((item) => (
-              <View key={item.id} style={[styles.gridItem, { width: `${Math.floor(100 / numColumns) - 2}%` }]}>
-                <ArtistCard artist={item} onPress={handleArtistPress} size={cardSize} />
-              </View>
-            ))}
-          </View>
-        )}
-      </ScrollView>
-    );
-  };
 
   const renderPlaylists = () => (
     (() => {
@@ -649,7 +597,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
           {renderTabButton('artists', 'Artistas', 'people')}
           {renderTabButton('songs', 'Canciones', 'musical-notes')}
           {renderTabButton('playlists', 'Playlists', 'list')}
-          {appMode === 'tidal' && !isOffline ? renderTabButton('favorites', 'Favoritos', 'heart') : null}
+
           {renderTabButton('downloads', 'Descargas', 'download')}
         </ScrollView>
       </View>
@@ -660,7 +608,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
         {activeTab === 'artists' && renderArtists()}
         {activeTab === 'songs' && ((isOffline && appMode !== 'local') ? renderOfflineMessage() : renderSongs())}
         {activeTab === 'playlists' && ((isOffline && appMode === 'cloud') ? renderOfflineMessage() : renderPlaylists())}
-        {activeTab === 'favorites' && renderFavorites()}
         {activeTab === 'downloads' && renderDownloads()}
       </View>
     </View>

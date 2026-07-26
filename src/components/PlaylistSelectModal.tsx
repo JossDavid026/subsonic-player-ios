@@ -14,7 +14,7 @@ export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visibl
     const { playlists: serverPlaylists, fetchPlaylists, createPlaylist: createServerPlaylist, addSongToPlaylist: addServerSong, addSongsToPlaylist: addServerSongs } = useLibraryStore();
     const { appMode } = useConfigStore();
     const { isOffline } = useNetworkStore();
-    const { isReady: isAuthReady, token: authToken } = useAuthStore();
+
     const {
         playlists: localPlaylists,
         loadPlaylists: loadLocalPlaylists,
@@ -24,7 +24,7 @@ export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visibl
     } = useLocalPlaylistStore();
     const currentTheme = useThemeStore(state => state.currentTheme);
 
-    const isLocalMode = appMode === 'local' || (appMode === 'tidal' && isOffline);
+    const isLocalMode = appMode === 'local';
 
     const [isCreating, setIsCreating] = useState(false);
     const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -33,13 +33,13 @@ export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visibl
         if (visible) {
             if (isLocalMode) {
                 loadLocalPlaylists();
-            } else if (appMode !== 'tidal' || (isAuthReady && !!authToken)) {
+            } else {
                 fetchPlaylists();
             }
             setIsCreating(false);
             setNewPlaylistName('');
         }
-    }, [visible, isLocalMode, appMode, isAuthReady, authToken]);
+    }, [visible, isLocalMode, appMode]);
 
     if (!songs || songs.length === 0) return null;
 

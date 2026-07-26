@@ -11,7 +11,7 @@ import {
 
 import { useIsTablet } from '../hooks/useIsTablet';
 import { Ionicons } from '@expo/vector-icons';
-import { usePlayerStore, useLibraryStore, useConfigStore, useThemeStore, useDownloadStore, useNetworkStore, useFavoritesStore, useListeningStatsStore, useAuthStore, useStartupStore } from '../store';
+import { usePlayerStore, useLibraryStore, useConfigStore, useThemeStore, useDownloadStore, useNetworkStore, useListeningStatsStore, useAuthStore, useStartupStore } from '../store';
 import { AlbumArt, AlbumCard, AlbumCardSkeleton, ArtistCard, AlarmModal, EmptyStateCard, SongItem, SongItemSkeleton } from '../components';
 import type { Album, Artist, Playlist, Song } from '../types';
 import { subsonicApi } from '../api/subsonic';
@@ -54,10 +54,7 @@ interface HomeScreenProps {
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
-  const tidalLoadInFlightRef = React.useRef(false);
-  const tidalBootstrapScheduledRef = React.useRef(false);
-  const tidalBootstrappedRef = React.useRef(false);
-  const pendingForcedRefreshRef = React.useRef(false);
+
   const {
     albums,
     playlists,
@@ -76,8 +73,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const isPlayerPlaying = usePlayerStore(state => state.player.isPlaying);
   const togglePlay = usePlayerStore(state => state.togglePlay);
 
-  const { isConfigured, appMode, setAppMode, localLibraryPath, hasTidalCloudCredentials } = useConfigStore();
-  const { isReady: isAuthReady, token: authToken } = useAuthStore();
+  const { isConfigured, appMode, setAppMode, localLibraryPath } = useConfigStore();
   const startupHealth = useStartupStore(state => state.health);
   const [refreshing, setRefreshing] = React.useState(false);
   const [artistSpotlightAlbums, setArtistSpotlightAlbums] = useState<Album[]>([]);
@@ -86,7 +82,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
   const [showAlarm, setShowAlarm] = useState(false);
   const [currentHour, setCurrentHour] = useState(new Date().getHours());
-  const [tidalPhase, setTidalPhase] = useState<'idle' | 'playlists' | 'favorites' | 'albums' | 'spotlight' | 'done'>('idle');
+
 
   const { isOffline, isCellular, isPoorConnection, networkQuality } = useNetworkStore();
   const {
@@ -114,7 +110,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     if (isOffline) return 'Tu música disponible sin conexión está lista para seguir sonando.';
     if (networkQuality !== 'good') return 'Red variable detectada: priorizando contenido local y carga progresiva.';
     if (appMode === 'local') return 'Tu colección local, descargas y accesos rápidos en un mismo lugar.';
-    if (appMode === 'tidal') return 'Favoritos, artistas seguidos y escucha reciente con una portada más personal.';
     return 'Retoma rápido tu biblioteca, mezcla sesiones y mantén tu música bien ordenada.';
   }, [appMode, isOffline, networkQuality]);
 
@@ -130,7 +125,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     return Object.values(downloadedSongs).map(d => d.song);
   }, [downloadedSongs, appMode, localSongs]);
 
-  const followedArtists = useFavoritesStore((s) => s.followedArtists);
+
   const songPlayCounts = useListeningStatsStore((s) => s.songPlayCounts);
 
   const topSongsForHome = useMemo(
@@ -148,38 +143,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     networkQuality !== 'good' ||
     Boolean(startupHealth?.shouldUseLightStartup);
 
-  const loadArtistSpotlightAlbums = useCallback(async () => {
-    if (appMode !== 'tidal' || !hasTidalCloudCredentials) {
-      setArtistSpotlightAlbums([]);
-      return;
-    }
-    const followed = useFavoritesStore.getState().followedArtists.slice(0, 4);
-    if (followed.length === 0) {
-      setArtistSpotlightAlbums([]);
-      return;
-    }
-    const acc: Album[] = [];
-    const seen = new Set<string>();
-    for (const artist of followed) {
-      try {
-        const { albums } = await subsonicApi.getArtist(artist.id);
-        for (const al of pickRandomSubset(albums || [], 1)) {
-          if (al?.id && !seen.has(al.id)) {
-            seen.add(al.id);
-            acc.push(al);
-          }
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-    const shuffled = [...acc];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
-    setArtistSpotlightAlbums(shuffled.slice(0, 6));
-  }, [appMode, hasTidalCloudCredentials]);
+
 
   const offlinePlaylistsWithSongs = useMemo(() => {
     if (!downloadedPlaylists) return [];
@@ -200,30 +164,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const heroTitle = useMemo(() => {
     if (isOffline) return 'Modo offline listo';
     if (appMode === 'local') return 'Tu biblioteca vive aquí';
-    if (appMode === 'tidal') {
-      if (topSongsForHome.length > 0) return 'Tu mezcla del momento';
-      if (followedArtists.length > 0) return 'Basado en tus artistas';
-      return 'Empieza a personalizar Tidal';
-    }
     return frequentAlbums.length > 0 ? 'Vuelve a lo que más suena' : 'Tu nube está conectada';
-  }, [appMode, isOffline, followedArtists.length, frequentAlbums.length, topSongsForHome.length]);
+  }, [appMode, isOffline, frequentAlbums.length]);
 
   const heroDescription = useMemo(() => {
     if (isOffline) return `${offlineSongs.length} canciones disponibles ahora mismo, incluso sin internet.`;
     if (appMode === 'local') return `${offlineSongs.length} canciones listas desde tu dispositivo y accesos directos a descargas y carpeta local.`;
-    if (appMode === 'tidal') {
-      if (topSongsForHome.length > 0) {
-        return `Arranca con lo que más reproduces y con artistas que ya forman parte de tu escucha habitual.`;
-      }
-      if (followedArtists.length > 0) {
-        return `${followedArtists.length} artistas seguidos listos para servirte una mezcla más cercana a tus gustos.`;
-      }
-      return 'Sigue artistas y marca álbumes para que tu portada deje de ser genérica y se adapte a tus gustos.';
-    }
     return playlists.length > 0
       ? `${playlists.length} playlists, tu biblioteca y Jam en una portada más clara.`
       : 'Conecta tu servidor y organiza mejor tu biblioteca, playlists y sesiones.';
-  }, [appMode, isOffline, offlineSongs.length, followedArtists.length, playlists.length, topSongsForHome.length]);
+  }, [appMode, isOffline, offlineSongs.length, playlists.length]);
 
   const yieldToUI = useCallback(async () => {
     await new Promise<void>((resolve) => {
@@ -251,74 +201,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     }
   }, [appMode, localLibraryPath]);
 
-  const loadTidalInPhases = useCallback(async (force = false) => {
-    if (appMode !== 'tidal' || isOffline) return;
-    if (tidalLoadInFlightRef.current) {
-      if (force) pendingForcedRefreshRef.current = true;
-      return;
-    }
-    if (!force && tidalBootstrappedRef.current) return;
 
-    tidalLoadInFlightRef.current = true;
-    setRefreshing(force);
+
+  const loadFrequentAlbums = useCallback(async () => {
     try {
-      setTidalPhase('playlists');
-      await runWithTimeout(fetchPlaylists(), 8000, 'home_tidal_playlists');
-      await yieldToUI();
-
-      if (hasTidalCloudCredentials) {
-        setTidalPhase('favorites');
-        await runWithTimeout(useFavoritesStore.getState().loadCloudFavorites(), 7000, 'home_tidal_favorites');
-        await yieldToUI();
+      if (appMode === 'cloud') {
+        const frequent = await subsonicApi.getAlbums('frequent', 10);
+        setFrequentAlbums(frequent);
+        return;
       }
-
-      setTidalPhase('albums');
-      if (isConservativeBackgroundLoad && !force) {
-        await runWithTimeout(fetchAlbums(), 10000, 'home_tidal_albums_lite');
-      } else {
-        await runWithTimeout(
-          Promise.allSettled([fetchAlbums(), loadFrequentAlbums()]),
-          10000,
-          'home_tidal_albums'
-        );
-      }
-      await yieldToUI();
-
-      if (hasTidalCloudCredentials && (!isConservativeBackgroundLoad || force)) {
-        setTidalPhase('spotlight');
-        await runWithTimeout(loadArtistSpotlightAlbums(), 9000, 'home_tidal_spotlight');
-      }
-
-      setTidalPhase('done');
-      tidalBootstrappedRef.current = true;
+      setFrequentAlbums(useListeningStatsStore.getState().getTopAlbums(10));
     } catch (error) {
-      console.warn('[Home] Tidal phased load warning:', error);
-      setTidalPhase('done');
-    } finally {
-      tidalLoadInFlightRef.current = false;
-      setRefreshing(false);
-      if (pendingForcedRefreshRef.current) {
-        pendingForcedRefreshRef.current = false;
-        setTimeout(() => {
-          loadTidalInPhases(true).catch(() => { });
-        }, 120);
-      }
+      console.error('Error loading frequent albums:', error);
+      setFrequentAlbums(useListeningStatsStore.getState().getTopAlbums(10));
     }
-  }, [appMode, isOffline, hasTidalCloudCredentials, isConservativeBackgroundLoad, fetchPlaylists, fetchAlbums, loadFrequentAlbums, loadArtistSpotlightAlbums, yieldToUI, runWithTimeout]);
-
-  useEffect(() => {
-    const tidalReady = appMode === 'tidal' && isConfigured && !isOffline && isAuthReady && (!!authToken || hasTidalCloudCredentials);
-    if (!tidalReady) return;
-    if (tidalBootstrapScheduledRef.current || tidalBootstrappedRef.current) return;
-    tidalBootstrapScheduledRef.current = true;
-    InteractionManager.runAfterInteractions(() => {
-      setTimeout(() => {
-        loadTidalInPhases(false).finally(() => {
-          tidalBootstrapScheduledRef.current = false;
-        });
-      }, 900);
-    });
-  }, [appMode, isConfigured, isOffline, isAuthReady, authToken, hasTidalCloudCredentials, loadTidalInPhases]);
+  }, [appMode, setFrequentAlbums]);
 
   const loadData = useCallback(async (force = false) => {
     await runWithTimeout(fetchPlaylists(), 7000, 'home_cloud_playlists');
@@ -337,38 +234,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   }, [fetchPlaylists, fetchAlbums, isConservativeBackgroundLoad, loadFrequentAlbums, runWithTimeout, yieldToUI]);
 
   useEffect(() => {
-    const tidalReady = appMode !== 'tidal' || (isAuthReady && (!!authToken || hasTidalCloudCredentials));
-    if (!isConfigured || !tidalReady || isOffline) return;
+    if (!isConfigured || isOffline) return;
 
     if (appMode === 'cloud') {
       loadData(false).catch(() => { });
     }
-  }, [isConfigured, isOffline, appMode, isAuthReady, authToken, hasTidalCloudCredentials, loadData]);
-
-  async function loadFrequentAlbums() {
-    try {
-      if (appMode === 'cloud') {
-        const frequent = await subsonicApi.getAlbums('frequent', 10);
-        setFrequentAlbums(frequent);
-        return;
-      }
-      setFrequentAlbums(useListeningStatsStore.getState().getTopAlbums(10));
-    } catch (error) {
-      console.error('Error loading frequent albums:', error);
-      setFrequentAlbums(useListeningStatsStore.getState().getTopAlbums(10));
-    }
-  }
+  }, [isConfigured, isOffline, appMode, loadData]);
 
   const onRefresh = useCallback(async () => {
     if (isOffline) return;
-    if (appMode === 'tidal') {
-      await loadTidalInPhases(true);
-      return;
-    }
     setRefreshing(true);
     await loadData(true);
     setRefreshing(false);
-  }, [isOffline, appMode, loadTidalInPhases, loadData]);
+  }, [isOffline, appMode, loadData]);
 
   const handleAlbumPress = (album: Album) => {
     navigation?.navigate('AlbumDetail', { albumId: album.id, albumName: album.name });
@@ -388,24 +266,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       const shuffled = [...offlineSongs].sort(() => Math.random() - 0.5);
       playSong(shuffled[0], shuffled);
       return;
-    }
-    if (appMode === 'tidal') {
-      if (topSongsForHome.length > 0) {
-        playSong(topSongsForHome[0], topSongsForHome);
-        return;
-      }
-      if (artistSpotlightAlbums.length > 0) {
-        try {
-          const album = artistSpotlightAlbums[Math.floor(Math.random() * artistSpotlightAlbums.length)];
-          const details = await subsonicApi.getAlbum(album.id);
-          if (details.songs.length > 0) {
-            playSong(details.songs[0], details.songs);
-            return;
-          }
-        } catch {
-          // fall through to generic mix
-        }
-      }
     }
     const songs = await subsonicApi.getRandomSongs(20);
     if (songs.length > 0) {
@@ -817,9 +677,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       <View style={[styles.heroCard, { backgroundColor: currentTheme.colors.surface }]}>
         <View style={styles.heroTopRow}>
           <View style={[styles.heroBadge, { backgroundColor: currentTheme.colors.background }]}>
-            <Ionicons name={appMode === 'tidal' ? 'sparkles-outline' : 'cloud-done-outline'} size={14} color={currentTheme.colors.primary} />
+            <Ionicons name="cloud-done-outline" size={14} color={currentTheme.colors.primary} />
             <Text style={[styles.heroBadgeText, { color: currentTheme.colors.textSecondary }]}>
-              {appMode === 'tidal' ? 'Basado en tu escucha' : 'Servidor activo'}
+              Servidor activo
             </Text>
           </View>
         </View>
@@ -835,9 +695,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             <Text style={[styles.heroStatLabel, { color: currentTheme.colors.textSecondary }]}>tu historial</Text>
           </View>
           <View style={[styles.heroStatChip, { backgroundColor: currentTheme.colors.background }]}>
-            <Text style={[styles.heroStatValue, { color: currentTheme.colors.text }]}>{appMode === 'tidal' ? followedArtists.length : frequentAlbums.length}</Text>
+            <Text style={[styles.heroStatValue, { color: currentTheme.colors.text }]}>{frequentAlbums.length}</Text>
             <Text style={[styles.heroStatLabel, { color: currentTheme.colors.textSecondary }]}>
-              {appMode === 'tidal' ? 'siguiendo' : 'destacados'}
+              destacados
             </Text>
           </View>
         </View>
@@ -845,7 +705,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           <TouchableOpacity style={[styles.heroPrimaryButton, { backgroundColor: currentTheme.colors.primary }]} onPress={handleQuickPlay}>
             <Ionicons name="play" size={16} color={currentTheme.colors.black} />
             <Text style={[styles.heroPrimaryButtonText, { color: currentTheme.colors.black }]}>
-              {appMode === 'tidal' ? 'Tu mezcla' : 'Reproducir'}
+              Reproducir
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -855,30 +715,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             <Ionicons name="library-outline" size={16} color={currentTheme.colors.text} />
             <Text style={[styles.heroSecondaryButtonText, { color: currentTheme.colors.text }]}>Ir a biblioteca</Text>
           </TouchableOpacity>
-          {appMode === 'tidal' && albums.length === 0 && playlists.length === 0 && !refreshing ? (
-            <TouchableOpacity
-              style={[styles.heroSecondaryButton, { borderColor: currentTheme.colors.primary + '66', backgroundColor: currentTheme.colors.background }]}
-              onPress={onRefresh}
-            >
-              <Ionicons name="cloud-download-outline" size={16} color={currentTheme.colors.primary} />
-              <Text style={[styles.heroSecondaryButtonText, { color: currentTheme.colors.primary }]}>Cargar contenido</Text>
-            </TouchableOpacity>
-          ) : null}
         </View>
-        {appMode === 'tidal' && tidalPhase !== 'idle' && tidalPhase !== 'done' ? (
-          <View style={[styles.tidalPhasePill, { backgroundColor: currentTheme.colors.background }]}>
-            <Ionicons name="sync-outline" size={14} color={currentTheme.colors.primary} />
-            <Text style={[styles.tidalPhaseText, { color: currentTheme.colors.textSecondary }]}>
-              {tidalPhase === 'playlists'
-                ? 'Cargando playlists...'
-                : tidalPhase === 'favorites'
-                  ? 'Cargando artistas seguidos...'
-                  : tidalPhase === 'albums'
-                    ? 'Cargando álbumes...'
-                    : 'Afinando portada...'}
-            </Text>
-          </View>
-        ) : null}
       </View>
 
       {(networkQuality !== 'good' || isCellular) && (
@@ -931,10 +768,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             </View>
             <View style={styles.quickActionCopy}>
               <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>
-                {appMode === 'tidal' ? 'Tu mezcla' : 'Aleatorio'}
+                Aleatorio
               </Text>
               <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>
-                {appMode === 'tidal' ? 'Prioriza lo que sí escuchas' : 'Inicia sin pensar'}
+                Inicia sin pensar
               </Text>
             </View>
           </TouchableOpacity>
@@ -1005,7 +842,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.horizontalList}
           >
-            {playlists.slice(0, appMode === 'tidal' ? 6 : 8).map((playlist, index) => (
+            {playlists.slice(0, 8).map((playlist, index) => (
               (() => {
                 const cover = resolvePlaylistCoverUri(
                   playlist.id,
@@ -1041,33 +878,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         </View>
       )}
 
-      {appMode === 'tidal' && followedArtists.length > 0 && (
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <View>
-              <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Tu actividad</Text>
-              <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Artistas que sigues</Text>
-            </View>
-            <TouchableOpacity onPress={() => navigation?.navigate('Library', { tab: 'favorites' })}>
-              <Text style={[styles.seeAll, { color: currentTheme.colors.textSecondary }]}>Ver favoritos</Text>
-            </TouchableOpacity>
-          </View>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.horizontalList}
-          >
-            {followedArtists.slice(0, 8).map((artist, index) => (
-              <ArtistCard
-                key={`home-follow-${artist.id}-${index}`}
-                artist={artist}
-                onPress={handleArtistPress}
-                size={artistCardSize}
-              />
-            ))}
-          </ScrollView>
-        </View>
-      )}
+
 
       {topSongsForHome.length > 0 && (
         <View style={styles.section}>
@@ -1080,7 +891,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               {topSongsForHome.length} en tu histórico
             </Text>
           </View>
-          {topSongsForHome.slice(0, appMode === 'tidal' ? 6 : 8).map((song, index) => (
+          {topSongsForHome.slice(0, 8).map((song, index) => (
             <SongItem
               key={`home-top-${song.id}-${index}`}
               song={song}
@@ -1106,30 +917,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         </View>
       )}
 
-      {appMode === 'tidal' && artistSpotlightAlbums.length > 0 && (
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <View>
-              <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Descubrimiento</Text>
-              <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Álbumes de tus artistas</Text>
-            </View>
-          </View>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.horizontalList}
-          >
-            {artistSpotlightAlbums.slice(0, 6).map((album, index) => (
-              <AlbumCard
-                key={`home-spotlight-${album.id}-${index}`}
-                album={album}
-                onPress={handleAlbumPress}
-                size={albumCardSize}
-              />
-            ))}
-          </ScrollView>
-        </View>
-      )}
+
 
       {/* Recent Albums */}
       <View style={styles.section}>
@@ -1155,7 +943,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               ))}
             </>
           ) : albums.length > 0 ? (
-            albums.slice(0, appMode === 'tidal' ? 6 : 10).map((album, index) => (
+            albums.slice(0, 10).map((album, index) => (
               <AlbumCard
                 key={`${album.id}-${index}`}
                 album={album}
@@ -1176,7 +964,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         </ScrollView>
       </View>
 
-      {/* Most Played Albums (servidor en cloud; histórico local en Tidal) */}
+      {/* Most Played Albums (servidor en cloud) */}
       {
         frequentAlbums.length > 0 && (
           <View style={styles.section}>
@@ -1184,7 +972,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               <View>
                 <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Descubrimiento</Text>
                 <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>
-                  {appMode === 'cloud' ? 'Más reproducidos' : 'Álbumes que más escuchas'}
+                  Más reproducidos
                 </Text>
               </View>
             </View>
@@ -1194,7 +982,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.horizontalList}
             >
-              {frequentAlbums.slice(0, appMode === 'tidal' ? 6 : 10).map((album, index) => (
+              {frequentAlbums.slice(0, 10).map((album, index) => (
                 <AlbumCard
                   key={`freq-${album.id}-${index}`}
                   album={album}
@@ -1369,20 +1157,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
-  tidalPhasePill: {
-    marginTop: 14,
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  tidalPhaseText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
+
   continueCard: {
     marginHorizontal: 20,
     marginBottom: 22,

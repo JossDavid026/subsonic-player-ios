@@ -317,8 +317,7 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
     const { currentTheme } = useThemeStore();
     const { alarms, addAlarm, updateAlarm, deleteAlarm, toggleAlarm } = useAlarmStore();
     const { playlists, fetchPlaylists } = useLibraryStore();
-    const { appMode, hasTidalCloudCredentials } = useConfigStore();
-    const { isReady: isAuthReady, token: authToken } = useAuthStore();
+    const { appMode } = useConfigStore();
     const localPlaylists = useLocalPlaylistStore(state => state.playlists);
     const loadLocalPlaylists = useLocalPlaylistStore(state => state.loadPlaylists);
     const customPlaylistImages = useLibraryStore(state => state.customPlaylistImages);
@@ -397,12 +396,12 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
         if (visible && !wasVisibleRef.current) {
             if (appMode === 'local') {
                 loadLocalPlaylists();
-            } else if (appMode !== 'tidal' || (isAuthReady && (!!authToken || hasTidalCloudCredentials))) {
+            } else {
                 fetchPlaylists();
             }
         }
         wasVisibleRef.current = visible;
-    }, [visible, appMode, isAuthReady, authToken, hasTidalCloudCredentials, fetchPlaylists, loadLocalPlaylists]);
+    }, [visible, appMode, fetchPlaylists, loadLocalPlaylists]);
 
     // Track last draft for create form - update ref when form changes
     useEffect(() => {
@@ -550,7 +549,6 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
 
     const getModeLabel = () => {
         if (selectedMode === 'all_random') {
-            if (appMode === 'tidal') return 'Tu mezcla personal';
             if (appMode === 'local') return 'Tu música local';
             return 'Toda la música (Aleatorio)';
         }
@@ -779,12 +777,10 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                                         </View>
                                         <View style={styles.musicOptionInfo}>
                                             <Text style={[styles.musicOptionTitle, { color: colors.text }]}>
-                                                {appMode === 'tidal' ? 'Tu mezcla' : 'Aleatorio'}
+                                                Aleatorio
                                             </Text>
                                             <Text style={[styles.musicOptionSub, { color: colors.textSecondary }]}>
-                                                {appMode === 'tidal'
-                                                    ? 'Prioriza lo que ya escuchas'
-                                                    : appMode === 'local'
+                                                {appMode === 'local'
                                                         ? 'Tu biblioteca del dispositivo'
                                                         : 'Toda tu música'}
                                             </Text>

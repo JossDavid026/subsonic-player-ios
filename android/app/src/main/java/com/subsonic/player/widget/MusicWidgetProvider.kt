@@ -3,11 +3,15 @@ package com.subsonic.player.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.media.AudioManager
-import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
 import android.widget.RemoteViews
@@ -17,131 +21,219 @@ import java.io.File
 class MusicWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        val prefs = context.getSharedPreferences("WidgetPrefs", Context.MODE_PRIVATE)
-        val title = prefs.getString("title", "Subsonic Player") ?: "Subsonic Player"
-        val artist = prefs.getString("artist", "Elige una pista...") ?: "Elige una pista..."
-        val isPlaying = prefs.getBoolean("isPlaying", false)
-        val coverArtPath = prefs.getString("coverArtPath", null)
-        val primaryColor = prefs.getString("primaryColor", "#1DB954") ?: "#1DB954"
-
         for (appWidgetId in appWidgetIds) {
-            updateAppWidget(context, appWidgetManager, appWidgetId, title, artist, isPlaying, coverArtPath, primaryColor)
+            renderWidget(context, appWidgetManager, appWidgetId)
         }
+    }
+
+    /** Al redimensionar hay que rehacer el fondo: se genera al tamaño real del widget. */
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        renderWidget(context, appWidgetManager, appWidgetId)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val action = intent.action
-        if (action == "ACTION_WIDGET_PLAY_PAUSE" || action == "ACTION_WIDGET_NEXT" || action == "ACTION_WIDGET_PREV") {
+        if (action == ACTION_PLAY_PAUSE || action == ACTION_NEXT || action == ACTION_PREV) {
             try {
                 val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                var keyCode = -1
-                when (action) {
-                    "ACTION_WIDGET_PLAY_PAUSE" -> keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                    "ACTION_WIDGET_NEXT" -> keyCode = KeyEvent.KEYCODE_MEDIA_NEXT
-                    "ACTION_WIDGET_PREV" -> keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                val keyCode = when (action) {
+                    ACTION_PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                    ACTION_NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+                    else -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
                 }
-
-                if (keyCode != -1) {
-                    Log.i("WidgetModule", "Widget dispachando evento de media: \$keyCode")
-                    audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-                    audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
-                }
+                audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
             } catch (e: Exception) {
-                Log.e("WidgetModule", "Error dispatching media event", e)
+                Log.e(TAG, "Error dispatching media event", e)
             }
         }
     }
 
     companion object {
-        fun updateAppWidget(
-            context: Context,
-            appWidgetManager: AppWidgetManager,
-            appWidgetId: Int,
-            title: String,
-            artist: String,
-            isPlaying: Boolean,
-            coverArtPath: String?,
-            primaryColor: String
-        ) {
-            val layoutId = selectLayoutResource(context, appWidgetId)
+        private const val TAG = "MusicWidget"
+
+        const val ACTION_PLAY_PAUSE = "ACTION_WIDGET_PLAY_PAUSE"
+        const val ACTION_NEXT = "ACTION_WIDGET_NEXT"
+        const val ACTION_PREV = "ACTION_WIDGET_PREV"
+
+        const val PREFS = "WidgetPrefs"
+
+        /** Tamaño por defecto en dp cuando el launcher todavía no ha reportado el suyo. */
+        private const val FALLBACK_WIDTH_DP = 300
+        private const val FALLBACK_HEIGHT_DP = 110
+
+        /** Refresca todas las instancias del widget. */
+        fun refreshAll(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, MusicWidgetProvider::class.java))
+            for (id in ids) renderWidget(context, manager, id)
+        }
+
+        fun renderWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val title = prefs.getString("title", null) ?: "Subsonic Player"
+            val artist = prefs.getString("artist", null) ?: "Elige una pista…"
+            val isPlaying = prefs.getBoolean("isPlaying", false)
+            val coverPath = prefs.getString("coverSourcePath", null)
+            val style = prefs.getString("style", null)
+
+            val layoutId = layoutFor(style, appWidgetId)
             val views = RemoteViews(context.packageName, layoutId)
 
             views.setTextViewText(R.id.widget_title, title)
             views.setTextViewText(R.id.widget_artist, artist)
+            views.setImageViewResource(
+                R.id.widget_btn_play,
+                if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
+            )
 
-            if (isPlaying) {
-                views.setImageViewResource(R.id.widget_btn_play, android.R.drawable.ic_media_pause)
-            } else {
-                views.setImageViewResource(R.id.widget_btn_play, android.R.drawable.ic_media_play)
-            }
+            applyArtwork(context, appWidgetManager, appWidgetId, views, layoutId, coverPath)
+            applyAccent(context, views, prefs.getString("primaryColor", null))
 
-            try {
-                val color = android.graphics.Color.parseColor(primaryColor)
-                // Apply accent only on elements that exist across layouts
-                views.setInt(R.id.widget_container, "setBackgroundColor", android.graphics.Color.TRANSPARENT)
-            } catch (e: Exception) { }
+            views.setOnClickPendingIntent(R.id.widget_btn_play, controlIntent(context, ACTION_PLAY_PAUSE))
+            views.setOnClickPendingIntent(R.id.widget_btn_next, controlIntent(context, ACTION_NEXT))
+            views.setOnClickPendingIntent(R.id.widget_btn_prev, controlIntent(context, ACTION_PREV))
 
-            if (coverArtPath != null) {
-                try {
-                    val path = if (coverArtPath.startsWith("file://")) Uri.parse(coverArtPath).path else coverArtPath
-                    if (path != null && File(path).exists()) {
-                        val bitmap = BitmapFactory.decodeFile(path)
-                        if (bitmap != null) {
-                            views.setImageViewBitmap(R.id.widget_cover, bitmap)
-                        } else {
-                            views.setImageViewResource(R.id.widget_cover, android.R.drawable.ic_menu_gallery)
-                        }
-                    } else {
-                        views.setImageViewResource(R.id.widget_cover, android.R.drawable.ic_menu_gallery)
-                    }
-                } catch (e: Exception) {
-                    views.setImageViewResource(R.id.widget_cover, android.R.drawable.ic_menu_gallery)
-                }
-            } else {
-                views.setImageViewResource(R.id.widget_cover, android.R.drawable.ic_menu_gallery)
-            }
-
-            // Click Handlers (Pending Intent needs to be explicitly targeting this receiver)
-            views.setOnClickPendingIntent(R.id.widget_btn_play, getPendingIntent(context, "ACTION_WIDGET_PLAY_PAUSE"))
-            views.setOnClickPendingIntent(R.id.widget_btn_next, getPendingIntent(context, "ACTION_WIDGET_NEXT"))
-            views.setOnClickPendingIntent(R.id.widget_btn_prev, getPendingIntent(context, "ACTION_WIDGET_PREV"))
-
-            // Launch app when tapping background/text
-            val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-            if (launchIntent != null) {
-                val pendingLaunch = PendingIntent.getActivity(context, 0, launchIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                views.setOnClickPendingIntent(R.id.widget_container, pendingLaunch)
+            context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launchIntent ->
+                views.setOnClickPendingIntent(
+                    R.id.widget_container,
+                    PendingIntent.getActivity(
+                        context, 0, launchIntent,
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                )
             }
 
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }
 
-        private fun selectLayoutResource(context: Context, appWidgetId: Int): Int {
-            val prefs = context.getSharedPreferences("WidgetPrefs", Context.MODE_PRIVATE)
-            val stylePref = prefs.getString("style", null)
+        /**
+         * Pinta la carátula: fondo a sangre para todos los estilos y miniatura
+         * (circular o cuadrada) donde el layout la tenga.
+         *
+         * Si no hay portada no se toca ningún color: los del XML los resuelve el
+         * launcher con el tema del sistema, que es el que manda en la pantalla de
+         * inicio. Sólo cuando hay imagen imponemos blanco, porque entonces el
+         * fondo lo controlamos nosotros.
+         */
+        private fun applyArtwork(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetId: Int,
+            views: RemoteViews,
+            layoutId: Int,
+            coverPath: String?
+        ) {
+            val source = coverPath
+                ?.takeIf { File(it).exists() }
+                ?.let { runCatching { WidgetArtwork.decodeScaled(it) }.getOrNull() }
 
-            return when (stylePref) {
-                "style_a" -> R.layout.widget_music_style_a
-                "style_b" -> R.layout.widget_music_style_b
-                "style_c" -> R.layout.widget_music_style_c
-                "style_d" -> R.layout.widget_music_style_d
-                else -> when (appWidgetId % 4) {
-                    0 -> R.layout.widget_music_style_a
-                    1 -> R.layout.widget_music_style_b
-                    2 -> R.layout.widget_music_style_c
-                    else -> R.layout.widget_music_style_d
-                }
+            if (source == null) {
+                views.setViewVisibility(R.id.widget_backdrop, android.view.View.GONE)
+                return
+            }
+
+            val density = context.resources.displayMetrics.density
+            val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
+            val widthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+                .takeIf { it > 0 } ?: FALLBACK_WIDTH_DP
+            val heightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+                .takeIf { it > 0 } ?: FALLBACK_HEIGHT_DP
+
+            val cornerPx = cornerRadiusPx(context, layoutId)
+            // El estilo B enseña la portada casi limpia; el resto la usa sólo como
+            // textura de fondo y admite (agradece) mucho más desenfoque.
+            val fullBleed = layoutId == R.layout.widget_music_style_b
+            val backdrop = WidgetArtwork.backdrop(
+                src = source,
+                widthPx = (widthDp * density).toInt(),
+                heightPx = (heightDp * density).toInt(),
+                cornerPx = cornerPx,
+                blurDivisor = if (fullBleed) 3 else 8,
+                dimColor = if (fullBleed) 0x40000000 else 0x73000000,
+                gradientColor = if (fullBleed) 0xCC000000.toInt() else 0x66000000
+            )
+            views.setViewVisibility(R.id.widget_backdrop, android.view.View.VISIBLE)
+            views.setImageViewBitmap(R.id.widget_backdrop, backdrop)
+
+            val thumb: Bitmap? = when (layoutId) {
+                R.layout.widget_music_style_a -> WidgetArtwork.circle(source, (78 * density).toInt())
+                R.layout.widget_music_style_c ->
+                    WidgetArtwork.roundedSquare(source, (64 * density).toInt(), 14 * density)
+                R.layout.widget_music_style_d ->
+                    WidgetArtwork.roundedSquare(source, (46 * density).toInt(), 12 * density)
+                else -> null
+            }
+            if (thumb != null) views.setImageViewBitmap(R.id.widget_cover, thumb)
+
+            // Sobre la imagen el texto va en blanco y los controles llevan chip
+            // oscuro: es lo único que se lee igual de bien sobre cualquier portada.
+            views.setTextColor(R.id.widget_title, Color.WHITE)
+            views.setTextColor(R.id.widget_artist, 0xE0FFFFFF.toInt())
+            for (id in intArrayOf(R.id.widget_btn_prev, R.id.widget_btn_next)) {
+                views.setInt(id, "setBackgroundResource", R.drawable.widget_chip_on_art)
+                views.setInt(id, "setColorFilter", Color.WHITE)
+            }
+
+            source.recycle()
+        }
+
+        /** Tiñe el botón principal con el acento del tema de la app. */
+        private fun applyAccent(context: Context, views: RemoteViews, primaryColor: String?) {
+            val accent = primaryColor
+                ?.let { runCatching { Color.parseColor(it) }.getOrNull() }
+                ?: return
+
+            views.setInt(R.id.widget_btn_play, "setColorFilter", WidgetArtwork.contrastingColor(accent))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Antes de API 31 RemoteViews no sabe tintar un fondo: se queda con
+                // el color estático del drawable, que ya es un acento válido.
+                views.setColorStateList(
+                    R.id.widget_btn_play,
+                    "setBackgroundTintList",
+                    ColorStateList.valueOf(accent)
+                )
             }
         }
 
-        private fun getPendingIntent(context: Context, action: String): PendingIntent {
-            val intent = Intent(context, MusicWidgetProvider::class.java)
-            intent.action = action
+        private fun cornerRadiusPx(context: Context, layoutId: Int): Float {
+            val density = context.resources.displayMetrics.density
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Radio con el que el sistema recorta el widget: cualquier otro
+                // deja un borde de imagen asomando fuera de la esquina.
+                val systemRadius = runCatching {
+                    context.resources.getDimensionPixelSize(android.R.dimen.system_app_widget_background_radius)
+                }.getOrNull()
+                if (systemRadius != null && systemRadius > 0) return systemRadius.toFloat()
+            }
+            return if (layoutId == R.layout.widget_music_style_d) 28 * density else 20 * density
+        }
+
+        private fun layoutFor(style: String?, appWidgetId: Int): Int = when (style) {
+            "style_a" -> R.layout.widget_music_style_a
+            "style_b" -> R.layout.widget_music_style_b
+            "style_c" -> R.layout.widget_music_style_c
+            "style_d" -> R.layout.widget_music_style_d
+            else -> when (appWidgetId % 4) {
+                0 -> R.layout.widget_music_style_a
+                1 -> R.layout.widget_music_style_b
+                2 -> R.layout.widget_music_style_c
+                else -> R.layout.widget_music_style_d
+            }
+        }
+
+        private fun controlIntent(context: Context, action: String): PendingIntent {
+            val intent = Intent(context, MusicWidgetProvider::class.java).setAction(action)
             return PendingIntent.getBroadcast(
-                context, 
-                action.hashCode(), 
-                intent, 
+                context,
+                action.hashCode(),
+                intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
         }

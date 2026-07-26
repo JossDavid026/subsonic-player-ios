@@ -6,6 +6,10 @@ import { createServer } from 'node:http';
 import { Pool } from 'pg';
 import { WebSocketServer } from 'ws';
 
+import { getClientIp } from './security/clientIp.js';
+import { asyncRoutes, isUuid, securityHeaders } from './security/httpGuards.js';
+import { WINDOWS, consume, rateLimiter, reset as resetBucket } from './security/rateLimit.js';
+
 const PORT = Number(process.env.PORT || 3000);
 const DATABASE_URL = process.env.DATABASE_URL;
 const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
@@ -17,13 +21,50 @@ if (!DATABASE_URL) {
   throw new Error('DATABASE_URL is required');
 }
 
+// Última red de seguridad. `asyncRoutes` ya encamina los rechazos de las rutas
+// hacia el manejador de errores, pero un fallo en un temporizador, en el pool o
+// en un WebSocket sigue pudiendo escaparse, y el comportamiento por defecto de
+// Node es terminar el proceso. Para un servicio expuesto a internet, registrar
+// y seguir vivo es preferible a caerse ante una petición malformada.
+process.on('unhandledRejection', (reason) => {
+  console.error('[PlaylistAPI] unhandled rejection (proceso continúa):', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[PlaylistAPI] uncaught exception (proceso continúa):', err);
+});
+
 const pool = new Pool({
   connectionString: DATABASE_URL,
+  // Sin cota, una ráfaga de peticiones abre conexiones hasta agotar
+  // max_connections de Postgres y deja fuera a todo lo demás del servidor.
+  max: Number(process.env.PG_POOL_MAX || 10),
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 10_000,
+});
+// El pool emite 'error' en conexiones ociosas que el servidor corta; sin oyente
+// eso es una excepción no capturada.
+pool.on('error', (err) => {
+  console.error('[PlaylistAPI] error en conexión ociosa de Postgres:', err.message);
 });
 
 const app = express();
+asyncRoutes(app);
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(cors({ origin: CORS_ORIGIN === '*' ? true : CORS_ORIGIN }));
+app.use(securityHeaders);
+
+// `origin: true` refleja cualquier Origin. Se mantiene sólo si se pide
+// explícitamente con '*'; lo normal es listar los dominios propios. Nunca se
+// habilita `credentials`: la API se autentica con Bearer, no con cookies, así
+// que ningún navegador debe poder adjuntar credenciales de forma automática.
+const corsOrigins = CORS_ORIGIN === '*'
+  ? true
+  : CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean);
+if (corsOrigins === true) {
+  console.warn('[PlaylistAPI] CORS_ORIGIN=* — cualquier web puede llamar a la API desde un navegador.');
+}
+app.use(cors({ origin: corsOrigins, credentials: false }));
+
 app.use(express.json({ limit: '2mb' }));
 const COVER_MAX_BYTES = 25 * 1024 * 1024; // 25 MB per cover
 const uploadPlaylistCover = multer({
@@ -48,34 +89,19 @@ function handlePlaylistCoverUpload(req, res, next) {
   });
 }
 
-const LOGIN_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
-const LOGIN_MAX_ATTEMPTS_PER_WINDOW = 10;
 const ACCOUNT_LOCK_THRESHOLD = 5;
 const ACCOUNT_LOCK_MINUTES = 15;
-const loginIpBuckets = new Map();
 
-function getClientIp(req) {
-  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  if (xff) return xff;
-  return String(req.ip || req.socket?.remoteAddress || 'unknown');
+// El contador vive ahora en `security/rateLimit.js`. `getClientIp` ya no lee
+// X-Forwarded-For crudo, así que la clave ya no es falsificable por el cliente
+// (ver el comentario en security/clientIp.js: con la versión anterior, además
+// de saltarse el límite, se podía bloquear la cuenta de cualquiera).
+function isRateLimited(req, subject) {
+  return consume(`${getClientIp(req)}|${subject}`, WINDOWS.AUTH);
 }
 
-function isRateLimited(req, email) {
-  const now = Date.now();
-  const key = `${getClientIp(req)}|${email}`;
-  const existing = loginIpBuckets.get(key);
-  if (!existing || now > existing.resetAt) {
-    loginIpBuckets.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
-    return false;
-  }
-  existing.count += 1;
-  if (existing.count > LOGIN_MAX_ATTEMPTS_PER_WINDOW) return true;
-  return false;
-}
-
-function resetRateLimitBucket(req, email) {
-  const key = `${getClientIp(req)}|${email}`;
-  loginIpBuckets.delete(key);
+function resetRateLimitBucket(req, subject) {
+  resetBucket(`${getClientIp(req)}|${subject}`);
 }
 
 function nowIso() {
@@ -248,6 +274,50 @@ async function ensureSchema() {
     CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id);
   `);
 
+  // Las sesiones pasan a ser revocables por dispositivo: la TV tiene sesión
+  // propia, así que el usuario debe poder verla y matarla sin cambiar la
+  // contraseña.
+  await pool.query(`
+    ALTER TABLE user_sessions
+      ADD COLUMN IF NOT EXISTS device_name TEXT;
+  `);
+  await pool.query(`
+    ALTER TABLE user_sessions
+      ADD COLUMN IF NOT EXISTS device_kind TEXT NOT NULL DEFAULT 'app';
+  `);
+  await pool.query(`
+    ALTER TABLE user_sessions
+      ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
+  `);
+  await pool.query(`
+    ALTER TABLE user_sessions
+      ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
+  `);
+
+  // Emparejamiento por device code (forma de RFC 8628). La TV nunca ve la
+  // contraseña de la cuenta y el teléfono ya no manda las credenciales del
+  // servidor por la red local: la TV guarda un device_code que ella generó, el
+  // usuario aprueba el user_code corto desde un teléfono autenticado, y la TV
+  // lo canjea por una sesión propia y revocable sobre TLS.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS tv_pairing_requests (
+      id UUID PRIMARY KEY,
+      user_code TEXT NOT NULL UNIQUE,
+      device_code_hash TEXT NOT NULL UNIQUE,
+      device_name TEXT NOT NULL,
+      approved_user_id UUID NULL REFERENCES app_users(id) ON DELETE CASCADE,
+      approved_at TIMESTAMPTZ NULL,
+      denied_at TIMESTAMPTZ NULL,
+      redeemed_at TIMESTAMPTZ NULL,
+      poll_count INTEGER NOT NULL DEFAULT 0,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_tv_pairing_expires ON tv_pairing_requests(expires_at);
+  `);
+
   await pool.query(`
     CREATE TABLE IF NOT EXISTS user_navidrome_credentials (
       user_id UUID PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
@@ -345,10 +415,84 @@ async function ensureSchema() {
   await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_uaf_artist_owner ON user_artist_follows(owner_key);
   `);
+
+  /* DEVICES_SCHEMA_v1 */
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS devices (
+      id UUID PRIMARY KEY,
+      user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+      device_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      capabilities JSONB NOT NULL DEFAULT '{}'::jsonb,
+      last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      is_active BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (user_id, device_id)
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_devices_user ON devices(user_id);`);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS device_states (
+      device_pk UUID PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+      current_song_json JSONB NULL,
+      position_ms BIGINT NULL,
+      is_playing BOOLEAN NOT NULL DEFAULT FALSE,
+      queue_revision BIGINT NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS device_commands (
+      id UUID PRIMARY KEY,
+      user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+      target_device_pk UUID NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+      source_device_pk UUID NULL REFERENCES devices(id) ON DELETE SET NULL,
+      command TEXT NOT NULL,
+      payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      consumed_at TIMESTAMPTZ NULL
+    );
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_device_commands_target_unconsumed
+      ON device_commands(target_device_pk, created_at)
+      WHERE consumed_at IS NULL;
+  `);
+
 }
 
 function validateOwnerKey(value) {
   return typeof value === 'string' && value.trim().length >= 1;
+}
+
+/** Comparación en tiempo constante, para no filtrar el prefijo correcto. */
+function safeEquals(a, b) {
+  const bufA = Buffer.from(String(a), 'utf-8');
+  const bufB = Buffer.from(String(b), 'utf-8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * El Basic auth de servicio sólo vale si está configurado de verdad. Antes se
+ * comparaba con `!==`, que corta en el primer byte distinto; y el valor por
+ * defecto del compose era `change_me`, que se rechaza explícitamente para que
+ * un despliegue sin configurar no quede abierto sin que nadie se entere.
+ */
+function basicAuthMatches(creds) {
+  if (!PLAYLIST_API_USERNAME || !PLAYLIST_API_PASSWORD) return false;
+  if (PLAYLIST_API_PASSWORD === 'change_me') {
+    console.warn('[PlaylistAPI] PLAYLIST_API_PASSWORD sigue en "change_me": Basic auth deshabilitado.');
+    return false;
+  }
+  const userOk = safeEquals(creds.username, PLAYLIST_API_USERNAME);
+  const passOk = safeEquals(creds.password, PLAYLIST_API_PASSWORD);
+  return userOk && passOk;
 }
 
 function parseBasicAuth(req) {
@@ -381,58 +525,105 @@ async function getSessionUserByToken(token) {
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   const { rows } = await pool.query(
     `
-      SELECT u.id, u.email, u.name, u.role
+      SELECT u.id, u.email, u.name, u.role, s.id AS session_id
       FROM user_sessions s
       JOIN app_users u ON u.id = s.user_id
       WHERE s.token_hash = $1
         AND s.expires_at > NOW()
+        AND s.revoked_at IS NULL
       LIMIT 1;
     `,
     [tokenHash]
   );
-  return rows[0] || null;
+  const row = rows[0];
+  if (!row) return null;
+
+  // "Última vez visto" sirve para que el usuario reconozca un dispositivo antes
+  // de revocarlo. Es informativo: si la escritura falla no debe tumbar la
+  // petición, por eso no se espera.
+  pool
+    .query(`UPDATE user_sessions SET last_seen_at = NOW() WHERE id = $1`, [row.session_id])
+    .catch(() => {});
+
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role,
+    sessionId: row.session_id,
+  };
 }
 
-async function issueSessionForUser(userId) {
+async function issueSessionForUser(userId, options = {}) {
   const token = crypto.randomBytes(32).toString('hex');
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   const sessionId = crypto.randomUUID();
+  const deviceKind = options.deviceKind === 'tv' ? 'tv' : 'app';
+  const deviceName = String(options.deviceName || '').trim().slice(0, 80) || null;
+  // La TV es un dispositivo del que uno no se acuerda: sesión larga, pero
+  // revocable desde el teléfono, que es lo que hace aceptable el plazo.
+  const ttlDays = deviceKind === 'tv' ? 90 : 30;
+
   await pool.query(
     `
-      INSERT INTO user_sessions (id, user_id, token_hash, expires_at)
-      VALUES ($1, $2, $3, NOW() + INTERVAL '30 days');
+      INSERT INTO user_sessions (id, user_id, token_hash, device_name, device_kind, last_seen_at, expires_at)
+      VALUES ($1, $2, $3, $4, $5, NOW(), NOW() + ($6 || ' days')::interval);
     `,
-    [sessionId, userId, tokenHash]
+    [sessionId, userId, tokenHash, deviceName, deviceKind, String(ttlDays)]
   );
   return token;
 }
 
-app.use('/v1', (req, res, next) => {
-  getSessionUserByBearer(req)
-    .then((sessionUser) => {
-      if (sessionUser) {
-        req.appUser = sessionUser;
-        req.playlistOwnerKey = sessionUser.email;
-        return next();
-      }
-      if (!PLAYLIST_API_USERNAME || !PLAYLIST_API_PASSWORD) {
-        return next();
-      }
-      const creds = parseBasicAuth(req);
-      if (!creds || creds.username !== PLAYLIST_API_USERNAME || creds.password !== PLAYLIST_API_PASSWORD) {
-        res.setHeader('WWW-Authenticate', 'Basic realm="Playlist API"');
-        return res.status(401).json({ error: 'unauthorized' });
-      }
-      req.playlistOwnerKey = creds.username;
-      return next();
-    })
-    .catch((err) => {
-      console.error('[PlaylistAPI] auth middleware error:', err);
-      return res.status(500).json({ error: 'internal_server_error' });
-    });
+/**
+ * Autenticación de /v1.
+ *
+ * El fallo grave de la versión anterior: si PLAYLIST_API_USERNAME o
+ * PLAYLIST_API_PASSWORD estaban vacíos, el middleware hacía `next()` **sin
+ * identidad alguna**. Como todas las rutas caen entonces en
+ * `req.query.ownerKey`/`req.body.ownerKey`, cualquiera en internet podía leer y
+ * escribir las playlists, favoritos y seguimientos de otro con sólo poner su
+ * correo en la URL. Ahora la ausencia de configuración deniega en vez de
+ * permitir: sin identidad no se pasa.
+ */
+app.use('/v1', rateLimiter({ scope: 'v1', ...WINDOWS.API }));
+
+app.use('/v1', async (req, res, next) => {
+  const sessionUser = await getSessionUserByBearer(req);
+  if (sessionUser) {
+    req.appUser = sessionUser;
+    req.playlistOwnerKey = sessionUser.email;
+    return next();
+  }
+
+  const creds = parseBasicAuth(req);
+  if (creds && basicAuthMatches(creds)) {
+    req.playlistOwnerKey = creds.username;
+    return next();
+  }
+
+  res.setHeader('WWW-Authenticate', 'Basic realm="Playlist API"');
+  return res.status(401).json({ error: 'unauthorized' });
 });
 
-app.post('/auth/register', async (req, res) => {
+// Todos los `:id` de esta API son UUID (playlists, sesiones, comandos).
+// Postgres responde 22P02 a un UUID mal formado, y ese error es justo el que
+// tumbaba el proceso; validar en un único sitio evita depender de que cada
+// ruta nueva se acuerde de comprobarlo. `:deviceId` queda fuera a propósito:
+// es el identificador de texto que elige el cliente, no una clave primaria.
+app.param('id', (req, res, next, value) => {
+  if (!isUuid(value)) return res.status(404).json({ error: 'not_found' });
+  return next();
+});
+
+app.param('index', (req, res, next, value) => {
+  if (!/^\d{1,6}$/.test(String(value))) return res.status(400).json({ error: 'invalid_index' });
+  return next();
+});
+
+// El alta de cuenta no tenía ningún límite. `hashPassword` usa `scryptSync`,
+// que bloquea el event loop: un bucle de registros es a la vez spam de cuentas
+// y una denegación de servicio barata contra toda la API.
+app.post('/auth/register', rateLimiter({ scope: 'register', ...WINDOWS.REGISTER }), async (req, res) => {
   const email = normalizeEmail(req.body?.email);
   const name = String(req.body?.name || '').trim();
   const password = String(req.body?.password || '');
@@ -457,7 +648,10 @@ app.post('/auth/register', async (req, res) => {
     throw e;
   }
 
-  const token = await issueSessionForUser(id);
+  const token = await issueSessionForUser(id, {
+    deviceName: req.body?.deviceName,
+    deviceKind: 'app',
+  });
   return res.status(201).json({
     token,
     user: { id, email, name, role: 'user' },
@@ -515,7 +709,10 @@ app.post('/auth/login', async (req, res) => {
     [user.id]
   );
   resetRateLimitBucket(req, email);
-  const token = await issueSessionForUser(user.id);
+  const token = await issueSessionForUser(user.id, {
+    deviceName: req.body?.deviceName,
+    deviceKind: 'app',
+  });
   return res.json({
     token,
     user: { id: user.id, email: user.email, name: user.name, role: user.role },
@@ -590,6 +787,239 @@ app.put('/v1/account/navidrome-credentials', async (req, res) => {
 app.delete('/v1/account/navidrome-credentials', async (req, res) => {
   if (!req.appUser?.id) return res.status(401).json({ error: 'session_required' });
   await pool.query(`DELETE FROM user_navidrome_credentials WHERE user_id = $1`, [req.appUser.id]);
+  return res.status(204).send();
+});
+
+/* ------------------------------------------------------------------ *
+ * Emparejamiento de TV por device code
+ *
+ * Sustituye al apretón de manos por red local, en el que el teléfono enviaba
+ * la contraseña de Navidrome en claro a una dirección sacada de un QR. Aquí no
+ * cruza nada sensible por la red local: el QR sólo lleva un user_code corto,
+ * todos los intercambios van por TLS contra esta API, y lo que acaba guardando
+ * la TV es una sesión propia que el usuario puede revocar.
+ * ------------------------------------------------------------------ */
+
+const PAIRING_TTL_MINUTES = 10;
+const PAIRING_POLL_INTERVAL_SECONDS = 3;
+// Un sondeo cada 3 s durante 10 min son 200 peticiones; el tope deja margen a
+// reintentos y a la vez acota a un cliente que machaque el endpoint.
+const PAIRING_MAX_POLLS = 400;
+// Sin glifos ambiguos: este código se lee en una televisión desde el sofá.
+const USER_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const USER_CODE_LENGTH = 8;
+
+function generateUserCode() {
+  const bytes = crypto.randomBytes(USER_CODE_LENGTH);
+  let code = '';
+  for (let i = 0; i < USER_CODE_LENGTH; i += 1) {
+    code += USER_CODE_ALPHABET[bytes[i] % USER_CODE_ALPHABET.length];
+  }
+  return code;
+}
+
+function normalizeUserCode(value) {
+  return String(value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function hashDeviceCode(deviceCode) {
+  return crypto.createHash('sha256').update(String(deviceCode)).digest('hex');
+}
+
+function publicUser(user) {
+  if (!user) return null;
+  return { id: user.id, email: user.email, name: user.name, role: user.role };
+}
+
+async function purgeExpiredPairings() {
+  await pool
+    .query(`DELETE FROM tv_pairing_requests WHERE expires_at < NOW() - INTERVAL '1 hour'`)
+    .catch(() => {});
+}
+
+// Sin autenticar a propósito: la TV todavía no tiene cuenta. Es seguro porque
+// el device_code es un secreto de 32 bytes que devuelve este endpoint y nunca
+// se muestra, y la petición no concede nada hasta que un usuario con sesión
+// aprueba el user_code.
+app.post(
+  '/tv/pairing/start',
+  rateLimiter({ scope: 'pairing-start', ...WINDOWS.PAIRING_START }),
+  async (req, res) => {
+    const deviceName = String(req.body?.deviceName || '').trim().slice(0, 80) || 'Televisión';
+    await purgeExpiredPairings();
+
+    const deviceCode = crypto.randomBytes(32).toString('hex');
+
+    // El user_code es corto y puede colisionar; se reintenta en vez de fallar.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const userCode = generateUserCode();
+      try {
+        await pool.query(
+          `
+            INSERT INTO tv_pairing_requests (id, user_code, device_code_hash, device_name, expires_at)
+            VALUES ($1, $2, $3, $4, NOW() + ($5 || ' minutes')::interval);
+          `,
+          [crypto.randomUUID(), userCode, hashDeviceCode(deviceCode), deviceName, String(PAIRING_TTL_MINUTES)]
+        );
+        return res.status(201).json({
+          userCode,
+          deviceCode,
+          expiresInSeconds: PAIRING_TTL_MINUTES * 60,
+          intervalSeconds: PAIRING_POLL_INTERVAL_SECONDS,
+        });
+      } catch (e) {
+        if (!String(e?.message || '').toLowerCase().includes('unique')) throw e;
+      }
+    }
+    return res.status(503).json({ error: 'could_not_allocate_code' });
+  }
+);
+
+// Aquí sondea la TV. La aprobación es de un solo uso: el token se entrega una
+// vez y la fila queda marcada como canjeada, así que reproducir el device_code
+// no devuelve nada.
+app.post(
+  '/tv/pairing/poll',
+  rateLimiter({ scope: 'pairing-poll', ...WINDOWS.PAIRING_POLL }),
+  async (req, res) => {
+    const deviceCode = String(req.body?.deviceCode || '').trim();
+    if (!deviceCode) return res.status(400).json({ error: 'device_code_required' });
+
+    const { rows } = await pool.query(
+      `
+        UPDATE tv_pairing_requests
+        SET poll_count = poll_count + 1
+        WHERE device_code_hash = $1
+        RETURNING id, approved_user_id, approved_at, denied_at, redeemed_at, poll_count,
+                  device_name, expires_at;
+      `,
+      [hashDeviceCode(deviceCode)]
+    );
+    const request = rows[0];
+    if (!request) return res.status(404).json({ status: 'unknown' });
+
+    if (request.poll_count > PAIRING_MAX_POLLS) {
+      await pool.query(`DELETE FROM tv_pairing_requests WHERE id = $1`, [request.id]);
+      return res.status(429).json({ status: 'expired' });
+    }
+    if (request.redeemed_at) return res.json({ status: 'expired' });
+    if (request.denied_at) return res.json({ status: 'denied' });
+    if (new Date(request.expires_at).getTime() <= Date.now()) return res.json({ status: 'expired' });
+    if (!request.approved_user_id) return res.json({ status: 'pending' });
+
+    // Se marca canjeada antes de emitir, para que dos sondeos simultáneos no
+    // puedan ganar los dos.
+    const claim = await pool.query(
+      `
+        UPDATE tv_pairing_requests
+        SET redeemed_at = NOW()
+        WHERE id = $1 AND redeemed_at IS NULL
+        RETURNING approved_user_id;
+      `,
+      [request.id]
+    );
+    if (!claim.rows[0]) return res.json({ status: 'expired' });
+
+    const userId = claim.rows[0].approved_user_id;
+    const token = await issueSessionForUser(userId, {
+      deviceName: request.device_name,
+      deviceKind: 'tv',
+    });
+    const { rows: userRows } = await pool.query(
+      `SELECT id, email, name, role FROM app_users WHERE id = $1 LIMIT 1`,
+      [userId]
+    );
+
+    return res.json({ status: 'approved', token, user: publicUser(userRows[0]) });
+  }
+);
+
+app.post('/v1/tv/pairing/approve', async (req, res) => {
+  if (!req.appUser?.id) return res.status(401).json({ error: 'session_required' });
+  const userCode = normalizeUserCode(req.body?.userCode);
+  if (userCode.length !== USER_CODE_LENGTH) return res.status(400).json({ error: 'invalid_user_code' });
+
+  // Adivinar un user_code desde una cuenta autenticada permitiría enganchar
+  // *la TV del atacante* al intento de emparejamiento de un tercero, así que se
+  // acota el ritmo de intentos igual que en el login.
+  if (isRateLimited(req, `tv-approve:${req.appUser.id}`)) {
+    return res.status(429).json({ error: 'too_many_attempts_try_later' });
+  }
+
+  const { rows } = await pool.query(
+    `
+      UPDATE tv_pairing_requests
+      SET approved_user_id = $1, approved_at = NOW()
+      WHERE user_code = $2
+        AND expires_at > NOW()
+        AND approved_user_id IS NULL
+        AND denied_at IS NULL
+        AND redeemed_at IS NULL
+      RETURNING device_name;
+    `,
+    [req.appUser.id, userCode]
+  );
+  if (!rows[0]) return res.status(404).json({ error: 'code_not_found_or_expired' });
+
+  resetRateLimitBucket(req, `tv-approve:${req.appUser.id}`);
+  return res.json({ deviceName: rows[0].device_name });
+});
+
+app.post('/v1/tv/pairing/deny', async (req, res) => {
+  if (!req.appUser?.id) return res.status(401).json({ error: 'session_required' });
+  const userCode = normalizeUserCode(req.body?.userCode);
+  if (userCode.length !== USER_CODE_LENGTH) return res.status(400).json({ error: 'invalid_user_code' });
+  await pool.query(
+    `
+      UPDATE tv_pairing_requests
+      SET denied_at = NOW()
+      WHERE user_code = $1 AND redeemed_at IS NULL
+    `,
+    [userCode]
+  );
+  return res.status(204).send();
+});
+
+/* ---------------- Gestión de sesiones (dispositivos) ---------------- */
+
+app.get('/v1/account/sessions', async (req, res) => {
+  if (!req.appUser?.id) return res.status(401).json({ error: 'session_required' });
+  const { rows } = await pool.query(
+    `
+      SELECT id, device_name, device_kind, created_at, last_seen_at, expires_at
+      FROM user_sessions
+      WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()
+      ORDER BY created_at DESC;
+    `,
+    [req.appUser.id]
+  );
+  return res.json({
+    sessions: rows.map((row) => ({
+      id: row.id,
+      deviceName: row.device_name,
+      deviceKind: row.device_kind,
+      createdAt: row.created_at,
+      lastSeenAt: row.last_seen_at,
+      expiresAt: row.expires_at,
+      current: row.id === req.appUser.sessionId,
+    })),
+  });
+});
+
+app.delete('/v1/account/sessions/:id', async (req, res) => {
+  if (!req.appUser?.id) return res.status(401).json({ error: 'session_required' });
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'session_not_found' });
+  // Acotado al user_id de quien llama: un id de sesión por sí solo nunca debe
+  // bastar para revocar el dispositivo de otra persona.
+  const { rowCount } = await pool.query(
+    `
+      UPDATE user_sessions
+      SET revoked_at = NOW()
+      WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
+    `,
+    [req.params.id, req.appUser.id]
+  );
+  if (!rowCount) return res.status(404).json({ error: 'session_not_found' });
   return res.status(204).send();
 });
 
@@ -719,6 +1149,141 @@ function broadcastJamEvent(sessionId, payload) {
     } catch {}
   }
 }
+
+/* DEVICES_HELPERS_v1 */
+const deviceWsClientsByUserId = new Map();
+const deviceWsByDevicePk = new Map();
+const ONLINE_WINDOW_MS = 60_000;
+
+function addDeviceWsClient(userId, ws) {
+  const set = deviceWsClientsByUserId.get(userId) || new Set();
+  set.add(ws);
+  deviceWsClientsByUserId.set(userId, set);
+}
+
+function removeDeviceWsClient(userId, ws) {
+  const set = deviceWsClientsByUserId.get(userId);
+  if (set) {
+    set.delete(ws);
+    if (set.size === 0) deviceWsClientsByUserId.delete(userId);
+  }
+  if (ws.devicePk && deviceWsByDevicePk.get(ws.devicePk) === ws) {
+    deviceWsByDevicePk.delete(ws.devicePk);
+  }
+}
+
+function broadcastToUserDevices(userId, payload, exceptWs = null) {
+  const set = deviceWsClientsByUserId.get(userId);
+  if (!set) return;
+  const data = JSON.stringify(payload);
+  for (const ws of set) {
+    if (ws === exceptWs) continue;
+    try { if (ws.readyState === 1) ws.send(data); } catch {}
+  }
+}
+
+function sendToDevice(devicePk, payload) {
+  const ws = deviceWsByDevicePk.get(devicePk);
+  if (!ws || ws.readyState !== 1) return false;
+  try { ws.send(JSON.stringify(payload)); return true; } catch { return false; }
+}
+
+function isDeviceOnline(devicePk, lastSeenAt) {
+  if (deviceWsByDevicePk.has(devicePk)) return true;
+  if (!lastSeenAt) return false;
+  return Date.now() - new Date(lastSeenAt).getTime() < ONLINE_WINDOW_MS;
+}
+
+function mapDeviceRow(row) {
+  const hasState = row.current_song_json !== undefined;
+  return {
+    id: row.id,
+    deviceId: row.device_id,
+    name: row.name,
+    type: row.type,
+    platform: row.platform,
+    capabilities: row.capabilities || {},
+    lastSeenAt: row.last_seen_at,
+    isActive: row.is_active,
+    online: isDeviceOnline(row.id, row.last_seen_at),
+    state: hasState ? {
+      currentSong: row.current_song_json || null,
+      positionMs: row.position_ms != null ? Number(row.position_ms) : null,
+      isPlaying: !!row.is_playing,
+      queueRevision: Number(row.queue_revision || 0),
+      updatedAt: row.state_updated_at,
+    } : null,
+  };
+}
+
+async function listDevicesForUser(userId) {
+  const { rows } = await pool.query(
+    `SELECT d.*, s.current_song_json, s.position_ms, s.is_playing, s.queue_revision, s.updated_at AS state_updated_at
+     FROM devices d
+     LEFT JOIN device_states s ON s.device_pk = d.id
+     WHERE d.user_id = $1
+     ORDER BY d.is_active DESC, d.last_seen_at DESC NULLS LAST`,
+    [userId]
+  );
+  return rows.map(mapDeviceRow);
+}
+
+async function emitDeviceListChanged(userId) {
+  const devices = await listDevicesForUser(userId);
+  const activeDeviceId = devices.find((d) => d.isActive)?.deviceId || null;
+  broadcastToUserDevices(userId, { type: 'device_list', devices, activeDeviceId });
+}
+
+async function setDeviceActiveExclusive(userId, devicePk) {
+  await pool.query(`UPDATE devices SET is_active = FALSE, updated_at = NOW() WHERE user_id = $1 AND id <> $2`, [userId, devicePk]);
+  await pool.query(`UPDATE devices SET is_active = TRUE, updated_at = NOW() WHERE id = $1`, [devicePk]);
+}
+
+async function getDevicePkByDeviceId(userId, deviceId) {
+  const { rows } = await pool.query(
+    `SELECT id FROM devices WHERE user_id = $1 AND device_id = $2 LIMIT 1`,
+    [userId, deviceId]
+  );
+  return rows[0]?.id || null;
+}
+
+async function enqueueDeviceCommand({ userId, targetDevicePk, sourceDevicePk, command, payload }) {
+  const id = crypto.randomUUID();
+  await pool.query(
+    `INSERT INTO device_commands (id, user_id, target_device_pk, source_device_pk, command, payload)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [id, userId, targetDevicePk, sourceDevicePk, command, payload || {}]
+  );
+  const sent = sendToDevice(targetDevicePk, {
+    type: 'command',
+    id,
+    command,
+    payload: payload || {},
+    sourceDevicePk: sourceDevicePk || null,
+  });
+  return { id, deliveredViaWs: sent };
+}
+
+async function persistDeviceState(devicePk, state) {
+  await pool.query(
+    `INSERT INTO device_states (device_pk, current_song_json, position_ms, is_playing, queue_revision, updated_at)
+     VALUES ($1, $2, $3, $4, COALESCE($5, 0), NOW())
+     ON CONFLICT (device_pk) DO UPDATE SET
+       current_song_json = EXCLUDED.current_song_json,
+       position_ms = EXCLUDED.position_ms,
+       is_playing = EXCLUDED.is_playing,
+       queue_revision = EXCLUDED.queue_revision,
+       updated_at = NOW()`,
+    [
+      devicePk,
+      state?.currentSong || null,
+      state?.positionMs != null ? Number(state.positionMs) : null,
+      !!state?.isPlaying,
+      state?.queueRevision != null ? Number(state.queueRevision) : 0,
+    ]
+  );
+}
+
 
 async function getJamSessionForMemberOrThrow(code, appUserId) {
   const sessionQ = await pool.query(
@@ -878,7 +1443,12 @@ app.patch('/v1/playlists/:id', async (req, res) => {
   return res.json({ playlist: mapPlaylistRow(rows[0]) });
 });
 
-app.post('/v1/playlists/:id/cover', handlePlaylistCoverUpload, async (req, res) => {
+// Cada portada acaba guardada como data URI dentro de Postgres (hasta 25 MB
+// cada una y ~33 % más al codificar en base64). Sin límite de subidas, llenar
+// el disco de la base de datos es cuestión de un bucle.
+const coverUploadLimiter = rateLimiter({ scope: 'cover-upload', ...WINDOWS.UPLOAD });
+
+app.post('/v1/playlists/:id/cover', coverUploadLimiter, handlePlaylistCoverUpload, async (req, res) => {
   const ownerKey = String(req.playlistOwnerKey || req.body?.ownerKey || '');
   const playlistId = req.params.id;
   if (!validateOwnerKey(ownerKey)) {
@@ -1396,6 +1966,201 @@ app.delete('/v1/playlists/:id/tracks/:index', async (req, res) => {
   }
 });
 
+
+/* DEVICES_ROUTES_v1 */
+function _requireAppUser(req, res) {
+  if (!req.appUser) {
+    res.status(401).json({ error: 'unauthorized' });
+    return null;
+  }
+  return req.appUser;
+}
+
+app.post('/v1/devices/register', async (req, res) => {
+  const user = _requireAppUser(req, res); if (!user) return;
+  const deviceId = String(req.body?.deviceId || '').trim();
+  const name = String(req.body?.name || '').trim().slice(0, 80) || 'Dispositivo';
+  const type = String(req.body?.type || 'unknown').trim();
+  const platform = String(req.body?.platform || 'unknown').trim();
+  const capabilities = req.body?.capabilities && typeof req.body.capabilities === 'object' ? req.body.capabilities : {};
+  if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
+
+  const existing = await pool.query(
+    `SELECT id, is_active FROM devices WHERE user_id = $1 AND device_id = $2 LIMIT 1`,
+    [user.id, deviceId]
+  );
+  let devicePk;
+  if (existing.rows[0]) {
+    devicePk = existing.rows[0].id;
+    await pool.query(
+      `UPDATE devices SET name = $1, type = $2, platform = $3, capabilities = $4, last_seen_at = NOW(), updated_at = NOW() WHERE id = $5`,
+      [name, type, platform, capabilities, devicePk]
+    );
+  } else {
+    devicePk = crypto.randomUUID();
+    const anyActiveQ = await pool.query(`SELECT 1 FROM devices WHERE user_id = $1 AND is_active = TRUE LIMIT 1`, [user.id]);
+    const isFirst = anyActiveQ.rowCount === 0;
+    await pool.query(
+      `INSERT INTO devices (id, user_id, device_id, name, type, platform, capabilities, last_seen_at, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), $8)`,
+      [devicePk, user.id, deviceId, name, type, platform, capabilities, isFirst]
+    );
+    await pool.query(
+      `INSERT INTO device_states (device_pk, is_playing) VALUES ($1, FALSE) ON CONFLICT (device_pk) DO NOTHING`,
+      [devicePk]
+    );
+  }
+
+  const devices = await listDevicesForUser(user.id);
+  const me = devices.find((d) => d.id === devicePk);
+  await emitDeviceListChanged(user.id);
+  res.json({ device: me, activeDeviceId: devices.find((d) => d.isActive)?.deviceId || null });
+});
+
+app.get('/v1/devices', async (req, res) => {
+  const user = _requireAppUser(req, res); if (!user) return;
+  const devices = await listDevicesForUser(user.id);
+  const activeDeviceId = devices.find((d) => d.isActive)?.deviceId || null;
+  res.json({ devices, activeDeviceId });
+});
+
+app.post('/v1/devices/:deviceId/heartbeat', async (req, res) => {
+  const user = _requireAppUser(req, res); if (!user) return;
+  const deviceId = String(req.params.deviceId || '');
+  const devicePk = await getDevicePkByDeviceId(user.id, deviceId);
+  if (!devicePk) return res.status(404).json({ error: 'device_not_found' });
+  await pool.query(`UPDATE devices SET last_seen_at = NOW() WHERE id = $1`, [devicePk]);
+  const state = req.body?.state;
+  if (state && typeof state === 'object') {
+    await persistDeviceState(devicePk, state);
+    broadcastToUserDevices(user.id, { type: 'device_state', deviceId, state });
+  }
+  res.json({ ok: true });
+});
+
+app.patch('/v1/devices/:deviceId', async (req, res) => {
+  const user = _requireAppUser(req, res); if (!user) return;
+  const deviceId = String(req.params.deviceId || '');
+  const devicePk = await getDevicePkByDeviceId(user.id, deviceId);
+  if (!devicePk) return res.status(404).json({ error: 'device_not_found' });
+  const name = req.body?.name != null ? String(req.body.name).trim().slice(0, 80) : null;
+  if (name) await pool.query(`UPDATE devices SET name = $1, updated_at = NOW() WHERE id = $2`, [name, devicePk]);
+  await emitDeviceListChanged(user.id);
+  res.json({ ok: true });
+});
+
+app.delete('/v1/devices/:deviceId', async (req, res) => {
+  const user = _requireAppUser(req, res); if (!user) return;
+  const deviceId = String(req.params.deviceId || '');
+  const devicePk = await getDevicePkByDeviceId(user.id, deviceId);
+  if (!devicePk) return res.status(404).json({ error: 'device_not_found' });
+  const wasActive = (await pool.query(`SELECT is_active FROM devices WHERE id = $1`, [devicePk])).rows[0]?.is_active;
+  await pool.query(`DELETE FROM devices WHERE id = $1`, [devicePk]);
+  if (wasActive) {
+    const next = (await pool.query(
+      `SELECT id FROM devices WHERE user_id = $1 ORDER BY last_seen_at DESC NULLS LAST LIMIT 1`,
+      [user.id]
+    )).rows[0];
+    if (next) await setDeviceActiveExclusive(user.id, next.id);
+  }
+  await emitDeviceListChanged(user.id);
+  res.json({ ok: true });
+});
+
+app.post('/v1/devices/:deviceId/transfer', async (req, res) => {
+  const user = _requireAppUser(req, res); if (!user) return;
+  const deviceId = String(req.params.deviceId || '');
+  const devicePk = await getDevicePkByDeviceId(user.id, deviceId);
+  if (!devicePk) return res.status(404).json({ error: 'device_not_found' });
+  const withPlayback = req.body?.withPlayback !== false;
+
+  const prevActive = (await pool.query(
+    `SELECT d.id, d.device_id, s.current_song_json, s.position_ms, s.is_playing, s.queue_revision
+     FROM devices d LEFT JOIN device_states s ON s.device_pk = d.id
+     WHERE d.user_id = $1 AND d.is_active = TRUE LIMIT 1`,
+    [user.id]
+  )).rows[0];
+
+  await setDeviceActiveExclusive(user.id, devicePk);
+
+  if (withPlayback && prevActive && prevActive.id !== devicePk) {
+    await enqueueDeviceCommand({
+      userId: user.id,
+      targetDevicePk: devicePk,
+      sourceDevicePk: prevActive.id,
+      command: 'transfer',
+      payload: {
+        currentSong: prevActive.current_song_json || null,
+        positionMs: prevActive.position_ms != null ? Number(prevActive.position_ms) : 0,
+        isPlaying: !!prevActive.is_playing,
+      },
+    });
+    await enqueueDeviceCommand({
+      userId: user.id,
+      targetDevicePk: prevActive.id,
+      sourceDevicePk: devicePk,
+      command: 'pause',
+      payload: { reason: 'transferred', toDeviceId: deviceId },
+    });
+  }
+
+  await emitDeviceListChanged(user.id);
+  res.json({ ok: true });
+});
+
+app.post('/v1/devices/:deviceId/command', async (req, res) => {
+  const user = _requireAppUser(req, res); if (!user) return;
+  const targetDeviceId = String(req.params.deviceId || '');
+  const command = String(req.body?.command || '').trim();
+  const payload = req.body?.payload && typeof req.body.payload === 'object' ? req.body.payload : {};
+  if (!command) return res.status(400).json({ error: 'command is required' });
+  const targetDevicePk = await getDevicePkByDeviceId(user.id, targetDeviceId);
+  if (!targetDevicePk) return res.status(404).json({ error: 'device_not_found' });
+  const srcDeviceId = String(req.headers['x-device-id'] || '').trim();
+  const sourceDevicePk = srcDeviceId ? await getDevicePkByDeviceId(user.id, srcDeviceId) : null;
+  const result = await enqueueDeviceCommand({ userId: user.id, targetDevicePk, sourceDevicePk, command, payload });
+  res.json(result);
+});
+
+app.get('/v1/devices/commands', async (req, res) => {
+  const user = _requireAppUser(req, res); if (!user) return;
+  const deviceId = String(req.headers['x-device-id'] || '').trim();
+  if (!deviceId) return res.status(400).json({ error: 'X-Device-Id header is required' });
+  const devicePk = await getDevicePkByDeviceId(user.id, deviceId);
+  if (!devicePk) return res.status(404).json({ error: 'device_not_found' });
+  const since = req.query.since ? new Date(String(req.query.since)) : null;
+  const params = [devicePk];
+  let where = `target_device_pk = $1 AND consumed_at IS NULL`;
+  if (since && !isNaN(since.getTime())) {
+    params.push(since.toISOString());
+    where += ` AND created_at > $2`;
+  }
+  const { rows } = await pool.query(
+    `SELECT id, command, payload, source_device_pk, created_at
+     FROM device_commands WHERE ${where} ORDER BY created_at ASC LIMIT 50`,
+    params
+  );
+  res.json({
+    commands: rows.map((r) => ({
+      id: r.id,
+      command: r.command,
+      payload: r.payload || {},
+      sourceDevicePk: r.source_device_pk,
+      createdAt: r.created_at,
+    })),
+  });
+});
+
+app.post('/v1/devices/commands/:id/ack', async (req, res) => {
+  const user = _requireAppUser(req, res); if (!user) return;
+  const id = String(req.params.id || '');
+  await pool.query(
+    `UPDATE device_commands SET consumed_at = NOW() WHERE id = $1 AND user_id = $2 AND consumed_at IS NULL`,
+    [id, user.id]
+  );
+  res.json({ ok: true });
+});
+
 app.use((err, _req, res, _next) => {
   console.error('[PlaylistAPI] unhandled error:', err);
   return res.status(500).json({ error: 'internal_server_error' });
@@ -1403,6 +2168,79 @@ app.use((err, _req, res, _next) => {
 
 const server = createServer(app);
 const jamWss = new WebSocketServer({ noServer: true });
+
+/* DEVICES_WSS_v1 */
+const devicesWss = new WebSocketServer({ noServer: true });
+let devicesWsHeartbeatTimer = null;
+
+devicesWss.on('connection', (ws, meta) => {
+  ws.isAlive = true;
+  ws.userId = meta.userId;
+  addDeviceWsClient(meta.userId, ws);
+
+  ws.on('pong', () => { ws.isAlive = true; });
+  ws.on('close', () => {
+    const userId = ws.userId;
+    removeDeviceWsClient(userId, ws);
+    emitDeviceListChanged(userId).catch(() => {});
+  });
+
+  ws.on('message', async (raw) => {
+    let msg;
+    try { msg = JSON.parse(String(raw)); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'identify') {
+      const deviceId = String(msg.deviceId || '');
+      if (!deviceId) return;
+      const devicePk = await getDevicePkByDeviceId(meta.userId, deviceId);
+      if (!devicePk) return;
+      ws.devicePk = devicePk;
+      ws.deviceId = deviceId;
+      deviceWsByDevicePk.set(devicePk, ws);
+      await pool.query(`UPDATE devices SET last_seen_at = NOW() WHERE id = $1`, [devicePk]);
+      const devices = await listDevicesForUser(meta.userId);
+      const activeDeviceId = devices.find((d) => d.isActive)?.deviceId || null;
+      try { ws.send(JSON.stringify({ type: 'device_list', devices, activeDeviceId })); } catch {}
+      const pending = await pool.query(
+        `SELECT id, command, payload, source_device_pk FROM device_commands
+         WHERE target_device_pk = $1 AND consumed_at IS NULL ORDER BY created_at ASC LIMIT 50`,
+        [devicePk]
+      );
+      for (const row of pending.rows) {
+        try {
+          ws.send(JSON.stringify({ type: 'command', id: row.id, command: row.command, payload: row.payload || {}, sourceDevicePk: row.source_device_pk }));
+        } catch {}
+      }
+      await emitDeviceListChanged(meta.userId);
+      return;
+    }
+
+    if (msg.type === 'state' && ws.devicePk) {
+      await persistDeviceState(ws.devicePk, msg.state || {});
+      await pool.query(`UPDATE devices SET last_seen_at = NOW() WHERE id = $1`, [ws.devicePk]);
+      broadcastToUserDevices(meta.userId, { type: 'device_state', deviceId: ws.deviceId, state: msg.state || {} }, ws);
+      return;
+    }
+
+    if (msg.type === 'ack_command') {
+      const id = String(msg.id || '');
+      if (id) {
+        await pool.query(
+          `UPDATE device_commands SET consumed_at = NOW() WHERE id = $1 AND user_id = $2 AND consumed_at IS NULL`,
+          [id, meta.userId]
+        );
+      }
+      return;
+    }
+
+    if (msg.type === 'ping') {
+      try { ws.send(JSON.stringify({ type: 'pong' })); } catch {}
+      return;
+    }
+  });
+});
+
 
 jamWss.on('connection', (ws, meta) => {
   ws.isAlive = true;
@@ -1420,15 +2258,49 @@ jamWss.on('connection', (ws, meta) => {
   });
 });
 
+/**
+ * El token de sesión viaja en la query string (`?token=...`). Eso lo deja
+ * escrito en los registros de acceso de cualquier proxy del camino, incluido el
+ * borde de Cloudflare. Se acepta también por cabecera `Authorization`, que no
+ * se registra, para que el cliente pueda migrar sin romper a los que ya están
+ * conectados; la query se mantiene sólo por compatibilidad.
+ */
+function websocketToken(request, reqUrl) {
+  const auth = String(request.headers.authorization || '');
+  if (auth.startsWith('Bearer ')) {
+    const fromHeader = auth.slice(7).trim();
+    if (fromHeader) return fromHeader;
+  }
+  return String(reqUrl.searchParams.get('token') || '').trim();
+}
+
 server.on('upgrade', async (request, socket, head) => {
   try {
+    // Cada upgrade dispara al menos una consulta a Postgres antes de rechazar,
+    // así que un flujo de conexiones sin credencial válida es un DoS barato.
+    if (consume(`ws|${request.socket?.remoteAddress || 'unknown'}`, WINDOWS.API)) {
+      socket.destroy();
+      return;
+    }
+
     const reqUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
-    if (reqUrl.pathname !== '/ws/jam') {
+        /* DEVICES_UPGRADE_v1 */
+    if (reqUrl.pathname === '/ws/devices') {
+      const tokenD = websocketToken(request, reqUrl);
+      if (!tokenD) { socket.destroy(); return; }
+      const userD = await getSessionUserByToken(tokenD);
+      if (!userD?.id) { socket.destroy(); return; }
+      devicesWss.handleUpgrade(request, socket, head, (ws) => {
+        devicesWss.emit('connection', ws, { userId: userD.id });
+      });
+      return;
+    }
+if (reqUrl.pathname !== '/ws/jam') {
       socket.destroy();
       return;
     }
     const code = String(reqUrl.searchParams.get('code') || '').trim().toUpperCase();
-    const token = String(reqUrl.searchParams.get('token') || '').trim();
+    const token = websocketToken(request, reqUrl);
     if (!code || !token) {
       socket.destroy();
       return;
@@ -1480,6 +2352,20 @@ ensureSchema()
         } catch {}
       }
     }, 15000);
+
+    /* DEVICES_HEARTBEAT_v1 */
+    devicesWsHeartbeatTimer = setInterval(() => {
+      for (const client of devicesWss.clients) {
+        if (client.readyState !== 1) continue;
+        if (client.isAlive === false) {
+          try { client.terminate(); } catch {}
+          continue;
+        }
+        client.isAlive = false;
+        try { client.ping(); } catch {}
+      }
+    }, 15000);
+
     server.listen(PORT, () => {
       console.log(`[PlaylistAPI] listening on :${PORT}`);
     });

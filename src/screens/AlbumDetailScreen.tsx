@@ -11,7 +11,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { usePlayerStore, useThemeStore, useModalStore, useLibraryStore, useConfigStore, useFavoritesStore, useDialogStore } from '../store';
+import { usePlayerStore, useThemeStore, useModalStore, useLibraryStore, useConfigStore, useDialogStore } from '../store';
 import { AlbumArt, SkeletonBlock, SongItem, SongItemSkeleton } from '../components';
 import type { Song, Album } from '../types';
 import { subsonicApi } from '../api/subsonic';
@@ -40,29 +40,11 @@ export const AlbumDetailScreen: React.FC<AlbumDetailScreenProps> = ({ navigation
   const setEditMetadataTarget = useModalStore(state => state.setEditMetadataTarget);
   const { currentTheme } = useThemeStore();
   const albumCoverArtUri = useLocalMetadataStore(state => albumId ? state.getAlbumCoverArtUri(albumId) : undefined);
-  const appMode = useConfigStore((s) => s.appMode);
-  const hasTidalCloudCredentials = useConfigStore((s) => s.hasTidalCloudCredentials);
-  const loadCloudFavorites = useFavoritesStore((s) => s.loadCloudFavorites);
-  const toggleFavoriteAlbum = useFavoritesStore((s) => s.toggleFavoriteAlbum);
-  const isAlbumFavoritePending = useFavoritesStore((s) => albumId ? s.isAlbumPending(albumId) : false);
-  const albumIsFavorite = useFavoritesStore((s) =>
-    album ? s.favoriteAlbums.some((a) => a.id === album.id) : false
-  );
   const showMessage = useDialogStore((s) => s.showMessage);
-  const favoriteScale = useRef(new Animated.Value(1)).current;
-
-  const showCloudFavorite =
-    appMode === 'tidal' && hasTidalCloudCredentials && albumId && !albumId.startsWith('local-');
 
   useEffect(() => {
     loadAlbumDetails();
   }, [albumId, globalAlbums, localSongs]);
-
-  useEffect(() => {
-    if (showCloudFavorite && albumId) {
-      loadCloudFavorites();
-    }
-  }, [showCloudFavorite, albumId, loadCloudFavorites]);
 
   const loadAlbumDetails = async () => {
     if (!albumId) return;
@@ -128,20 +110,7 @@ export const AlbumDetailScreen: React.FC<AlbumDetailScreenProps> = ({ navigation
     }
   };
 
-  const handleToggleCloudFavorite = async () => {
-    if (!album) return;
-    const ok = await toggleFavoriteAlbum(album);
-    if (!ok) {
-      showMessage('Error', 'No se pudo actualizar favoritos. Comprueba la conexión y la contraseña del API en ajustes Tidal.');
-    }
-  };
 
-  useEffect(() => {
-    Animated.sequence([
-      Animated.spring(favoriteScale, { toValue: 1.14, useNativeDriver: true, speed: 20, bounciness: 10 }),
-      Animated.spring(favoriteScale, { toValue: 1, useNativeDriver: true, speed: 20, bounciness: 8 }),
-    ]).start();
-  }, [albumIsFavorite, favoriteScale]);
 
   const formatDuration = (seconds: number): string => {
     const mins = Math.floor(seconds / 60);
@@ -195,27 +164,6 @@ export const AlbumDetailScreen: React.FC<AlbumDetailScreenProps> = ({ navigation
         >
           <Ionicons name="arrow-back" size={28} color={currentTheme.colors.text} />
         </TouchableOpacity>
-
-        {showCloudFavorite && album && (
-          <TouchableOpacity
-            style={styles.favoriteHeaderButton}
-            onPress={handleToggleCloudFavorite}
-            disabled={isAlbumFavoritePending}
-            accessibilityLabel={albumIsFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
-          >
-            <Animated.View style={{ transform: [{ scale: favoriteScale }], opacity: isAlbumFavoritePending ? 0.65 : 1 }}>
-              {isAlbumFavoritePending ? (
-                <ActivityIndicator size="small" color={currentTheme.colors.primary} />
-              ) : (
-                <Ionicons
-                  name={albumIsFavorite ? 'heart' : 'heart-outline'}
-                  size={26}
-                  color={albumIsFavorite ? currentTheme.colors.primary : currentTheme.colors.text}
-                />
-              )}
-            </Animated.View>
-          </TouchableOpacity>
-        )}
 
         {/* Options Button */}
         <TouchableOpacity

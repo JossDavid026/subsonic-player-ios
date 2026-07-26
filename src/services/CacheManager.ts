@@ -1,7 +1,7 @@
 import { File, Directory, Paths } from 'expo-file-system';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Song } from '../types';
-import tidalApi from '../api/tidal';
+import { sanitizeExtension, sanitizePathToken } from '../utils/pathSafety';
 
 const CACHE_DIR_NAME = 'music_cache';
 const CACHE_INDEX_KEY = '@music_cache_index_v2';
@@ -46,16 +46,22 @@ function getCacheDir(): Directory {
  */
 function getExtension(song: Song): string {
     if (song.suffix) {
-        return song.suffix; // e.g. 'mp3', 'flac', 'ogg'
+        return sanitizeExtension(song.suffix); // e.g. 'mp3', 'flac', 'ogg'
     }
     return ''; // no extension — TrackPlayer reads headers
 }
 
 /**
  * Build the filename for a cached song.
+ *
+ * Both parts come from the remote server (`Song.id`, `Song.suffix`), so both
+ * are sanitized here: an id such as `../../databases/RKStorage` would otherwise
+ * make every read, write and delete in this module escape the cache directory.
  */
 function getFileName(songId: string, extension: string): string {
-    return extension ? `${songId}.${extension}` : songId;
+    const safeId = sanitizePathToken(songId);
+    const safeExtension = sanitizeExtension(extension);
+    return safeExtension ? `${safeId}.${safeExtension}` : safeId;
 }
 
 /**
@@ -133,10 +139,7 @@ function getPlaylistCoverDir(): Directory {
 }
 
 function sanitizePlaylistCoverId(playlistId: string): string {
-    return String(playlistId || '')
-        .trim()
-        .replace(/[^a-zA-Z0-9_-]+/g, '_')
-        .slice(0, 120);
+    return sanitizePathToken(playlistId);
 }
 
 export const CacheManager = {
@@ -206,17 +209,10 @@ export const CacheManager = {
             }
         }
 
-        // Resolve Tidal URL if necessary
         let finalRemoteUrl = remoteUrl;
-        if (remoteUrl.startsWith('tidal://')) {
-            const resolved = await tidalApi.resolveStreamUrl(song.id);
-            if (resolved) {
-                finalRemoteUrl = resolved;
-            }
-        }
 
         // File not cached or was corrupt — stream remotely
-        if (startDownload && finalRemoteUrl && !finalRemoteUrl.startsWith('tidal://')) {
+        if (startDownload && finalRemoteUrl) {
             // If a download is already in progress for this song, don't start another
             if (activeDownloadPromises.has(song.id)) {
                 console.log(`[Cache] Download already in progress, streaming remote: ${song.title}`);
@@ -251,11 +247,6 @@ export const CacheManager = {
         }
 
         let remoteUrl = remoteUrlArg;
-        if (remoteUrl.startsWith('tidal://')) {
-            const resolved = await tidalApi.resolveStreamUrl(song.id);
-            if (!resolved) return 0;
-            remoteUrl = resolved;
-        }
 
         if (!CacheManager.isOfflineDownloadSupportedUrl(remoteUrl)) {
             console.warn(`[Cache] Stream-only URL is not offline-downloadable, skipping: ${song.title}`);
@@ -715,7 +706,9 @@ export const CacheManager = {
     downloadCoverArt: async (coverArtId: string, remoteUrl: string): Promise<void> => {
         if (!coverArtId) return;
 
-        const fileName = `${coverArtId}.jpg`;
+        // El id de portada lo elige el servidor: se normaliza igual que el
+        // resto de identificadores antes de tocar el sistema de archivos.
+        const fileName = `${sanitizePathToken(coverArtId)}.jpg`;
         const destination = new File(getCoverArtDir(), fileName);
 
         // Already cached
@@ -748,7 +741,9 @@ export const CacheManager = {
     getCoverArtUri: (coverArtId: string | undefined, remoteUrl: string | null): string | null => {
         if (!coverArtId) return remoteUrl;
 
-        const fileName = `${coverArtId}.jpg`;
+        // El id de portada lo elige el servidor: se normaliza igual que el
+        // resto de identificadores antes de tocar el sistema de archivos.
+        const fileName = `${sanitizePathToken(coverArtId)}.jpg`;
         const file = new File(getCoverArtDir(), fileName);
 
         if (file.exists && file.size > 100) {

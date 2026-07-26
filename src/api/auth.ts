@@ -28,6 +28,30 @@ export type JamMember = {
   lastSeenAt?: string;
 };
 
+export type TvPairingStart = {
+  userCode: string;
+  deviceCode: string;
+  expiresInSeconds: number;
+  intervalSeconds: number;
+};
+
+export type TvPairingPoll =
+  | { status: 'pending' }
+  | { status: 'denied' }
+  | { status: 'expired' }
+  | { status: 'unknown' }
+  | { status: 'approved'; token: string; user: AuthUser };
+
+export type DeviceSession = {
+  id: string;
+  deviceName: string | null;
+  deviceKind: 'app' | 'tv' | string;
+  createdAt: string;
+  lastSeenAt: string | null;
+  expiresAt: string;
+  current: boolean;
+};
+
 export type JamQueue = {
   songs: any[];
   currentSongId?: string | null;
@@ -106,6 +130,57 @@ export const authApi = {
 
   async deleteNavidromeCredentials(token: string): Promise<void> {
     await request('/v1/account/navidrome-credentials', { method: 'DELETE' }, token);
+  },
+
+  /* ---- Emparejamiento de TV por device code ---- */
+
+  /** Lo llama la TV, que todavía no tiene sesión. */
+  async startTvPairing(deviceName: string): Promise<TvPairingStart> {
+    return request('/tv/pairing/start', {
+      method: 'POST',
+      body: JSON.stringify({ deviceName }),
+    });
+  },
+
+  /**
+   * Sondeo de la TV. Devuelve `unknown` en vez de lanzar cuando la petición ya
+   * no existe, para que el bucle de sondeo trate ese caso como un estado más.
+   */
+  async pollTvPairing(deviceCode: string): Promise<TvPairingPoll> {
+    try {
+      return await request('/tv/pairing/poll', {
+        method: 'POST',
+        body: JSON.stringify({ deviceCode }),
+      });
+    } catch (error: any) {
+      const message = String(error?.message || '');
+      if (message.includes('404')) return { status: 'unknown' };
+      if (message.includes('429')) return { status: 'expired' };
+      throw error;
+    }
+  },
+
+  /** Lo llama el celular ya autenticado, sobre TLS. */
+  async approveTvPairing(token: string, userCode: string): Promise<{ deviceName: string }> {
+    return request(
+      '/v1/tv/pairing/approve',
+      { method: 'POST', body: JSON.stringify({ userCode }) },
+      token
+    );
+  },
+
+  async denyTvPairing(token: string, userCode: string): Promise<void> {
+    await request('/v1/tv/pairing/deny', { method: 'POST', body: JSON.stringify({ userCode }) }, token);
+  },
+
+  /* ---- Dispositivos vinculados ---- */
+
+  async listSessions(token: string): Promise<{ sessions: DeviceSession[] }> {
+    return request('/v1/account/sessions', { method: 'GET' }, token);
+  },
+
+  async revokeSession(token: string, sessionId: string): Promise<void> {
+    await request(`/v1/account/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }, token);
   },
 
   async createJamSession(

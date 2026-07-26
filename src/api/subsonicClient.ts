@@ -9,14 +9,23 @@ import type {
   Directory,
   SearchResult,
 } from '../types';
+import { randomHex } from '../utils/secureRandom';
 
 const DEFAULT_API_VERSION = '1.16.1';
 const SUBSONIC_API_TIMEOUT_MS = 12000;
 const SUBSONIC_READ_RETRIES = 1;
+// 16 bytes / 32 hex chars. The Subsonic spec asks for at least 6 characters.
+const SALT_BYTES = 16;
 
 export class SubsonicAPI {
   private config: ServerConfig | null = null;
-  private salt: string = '';
+
+  /**
+   * Salt reserved for URL builders (stream, cover art).
+   * Those URLs are cache keys for expo-image and TrackPlayer, so they must stay
+   * stable for the life of a session; API calls get a fresh salt instead.
+   */
+  private urlSalt: string = '';
 
   private get apiVersion(): string {
     return this.config?.apiVersion || DEFAULT_API_VERSION;
@@ -24,18 +33,25 @@ export class SubsonicAPI {
 
   setConfig(config: ServerConfig) {
     this.config = config;
-    this.salt = this.generateSalt();
+    this.urlSalt = this.generateSalt();
   }
 
   getConfig(): ServerConfig | null {
     return this.config;
   }
 
+  /**
+   * The Subsonic token is `md5(password + salt)`, so the salt is the only thing
+   * standing between a captured request and an offline password attack.
+   * `Math.random()` is not a CSPRNG and its output was previously truncated to
+   * a handful of base36 characters, which makes precomputing that hash against
+   * a guessable salt realistic. This delegates to the app's random source.
+   */
   private generateSalt(): string {
-    return Math.random().toString(36).substring(2, 15);
+    return randomHex(SALT_BYTES);
   }
 
-  private getAuthParams(): Record<string, string> {
+  private buildAuthParams(salt: string): Record<string, string> {
     if (!this.config) {
       throw new Error('Server not configured');
     }
@@ -56,12 +72,24 @@ export class SubsonicAPI {
     }
 
     // Token authentication
-    const token = md5(password + this.salt);
     return {
       u: username,
-      t: token,
-      s: this.salt,
+      t: md5(password + salt),
+      s: salt,
     };
+  }
+
+  /** Auth for a one-shot API call: nothing caches it, so the salt rotates. */
+  private getAuthParams(): Record<string, string> {
+    return this.buildAuthParams(this.generateSalt());
+  }
+
+  /** Auth for a long-lived URL: the salt is fixed so the URL stays cacheable. */
+  private getUrlAuthParams(): Record<string, string> {
+    if (!this.urlSalt) {
+      this.urlSalt = this.generateSalt();
+    }
+    return this.buildAuthParams(this.urlSalt);
   }
 
   private shouldRetryEndpoint(endpoint: string): boolean {
@@ -156,7 +184,7 @@ export class SubsonicAPI {
       throw new Error('Server not configured');
     }
 
-    const authParams = this.getAuthParams();
+    const authParams = this.getUrlAuthParams();
     const queryParams = new URLSearchParams({
       ...authParams,
       v: this.apiVersion,
@@ -173,7 +201,7 @@ export class SubsonicAPI {
       return null;
     }
 
-    const authParams = this.getAuthParams();
+    const authParams = this.getUrlAuthParams();
     const queryParams = new URLSearchParams({
       ...authParams,
       v: this.apiVersion,

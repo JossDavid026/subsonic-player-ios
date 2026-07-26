@@ -61,7 +61,7 @@ interface AlarmStore {
 
     // Ringing
     dismissAlarm: () => void;
-    snoozeAlarm: () => void;
+    snoozeAlarm: (minutes?: number) => void;
     checkPendingAlarm: () => Promise<void>;
 }
 
@@ -148,7 +148,14 @@ const scheduleNativeAlarm = async (alarm: Alarm): Promise<boolean> => {
     try {
         const fireTime = calculateNextFireTime(alarm);
         const requestCode = alarmIdToRequestCode(alarm.id);
-        await AlarmModule?.setAlarmWithId(fireTime, alarm.id, requestCode);
+        await AlarmModule?.setAlarmWithId(
+            fireTime,
+            alarm.id,
+            requestCode,
+            alarm.name || 'Alarma musical',
+            alarm.snoozeMinutes || 5,
+            alarm.vibrationEnabled,
+        );
         console.log(`[Alarm] Scheduled "${alarm.name || 'Sin nombre'}" (${alarm.id}) for ${new Date(fireTime).toLocaleString()}, code=${requestCode}`);
         return true;
     } catch (e: any) {
@@ -267,7 +274,7 @@ export const useAlarmStore = create<AlarmStore>()(
                 }
             },
 
-            snoozeAlarm: () => {
+            snoozeAlarm: (minutes) => {
                 const { triggeredAlarmId, alarms } = get();
 
                 set({ isRinging: false });
@@ -280,14 +287,22 @@ export const useAlarmStore = create<AlarmStore>()(
 
                 if (triggeredAlarmId) {
                     const alarm = alarms.find(a => a.id === triggeredAlarmId);
-                    const snoozeMs = (alarm?.snoozeMinutes || 5) * 60 * 1000;
+                    const effectiveMinutes = Math.max(1, Math.min(30, minutes ?? alarm?.snoozeMinutes ?? 5));
+                    const snoozeMs = effectiveMinutes * 60 * 1000;
                     const snoozeTime = Date.now() + snoozeMs;
 
-                    console.log(`[Alarm] Snoozing alarm "${alarm?.name}" for ${alarm?.snoozeMinutes || 5} minutes until ${new Date(snoozeTime).toLocaleTimeString()}`);
+                    console.log(`[Alarm] Snoozing alarm "${alarm?.name}" for ${effectiveMinutes} minutes until ${new Date(snoozeTime).toLocaleTimeString()}`);
 
                     // Schedule a snooze via the native module
                     const requestCode = alarmIdToRequestCode(triggeredAlarmId);
-                    AlarmModule?.setAlarmWithId(snoozeTime, triggeredAlarmId, requestCode)
+                    AlarmModule?.setAlarmWithId(
+                        snoozeTime,
+                        triggeredAlarmId,
+                        requestCode,
+                        alarm?.name || 'Alarma musical',
+                        effectiveMinutes,
+                        alarm?.vibrationEnabled !== false,
+                    )
                         .then(() => console.log('[Alarm] Snooze scheduled'))
                         .catch((e: any) => console.error('[Alarm] Error scheduling snooze', e));
                 }
@@ -380,15 +395,14 @@ export const useAlarmStore = create<AlarmStore>()(
                         const firstSong = songsToPlay[0];
                         const { CacheManager } = await import('../services/CacheManager');
                         const remoteUrl = subsonicApi.getStreamUrl(firstSong.id);
-                        const firstUri = remoteUrl.startsWith('tidal://')
-                            ? await subsonicApi.getPlaybackUrl(firstSong.id)
-                            : await CacheManager.getPlaybackUri(firstSong, remoteUrl, true);
+                        const firstUri = await CacheManager.getPlaybackUri(firstSong, remoteUrl, true);
                         const remoteArtworkUrl = subsonicApi.getCoverArtUrl(firstSong.coverArt, 600);
                         const artworkUrl = CacheManager.getCoverArtUri(firstSong.coverArt, remoteArtworkUrl);
 
                         await TrackPlayer.reset();
                         await TrackPlayer.add(buildAlarmTrack(firstSong, firstUri, artworkUrl));
                         await TrackPlayer.play();
+                        await AlarmModule?.stopNativeRinging().catch(() => {});
                         console.log(`⏰ ▶️ Reproduciendo: ${firstSong.title}`);
 
                         usePlayerStore.setState((state) => ({
@@ -409,9 +423,7 @@ export const useAlarmStore = create<AlarmStore>()(
                             for (const song of nextBatch) {
                                 try {
                                     const streamUrl = subsonicApi.getStreamUrl(song.id);
-                                    const uri = streamUrl.startsWith('tidal://')
-                                        ? await subsonicApi.getPlaybackUrl(song.id)
-                                        : await CacheManager.getPlaybackUri(song, streamUrl, false);
+                                    const uri = await CacheManager.getPlaybackUri(song, streamUrl, false);
                                     const art = subsonicApi.getCoverArtUrl(song.coverArt, 600);
                                     const cachedArt = CacheManager.getCoverArtUri(song.coverArt, art);
                                     await TrackPlayer.add(buildAlarmTrack(song, uri, cachedArt));
@@ -426,9 +438,7 @@ export const useAlarmStore = create<AlarmStore>()(
                                 await Promise.all(batch.map(async (song) => {
                                     try {
                                         const streamUrl = subsonicApi.getStreamUrl(song.id);
-                                        const uri = streamUrl.startsWith('tidal://')
-                                            ? await subsonicApi.getPlaybackUrl(song.id)
-                                            : await CacheManager.getPlaybackUri(song, streamUrl, false);
+                                        const uri = await CacheManager.getPlaybackUri(song, streamUrl, false);
                                         const art = subsonicApi.getCoverArtUrl(song.coverArt, 600);
                                         const cachedArt = CacheManager.getCoverArtUri(song.coverArt, art);
                                         await TrackPlayer.add(buildAlarmTrack(song, uri, cachedArt));

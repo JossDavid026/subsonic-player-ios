@@ -22,7 +22,7 @@ type SearchSection =
   | { type: 'songs'; title: string; sourceLabel: string; items: Song[] }
   | { type: 'albums'; title: string; sourceLabel: string; items: Album[] }
   | { type: 'artists'; title: string; sourceLabel: string; items: Artist[] }
-  | { type: 'playlists'; title: string; sourceLabel: string; items: Array<{ playlist: Playlist; source: 'local' | 'navidrome' | 'tidal' }> };
+  | { type: 'playlists'; title: string; sourceLabel: string; items: Array<{ playlist: Playlist; source: 'local' | 'navidrome' }> };
 
 interface SearchScreenProps {
   navigation?: any;
@@ -167,11 +167,11 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
     const sections: SearchSection[] = [];
     if (results.recentSongs.length > 0) sections.push({ type: 'songs', title: 'Recientes', sourceLabel: 'Tu historial', items: results.recentSongs });
     if (results.localSongs.length > 0) sections.push({ type: 'songs', title: 'Canciones', sourceLabel: 'Local', items: results.localSongs });
-    if (results.remoteSongs.length > 0) sections.push({ type: 'songs', title: 'Canciones', sourceLabel: appMode === 'tidal' ? 'Tidal' : 'Navidrome', items: results.remoteSongs });
+    if (results.remoteSongs.length > 0) sections.push({ type: 'songs', title: 'Canciones', sourceLabel: 'Navidrome', items: results.remoteSongs });
     if (results.localAlbums.length > 0) sections.push({ type: 'albums', title: 'Álbumes', sourceLabel: 'Local', items: results.localAlbums });
-    if (results.remoteAlbums.length > 0) sections.push({ type: 'albums', title: 'Álbumes', sourceLabel: appMode === 'tidal' ? 'Tidal' : 'Navidrome', items: results.remoteAlbums });
+    if (results.remoteAlbums.length > 0) sections.push({ type: 'albums', title: 'Álbumes', sourceLabel: 'Navidrome', items: results.remoteAlbums });
     if (results.localArtists.length > 0) sections.push({ type: 'artists', title: 'Artistas', sourceLabel: 'Local', items: results.localArtists });
-    if (results.remoteArtists.length > 0) sections.push({ type: 'artists', title: 'Artistas', sourceLabel: appMode === 'tidal' ? 'Tidal' : 'Navidrome', items: results.remoteArtists });
+    if (results.remoteArtists.length > 0) sections.push({ type: 'artists', title: 'Artistas', sourceLabel: 'Navidrome', items: results.remoteArtists });
     if (results.localPlaylists.length > 0) sections.push({
       type: 'playlists',
       title: 'Playlists',
@@ -181,7 +181,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
     if (results.remotePlaylists.length > 0) sections.push({
       type: 'playlists',
       title: 'Playlists',
-      sourceLabel: appMode === 'tidal' ? 'Tidal' : 'Navidrome',
+      sourceLabel: 'Navidrome',
       items: results.remotePlaylists,
     });
     return sections;
@@ -194,7 +194,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
           <EmptyStateCard
             icon="search-outline"
             title="Busca dentro del modo actual"
-            description={`Verás recientes y resultados de ${appMode === 'local' ? 'tu biblioteca local' : appMode === 'tidal' ? 'Tidal' : 'tu servidor Navidrome'} sin mezclar catálogos.`}
+            description={`Verás recientes y resultados de ${appMode === 'local' ? 'tu biblioteca local' : 'tu servidor Navidrome'} sin mezclar catálogos.`}
           />
           {searchSections.map((section, index) => {
             if (section.type === 'history') {
@@ -398,7 +398,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
       <View style={styles.header}>
         <Text style={[styles.title, { color: currentTheme.colors.text }]}>Buscar</Text>
         <Text style={[styles.subtitle, { color: currentTheme.colors.textSecondary }]}>
-          Recientes y resultados de {appMode === 'tidal' ? 'Tidal' : appMode === 'cloud' ? 'tu servidor' : 'tu dispositivo'} en una sola búsqueda.
+          Recientes y resultados de {appMode === 'cloud' ? 'tu servidor' : 'tu dispositivo'} en una sola búsqueda.
         </Text>
       </View>
 

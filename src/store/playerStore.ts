@@ -15,6 +15,7 @@ import { useWidgetStore } from './widgetStore';
 import { useListeningStatsStore } from './listeningStatsStore';
 import { useNetworkStore } from './networkStore';
 import { useConfigStore } from './configStore';
+import { useAudioFxStore, registerNormalizationListener } from './audioFxStore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NativeModules } from 'react-native';
 import type { ToastAndroidStatic } from 'react-native';
@@ -42,7 +43,7 @@ interface PlayerState {
     idleStopEnabled: boolean;
 }
 
-type AppMode = 'local' | 'cloud' | 'tidal' | null;
+type AppMode = 'local' | 'cloud' | null;
 
 interface PlaybackSession {
     queue: Song[];
@@ -100,6 +101,7 @@ interface PlayerStore {
     setRepeatMode: (mode: 'none' | 'all' | 'one') => void;
     toggleShuffle: () => void;
     setVolume: (volume: number) => void;
+    applyEffectiveVolume: () => void;
     loadAndPlaySong: (song: Song) => Promise<void>;
     playSong: (song: Song, queue?: Song[]) => Promise<void>;
     seekTo: (positionMs: number) => Promise<void>;
@@ -159,7 +161,6 @@ function notifyError(message: string) {
  * Resolve the playback URI for a song.
  * ALWAYS prioritises the local cached/downloaded file. Only falls back
  * to remote streaming when there is no valid local file.
- * For Tidal songs, resolves the tidal:// placeholder to a real stream URL.
  */
 async function getResolvedUri(song: Song, startDownload: boolean = true): Promise<string> {
     // 0. Check if this is a strictly local scanned file
@@ -177,27 +178,6 @@ async function getResolvedUri(song: Song, startDownload: boolean = true): Promis
 
     // 2. Not cached locally — get remote URL
     const remoteUrl = subsonicApi.getStreamUrl(song.id);
-
-    // 3. For Tidal, the stream URL is a placeholder (tidal://id) that must be resolved
-    if (remoteUrl.startsWith('tidal://')) {
-        try {
-            const resolvedUrl = await subsonicApi.resolveStreamUrl(song.id);
-            if (resolvedUrl) {
-                let streamKind = 'unknown';
-                const lower = resolvedUrl.toLowerCase();
-                if (lower.includes('.m3u8') || lower.includes('manifesttype=hls')) streamKind = 'hls';
-                else if (lower.includes('.mpd') || lower.includes('manifesttype=mpeg_dash')) streamKind = 'dash';
-                else if (lower.includes('.m4a') || lower.includes('.mp4') || lower.includes('.aac')) streamKind = 'progressive';
-                console.log(`[Resolve] Tidal stream resolved (${streamKind}): ${song.title}`);
-                return resolvedUrl;
-            }
-            console.warn(`[Resolve] Tidal stream resolution returned empty for: ${song.title}`);
-            return '';
-        } catch (e) {
-            console.error(`[Resolve] Tidal stream resolution failed for: ${song.title}`, e);
-            return '';
-        }
-    }
 
     // 4. Subsonic: use cache manager for streaming + optional background download.
     // On cellular/poor links we avoid implicit background download to reduce data usage.
@@ -245,6 +225,7 @@ const BACKGROUND_IDLE_STOP_MS = 120_000; // 2 min of inactivity in background
 let backgroundStopTimeout: ReturnType<typeof setTimeout> | null = null;
 let trackPlayerListenersAttached = false;
 let persistSessionTimeout: ReturnType<typeof setTimeout> | null = null;
+let pendingScrobbleTimeout: ReturnType<typeof setTimeout> | null = null;
 const PLAYBACK_SESSION_KEY = 'playback_session_v1';
 const PLAYBACK_HISTORY_KEY = 'playback_history_v1';
 const MAX_PLAYBACK_HISTORY = 40;
@@ -311,7 +292,6 @@ async function readPlaybackHistoryFromStorage(): Promise<PlaybackHistoryEntry[]>
 async function prefetchSongForSmoothPlayback(song: Song): Promise<void> {
     const net = useNetworkStore.getState();
     if (net.isCellular || net.isPoorConnection) return;
-    if (subsonicApi.appMode === 'tidal') return;
 
     // Skip strictly local files.
     if (song.id.startsWith('local-') && song.path) return;
@@ -321,13 +301,6 @@ async function prefetchSongForSmoothPlayback(song: Song): Promise<void> {
 
     try {
         const remote = subsonicApi.getStreamUrl(song.id);
-        if (remote.startsWith('tidal://')) {
-            const resolved = await subsonicApi.resolveStreamUrl(song.id);
-            if (!resolved) return;
-            if (!CacheManager.isOfflineDownloadSupportedUrl(resolved)) return;
-            await CacheManager.downloadSong(song, resolved);
-            return;
-        }
         // Subsonic/local-cloud path: this starts background caching.
         await getResolvedUri(song, true);
     } catch (e) {
@@ -343,7 +316,6 @@ function getUpcomingQueueSongs(queue: Song[], fromIndex: number, count: number):
 }
 
 async function prefetchUpcomingQueueSongs(queue: Song[], fromIndex: number, expectedSessionId: number) {
-    if (subsonicApi.appMode === 'tidal') return;
     const upcoming = getUpcomingQueueSongs(queue, fromIndex, QUEUE_PREFETCH_COUNT);
     if (upcoming.length === 0) return;
 
@@ -674,6 +646,11 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                     const { player } = get();
                     const songIndex = player.queue.findIndex((s) => s.id === event.track?.id);
 
+                    // Re-normalizar volumen para la pista recién activa (ReplayGain).
+                    if (songIndex >= 0) {
+                        useAudioFxStore.getState().applyNormalization(player.queue[songIndex]);
+                    }
+
                     if (songIndex >= 0 && songIndex !== player.currentIndex) {
                         const newSong = player.queue[songIndex];
 
@@ -789,8 +766,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                         useListeningStatsStore.getState().recordPlay(newSong);
                         get().pushPlaybackHistory(newSong).catch(console.warn);
 
-                        setTimeout(() => {
-                            subsonicApi.scrobble(newSong.id);
+                        if (pendingScrobbleTimeout) clearTimeout(pendingScrobbleTimeout);
+                        pendingScrobbleTimeout = setTimeout(() => {
+                            pendingScrobbleTimeout = null;
+                            subsonicApi.scrobble(newSong.id).catch(console.warn);
                         }, Math.min(30000, (newSong.duration * 1000) / 2));
 
                         handleSleepTimerTrackChange();
@@ -1397,11 +1376,17 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     },
 
     setVolume: (volume: number) => {
-        TrackPlayer.setVolume(volume).catch(console.error);
-
         set((state) => ({
             player: { ...state.player, volume },
         }));
+        // Apply manual volume combined with the ReplayGain normalization factor.
+        get().applyEffectiveVolume();
+    },
+
+    applyEffectiveVolume: () => {
+        const factor = useAudioFxStore.getState().normalizationFactor ?? 1;
+        const volume = get().player.volume ?? 1;
+        TrackPlayer.setVolume(Math.max(0, Math.min(1, volume * factor))).catch(console.error);
     },
 
     seekTo: async (positionMs: number) => {
@@ -1462,13 +1447,22 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             await TrackPlayer.reset();
 
             const songIndex = queue.findIndex((s) => s.id === song.id);
-            const startIndex = songIndex >= 0 ? songIndex : 0;
+            const requestedIndex = songIndex >= 0 ? songIndex : 0;
+            // Keep the native and JS queues in the same (rotated) order from the
+            // beginning. This lets us append progressively without resetting the
+            // active track later just to restore the original array indexes.
+            const playbackQueue = [
+                ...queue.slice(requestedIndex),
+                ...queue.slice(0, requestedIndex),
+            ];
+            const startIndex = 0;
 
-            // Store the full queue in Zustand state immediately so the UI is correct
+            // The visible queue starts at the selected song, matching TrackPlayer.
+            // originalQueue retains the library order for shuffle restoration.
             set((state) => ({
                 player: {
                     ...state.player,
-                    queue,
+                    queue: playbackQueue,
                     originalQueue: queue,
                     currentIndex: startIndex,
                     currentSong: song,
@@ -1479,8 +1473,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
             // ── Progressive loading strategy ──
             // Slice the initial batch starting from the selected song
-            const initialEnd = Math.min(startIndex + INITIAL_BATCH_SIZE, queue.length);
-            const initialBatch = queue.slice(startIndex, initialEnd);
+            const initialEnd = Math.min(INITIAL_BATCH_SIZE, playbackQueue.length);
+            const initialBatch = playbackQueue.slice(0, initialEnd);
 
             // Resolve URIs and add initial batch
             const initialTracks = (await Promise.all(
@@ -1506,7 +1500,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             useListeningStatsStore.getState().recordPlay(song);
 
             // Start prefetching next songs in parallel with playback.
-            prefetchUpcomingQueueSongs(queue, startIndex, sessionId)
+            prefetchUpcomingQueueSongs(playbackQueue, startIndex, sessionId)
                 .catch((err) => console.warn('[QueuePrefetch] failed:', err));
 
             setTimeout(() => {
@@ -1514,10 +1508,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             }, Math.min(30000, (song.duration * 1000) / 2));
 
             // ── Background loading of remaining songs ──
-            // Two segments to load: songs AFTER the initial batch, then songs BEFORE startIndex
-            const remainingAfter = queue.slice(initialEnd);
-            const remainingBefore = queue.slice(0, startIndex);
-            const remaining = [...remainingAfter, ...remainingBefore];
+            const remaining = playbackQueue.slice(initialEnd);
 
             if (remaining.length > 0) {
                 console.log(`[ProgressiveLoad] Initial batch: ${initialBatch.length} songs. Remaining: ${remaining.length} songs. Loading in background...`);
@@ -1559,56 +1550,9 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                     }
 
                     if (queueLoadSessionId === sessionId) {
-                        console.log(`[ProgressiveLoad] Complete. Total songs in queue: ${queue.length}`);
-
-                        // Now the native queue order is:
-                        // [startIndex..end, end+1..last, 0..startIndex-1]
-                        // We need to update currentIndex in Zustand to match the native order:
-                        // The song is at native index 0.
-                        // Note: currentIndex in Zustand refers to the JS queue (original order),
-                        // but the native queue order is now different.
-                        // To keep everything consistent, rebuild the native queue in the correct order
-                        // now that all tracks are loaded.
-                        try {
-                            if (queueLoadSessionId !== sessionId) return;
-                            if (subsonicApi.appMode === 'tidal') {
-                                // In Tidal this reset/rebuild can cause a brief pause right after play starts.
-                                // Keep current native order to prioritize uninterrupted playback.
-                                console.log('[ProgressiveLoad] Skip final reorder in Tidal mode.');
-                                return;
-                            }
-
-                            const currentPlayer = get().player;
-                            const currentPos = currentPlayer.position;
-                            // Prefer native state: Zustand isPlaying can lag around buffering / focus.
-                            const nativeBefore = await TrackPlayer.getPlaybackState();
-                            const wasPlayingNative = nativeBefore.state === State.Playing;
-                            const wasPlaying = wasPlayingNative || currentPlayer.isPlaying;
-
-                            await TrackPlayer.reset();
-
-                            const allTracks = (await Promise.all(
-                                queue.map((s) => resolveTrackForQueue(s, false))
-                            )).filter(isValidTrack);
-
-                            if (allTracks.length === 0) {
-                                return;
-                            }
-
-                            if (queueLoadSessionId !== sessionId) return;
-
-                            await TrackPlayer.add(allTracks);
-                            await TrackPlayer.skip(startIndex);
-                            if (currentPos > 0) {
-                                await TrackPlayer.seekTo(currentPos / 1000);
-                            }
-                            if (wasPlaying) {
-                                await TrackPlayer.play();
-                            }
-                            console.log('[ProgressiveLoad] Native queue reordered to match JS queue.');
-                        } catch (rebuildErr) {
-                            console.warn('[ProgressiveLoad] Final reorder failed:', rebuildErr);
-                        }
+                        // No reset/rebuild here: it interrupted the active song as soon
+                        // as URI resolution finished (typically after 8–10 seconds).
+                        console.log(`[ProgressiveLoad] Complete without playback interruption. Total songs: ${playbackQueue.length}`);
                     }
                 })();
             }
@@ -1725,6 +1669,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         // Cancel in-flight queue work and idle timers before hard reset.
         queueLoadSessionId += 1;
         get().cancelBackgroundStop();
+        if (pendingScrobbleTimeout) {
+            clearTimeout(pendingScrobbleTimeout);
+            pendingScrobbleTimeout = null;
+        }
         try {
             await TrackPlayer.pause().catch(() => { });
             await TrackPlayer.reset().catch(() => { });
@@ -1750,5 +1698,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         }
     },
 }));
+
+// Re-apply the effective output volume whenever the normalization factor changes
+// (track change or a settings tweak). One-directional: audioFxStore never imports
+// this store; it only fires the registered callback.
+registerNormalizationListener(() => usePlayerStore.getState().applyEffectiveVolume());
 
 export default usePlayerStore;

@@ -4,10 +4,7 @@
     <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
     <item name="colorPrimary">@color/colorPrimary</item>
     <item name="android:statusBarColor">#121212</item>
-    <!-- Disable native focus highlight on Android TV so our custom React Native
-         focus visuals (border, scale, overlay) are the only feedback shown -->
     <item name="android:defaultFocusHighlightEnabled" tools:targetApi="26">false</item>
-    <!-- Ensure views properly participate in the focus system -->
     <item name="android:windowIsTranslucent">false</item>
   </style>
   <style name="Theme.App.SplashScreen" parent="AppTheme">

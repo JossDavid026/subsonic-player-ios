@@ -43,27 +43,7 @@ const CUSTOM_PLAYLIST_IMAGES_KEY = 'customPlaylistImages';
 const PLAYLIST_FETCH_TIMEOUT_MS = 7000;
 const MAX_PLAYLIST_COVER_WARMUP = 12;
 
-async function isTidalPlaylistSessionReady(): Promise<boolean> {
-    const config = useConfigStore.getState();
-    if (config.appMode !== 'tidal') return true;
-    const tokenFromState = useAuthStore.getState().token;
-    if (tokenFromState) return true;
-    const token = await SecureStore.getItemAsync(AUTH_TOKEN_KEY);
-    return Boolean(token);
-}
 
-async function waitForTidalPlaylistSessionReady(timeoutMs: number = 1200): Promise<boolean> {
-    const startedAt = Date.now();
-    let firstAttempt = true;
-    while (Date.now() - startedAt < timeoutMs) {
-        if (await isTidalPlaylistSessionReady()) return true;
-        if (!firstAttempt) {
-            await new Promise((resolve) => setTimeout(resolve, 150));
-        }
-        firstAttempt = false;
-    }
-    return isTidalPlaylistSessionReady();
-}
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -89,7 +69,6 @@ async function getCustomPlaylistImagesScopedKey(): Promise<string> {
         // Ignore parse/storage issues and keep guest scope.
     }
 
-    if (cfg.appMode === 'tidal') return `${CUSTOM_PLAYLIST_IMAGES_KEY}:tidal:${userScope}`;
     if (cfg.appMode === 'cloud') {
         const server = String(cfg.serverConfig?.url || 'no-server')
             .trim()
@@ -266,7 +245,7 @@ export const useLibraryStore = create<LibraryStore>()(
     fetchAlbums: async () => {
         set({ isLoadingAlbums: true });
         try {
-            const size = useConfigStore.getState().appMode === 'tidal' ? 18 : 50;
+            const size = 50;
             const albums = await subsonicApi.getAlbums('newest', size);
             set({ albums });
         } catch (error) {
@@ -279,10 +258,6 @@ export const useLibraryStore = create<LibraryStore>()(
     fetchPlaylists: async () => {
         set({ isLoadingPlaylists: true });
         try {
-            if (!(await waitForTidalPlaylistSessionReady())) {
-                set({ playlists: [] });
-                return;
-            }
             const playlists = await withTimeout(
                 subsonicApi.getPlaylists(),
                 PLAYLIST_FETCH_TIMEOUT_MS,
@@ -370,7 +345,7 @@ export const useLibraryStore = create<LibraryStore>()(
             .map((playlist) => useLocalPlaylistStore.getState().toPlaylist(playlist));
 
         const includeLocalCatalog = appMode === 'local';
-        const includeRemoteCatalog = appMode === 'cloud' || appMode === 'tidal';
+        const includeRemoteCatalog = appMode === 'cloud';
 
         const baseResults: GlobalSearchResults = {
             ...buildEmptyGlobalResults(),
@@ -381,7 +356,7 @@ export const useLibraryStore = create<LibraryStore>()(
             localPlaylists: includeLocalCatalog ? uniquePlaylists(matchedLocalPlaylists) : [],
         };
 
-        const remotePlaylistSource: GlobalSearchPlaylist['source'] = appMode === 'tidal' ? 'tidal' : 'navidrome';
+        const remotePlaylistSource: GlobalSearchPlaylist['source'] = 'navidrome';
         const remotePlaylists = current.playlists
             .filter((playlist) => includesSearchValue([playlist.name, playlist.comment, playlist.owner], normalizedQuery))
             .map((playlist) => ({ playlist, source: remotePlaylistSource }));
@@ -687,9 +662,6 @@ export const useLibraryStore = create<LibraryStore>()(
 
     createPlaylist: async (name: string) => {
         try {
-            if (!(await waitForTidalPlaylistSessionReady())) {
-                return;
-            }
             await subsonicApi.createPlaylist(name);
             await get().fetchPlaylists();
         } catch (error) {
@@ -799,26 +771,6 @@ export const useLibraryStore = create<LibraryStore>()(
             const scopedKey = await getCustomPlaylistImagesScopedKey();
             await AsyncStorage.setItem(scopedKey, JSON.stringify(newImages));
 
-            if (useConfigStore.getState().appMode === 'tidal') {
-                if (uri && !uri.startsWith('http://') && !uri.startsWith('https://') && !uri.startsWith('data:')) {
-                    await subsonicApi.uploadPlaylistCover(playlistId, useConfigStore.getState().tidalCloudUsername || 'david', {
-                        uri,
-                        type: guessMimeFromUri(uri),
-                        name: 'playlist-cover',
-                    });
-                } else {
-                    const forCloud = await playlistCoverUriForCloud(uri);
-                    await subsonicApi.updatePlaylist(
-                        playlistId,
-                        undefined,
-                        undefined,
-                        undefined,
-                        undefined,
-                        forCloud
-                    );
-                }
-                await get().fetchPlaylists();
-            }
         } catch (error) {
             console.error('Error saving custom playlist image:', error);
         }

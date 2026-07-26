@@ -18,7 +18,7 @@ type StartupStatus =
   | 'error';
 
 export interface StartupHealthReport {
-  mode: 'cloud' | 'local' | 'tidal' | 'unknown';
+  mode: 'cloud' | 'local' | 'unknown';
   isOffline: boolean;
   networkQuality: 'good' | 'fair' | 'poor';
   backendReachable: boolean | null;
@@ -69,10 +69,6 @@ export const useStartupStore = create<StartupStore>((set, get) => ({
         set({ status: 'hydrating_config' });
         await useConfigStore.getState().loadConfig();
         const cfg = useConfigStore.getState();
-        // Prefer Navidrome/cloud during boot to avoid heavy Tidal startup on slow networks.
-        if (cfg.serverConfig && cfg.appMode === 'tidal') {
-          await cfg.setAppMode('cloud', { deferHeavyReset: true });
-        }
 
         set({ status: 'hydrating_session' });
         await useAuthStore.getState().loadAuth({
@@ -86,7 +82,7 @@ export const useStartupStore = create<StartupStore>((set, get) => ({
 
         const appMode = useConfigStore.getState().appMode;
         const mode: StartupHealthReport['mode'] =
-          appMode === 'cloud' || appMode === 'local' || appMode === 'tidal' ? appMode : 'unknown';
+          appMode === 'cloud' || appMode === 'local' ? appMode : 'unknown';
 
         set({ status: 'healthcheck_network' });
         const net = await NetInfo.fetch().catch(() => null);

@@ -6,14 +6,12 @@ import { subsonicApi } from '../api/subsonic';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authApi } from '../api/auth';
 import { computeCloudFingerprint } from '../utils/cloudFingerprint';
+import { ServerConfigService } from '../services/ServerConfigService';
 
 interface ConfigState {
   serverConfig: ServerConfig | null;
   isConfigured: boolean;
-  appMode: 'cloud' | 'local' | 'tidal' | null;
-  tidalUnlocked: boolean;
-  tidalCloudUsername: string | null;
-  hasTidalCloudCredentials: boolean;
+  appMode: 'cloud' | 'local' | null;
   localLibraryPath: string | null;
   downloadLyricsForOffline: boolean;
   isLoading: boolean;
@@ -23,11 +21,9 @@ interface ConfigState {
   loadConfig: () => Promise<void>;
   saveConfig: (config: ServerConfig) => Promise<boolean>;
   setAppMode: (
-    mode: 'cloud' | 'local' | 'tidal' | null,
+    mode: 'cloud' | 'local' | null,
     options?: { deferHeavyReset?: boolean }
   ) => Promise<void>;
-  setTidalUnlocked: (unlocked: boolean) => Promise<void>;
-  setTidalCloudCredentials: (username: string, password: string) => Promise<void>;
   setLocalLibraryPath: (path: string | null) => Promise<void>;
   setDownloadLyricsForOffline: (enabled: boolean) => Promise<void>;
   clearConfig: () => Promise<void>;
@@ -40,9 +36,6 @@ interface ConfigState {
 const CONFIG_KEY = 'subsonic_server_config';
 const APP_MODE_KEY = 'subsonic_app_mode';
 const LOCAL_LIB_PATH_KEY = 'subsonic_local_lib_path';
-const TIDAL_UNLOCKED_KEY = 'subsonic_tidal_unlocked';
-const TIDAL_CLOUD_USERNAME_KEY = 'subsonic_tidal_cloud_username';
-const TIDAL_CLOUD_PASSWORD_KEY = 'subsonic_tidal_cloud_password';
 const DOWNLOAD_LYRICS_KEY = 'subsonic_download_lyrics';
 const AUTH_TOKEN_KEY = 'auth_token';
 
@@ -50,9 +43,6 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
   serverConfig: null,
   isConfigured: false,
   appMode: null,
-  tidalUnlocked: false,
-  tidalCloudUsername: null,
-  hasTidalCloudCredentials: false,
   localLibraryPath: null,
   downloadLyricsForOffline: false,
   isLoading: false,
@@ -64,21 +54,15 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
 
       const configJson = await SecureStore.getItemAsync(CONFIG_KEY);
       const authToken = await SecureStore.getItemAsync(AUTH_TOKEN_KEY);
-      const appMode = await AsyncStorage.getItem(APP_MODE_KEY) as 'cloud' | 'local' | 'tidal' | null;
+      const appMode = await AsyncStorage.getItem(APP_MODE_KEY) as 'cloud' | 'local' | null;
       const localPath = await AsyncStorage.getItem(LOCAL_LIB_PATH_KEY);
-      const tidalUnlocked = (await AsyncStorage.getItem(TIDAL_UNLOCKED_KEY)) === '1';
-      const tidalCloudUsername = await AsyncStorage.getItem(TIDAL_CLOUD_USERNAME_KEY);
-      const tidalCloudPassword = await SecureStore.getItemAsync(TIDAL_CLOUD_PASSWORD_KEY);
       const downloadLyricsForOffline = (await AsyncStorage.getItem(DOWNLOAD_LYRICS_KEY)) === '1';
-      const hasTidalCloudCredentials = Boolean(tidalCloudUsername && tidalCloudPassword);
-      if (hasTidalCloudCredentials) {
-        subsonicApi.setTidalCloudCredentials(tidalCloudUsername!, tidalCloudPassword!);
-      } else {
-        subsonicApi.setTidalCloudCredentials('david', '');
-      }
 
       if (configJson) {
-        const config: ServerConfig = JSON.parse(configJson);
+        const storedConfig: ServerConfig = JSON.parse(configJson);
+        const validation = ServerConfigService.validate(storedConfig);
+        if (!validation.config) throw new Error(validation.error || 'Invalid stored server configuration');
+        const config = validation.config;
         subsonicApi.setConfig(config);
         const resolvedMode = appMode || 'cloud';
         subsonicApi.setAppMode(resolvedMode);
@@ -86,22 +70,16 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
           serverConfig: config,
           isConfigured: true,
           appMode: appMode || 'cloud',
-          tidalUnlocked,
-          tidalCloudUsername,
-          hasTidalCloudCredentials,
           localLibraryPath: localPath,
           downloadLyricsForOffline,
           isLoading: false
         });
       } else if (authToken) {
-        if (appMode === 'local' || appMode === 'tidal') {
+        if (appMode === 'local') {
           subsonicApi.setAppMode(appMode);
           set({
             isConfigured: true,
             appMode,
-            tidalUnlocked,
-            tidalCloudUsername,
-            hasTidalCloudCredentials,
             localLibraryPath: localPath,
             downloadLyricsForOffline,
             isLoading: false,
@@ -111,12 +89,15 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
         try {
           const remote = await authApi.getNavidromeCredentials(authToken);
           if (remote?.credentials?.url && remote?.credentials?.username && remote?.credentials?.password) {
-            const config: ServerConfig = {
+            const remoteConfig: ServerConfig = {
               url: remote.credentials.url,
               username: remote.credentials.username,
               password: remote.credentials.password,
               useLegacyAuth: Boolean(remote.credentials.useLegacyAuth),
             };
+            const validation = ServerConfigService.validate(remoteConfig);
+            if (!validation.config) throw new Error(validation.error || 'Invalid remote server configuration');
+            const config = validation.config;
             subsonicApi.setConfig(config);
             subsonicApi.setAppMode('cloud');
             await SecureStore.setItemAsync(CONFIG_KEY, JSON.stringify(config));
@@ -125,9 +106,6 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
               serverConfig: config,
               isConfigured: true,
               appMode: 'cloud',
-              tidalUnlocked,
-              tidalCloudUsername,
-              hasTidalCloudCredentials,
               localLibraryPath: localPath,
               downloadLyricsForOffline,
               isLoading: false,
@@ -139,21 +117,15 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
         }
         set({
           appMode: appMode,
-          tidalUnlocked,
-          tidalCloudUsername,
-          hasTidalCloudCredentials,
           localLibraryPath: localPath,
           downloadLyricsForOffline,
           isLoading: false,
         });
-      } else if (appMode === 'local' || appMode === 'tidal') {
+      } else if (appMode === 'local') {
         subsonicApi.setAppMode(appMode);
         set({
           isConfigured: true,
           appMode,
-          tidalUnlocked,
-          tidalCloudUsername,
-          hasTidalCloudCredentials,
           localLibraryPath: localPath,
           downloadLyricsForOffline,
           isLoading: false
@@ -161,9 +133,6 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       } else {
         set({ 
           appMode: appMode,
-          tidalUnlocked,
-          tidalCloudUsername,
-          hasTidalCloudCredentials,
           localLibraryPath: localPath,
           downloadLyricsForOffline,
           isLoading: false 
@@ -181,6 +150,13 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
   saveConfig: async (config: ServerConfig): Promise<boolean> => {
     try {
       set({ isLoading: true, error: null });
+
+      const validation = ServerConfigService.validate(config);
+      if (!validation.config) {
+        set({ error: validation.error, isLoading: false });
+        return false;
+      }
+      config = validation.config;
 
       // Test connection first
       subsonicApi.setConfig(config);
@@ -231,7 +207,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       }
       set({ 
         appMode: mode,
-        isConfigured: mode === 'local' || mode === 'tidal' || get().serverConfig !== null 
+        isConfigured: mode === 'local' || get().serverConfig !== null
       });
 
       if (previousMode !== mode) {
@@ -262,36 +238,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
     }
   },
 
-  setTidalUnlocked: async (unlocked) => {
-    try {
-      if (unlocked) {
-        await AsyncStorage.setItem(TIDAL_UNLOCKED_KEY, '1');
-      } else {
-        await AsyncStorage.removeItem(TIDAL_UNLOCKED_KEY);
-      }
-      set({ tidalUnlocked: unlocked });
-    } catch (error) {
-      console.error('Error saving tidal unlocked state:', error);
-    }
-  },
 
-  setTidalCloudCredentials: async (username, password) => {
-    try {
-      const trimmedUsername = username.trim();
-      if (!trimmedUsername || !password) {
-        return;
-      }
-      await AsyncStorage.setItem(TIDAL_CLOUD_USERNAME_KEY, trimmedUsername);
-      await SecureStore.setItemAsync(TIDAL_CLOUD_PASSWORD_KEY, password);
-      subsonicApi.setTidalCloudCredentials(trimmedUsername, password);
-      set({
-        tidalCloudUsername: trimmedUsername,
-        hasTidalCloudCredentials: true,
-      });
-    } catch (error) {
-      console.error('Error saving tidal cloud credentials:', error);
-    }
-  },
 
   setLocalLibraryPath: async (path) => {
     try {
@@ -324,18 +271,11 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       await SecureStore.deleteItemAsync(CONFIG_KEY);
       await AsyncStorage.removeItem(APP_MODE_KEY);
       await AsyncStorage.removeItem(LOCAL_LIB_PATH_KEY);
-      await AsyncStorage.removeItem(TIDAL_UNLOCKED_KEY);
-      await AsyncStorage.removeItem(TIDAL_CLOUD_USERNAME_KEY);
       await AsyncStorage.removeItem(DOWNLOAD_LYRICS_KEY);
-      await SecureStore.deleteItemAsync(TIDAL_CLOUD_PASSWORD_KEY);
-      subsonicApi.setTidalCloudCredentials('david', '');
       set({
         serverConfig: null,
         isConfigured: false,
         appMode: null,
-        tidalUnlocked: false,
-        tidalCloudUsername: null,
-        hasTidalCloudCredentials: false,
         localLibraryPath: null,
         downloadLyricsForOffline: false,
         error: null
@@ -348,6 +288,13 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
   testConnection: async (config: ServerConfig): Promise<boolean> => {
     try {
       set({ isLoading: true, error: null });
+
+      const validation = ServerConfigService.validate(config);
+      if (!validation.config) {
+        set({ error: validation.error, isLoading: false });
+        return false;
+      }
+      config = validation.config;
 
       subsonicApi.setConfig(config);
       const isConnected = await subsonicApi.ping();

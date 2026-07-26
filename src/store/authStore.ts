@@ -9,16 +9,6 @@ const AUTH_TOKEN_KEY = 'auth_token';
 const AUTH_USER_KEY = 'auth_user';
 const AUTH_SKIP_KEY = 'auth_skip_local_only';
 
-function shouldAutoTidal(user: AuthUser | null): boolean {
-  if (!user) return false;
-  const email = String(user.email || '').trim().toLowerCase();
-  return (
-    email === 'davidgc@dvguzman.com' ||
-    email === 'ulises@dvguzman.com' ||
-    user.role === 'admin'
-  );
-}
-
 interface AuthState {
   user: AuthUser | null;
   token: string | null;
@@ -27,6 +17,7 @@ interface AuthState {
   skippedLocalOnly: boolean;
   loadAuth: (options?: { skipConfigLoad?: boolean; skipScopedLoads?: boolean }) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
+  loginWithDeviceToken: (token: string) => Promise<void>;
   register: (email: string, name: string, password: string) => Promise<void>;
   skipToLocalOnly: () => Promise<void>;
   logout: () => Promise<void>;
@@ -50,8 +41,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const user = userRaw ? (JSON.parse(userRaw) as AuthUser) : null;
 
       if (token) {
-        // Publish cached session immediately so Tidal cloud requests can use Bearer
-        // while we validate the token with /auth/me during startup.
+        // Publish cached session immediately so requests can use Bearer
         set({ token, user: user || null });
         try {
           const me = await authApi.me(token);
@@ -59,11 +49,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           if (!skipConfigLoad) {
             await useConfigStore.getState().loadConfig();
           }
-          if (shouldAutoTidal(me.user)) {
-            await useConfigStore.getState().setTidalCloudCredentials(me.user.email, 'bearer-session');
-            await useConfigStore.getState().setTidalUnlocked(true);
-            await useConfigStore.getState().setAppMode('tidal', { deferHeavyReset: true });
-          }
+
           if (!skipScopedLoads) {
             await (await import('./listeningStatsStore')).useListeningStatsStore.getState().load();
             await (await import('./downloadStore')).useDownloadStore.getState().loadDownloads();
@@ -75,11 +61,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           const offline = !net || net.isConnected === false || net.isInternetReachable === false;
           if (offline && user) {
             // Keep local session data when offline.
-            if (shouldAutoTidal(user)) {
-              await useConfigStore.getState().setTidalCloudCredentials(user.email, 'bearer-session');
-              await useConfigStore.getState().setTidalUnlocked(true);
-              await useConfigStore.getState().setAppMode('tidal', { deferHeavyReset: true });
-            }
+
             if (!skipScopedLoads) {
               await (await import('./listeningStatsStore')).useListeningStatsStore.getState().load();
               await (await import('./downloadStore')).useDownloadStore.getState().loadDownloads();
@@ -111,11 +93,30 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await AsyncStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
       await AsyncStorage.removeItem(AUTH_SKIP_KEY);
       await useConfigStore.getState().loadConfig();
-      if (shouldAutoTidal(user)) {
-        await useConfigStore.getState().setTidalCloudCredentials(user.email, 'bearer-session');
-        await useConfigStore.getState().setTidalUnlocked(true);
-        await useConfigStore.getState().setAppMode('tidal', { deferHeavyReset: true });
-      }
+
+      await (await import('./listeningStatsStore')).useListeningStatsStore.getState().load();
+      await (await import('./downloadStore')).useDownloadStore.getState().loadDownloads();
+      set({ token, user, skippedLocalOnly: false, isLoading: false, isReady: true });
+    } catch (e) {
+      set({ isLoading: false });
+      throw e;
+    }
+  },
+
+  /**
+   * Adopta una sesión emitida por el emparejamiento de TV. No hay contraseña
+   * de por medio: el token ya es la credencial, y se persiste igual que el de
+   * un login normal para que el resto de la app no distinga el origen.
+   */
+  loginWithDeviceToken: async (token: string) => {
+    set({ isLoading: true });
+    try {
+      const { user } = await authApi.me(token);
+      await SecureStore.setItemAsync(AUTH_TOKEN_KEY, token);
+      await AsyncStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
+      await AsyncStorage.removeItem(AUTH_SKIP_KEY);
+      await useConfigStore.getState().loadConfig();
+
       await (await import('./listeningStatsStore')).useListeningStatsStore.getState().load();
       await (await import('./downloadStore')).useDownloadStore.getState().loadDownloads();
       set({ token, user, skippedLocalOnly: false, isLoading: false, isReady: true });
@@ -133,11 +134,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await AsyncStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
       await AsyncStorage.removeItem(AUTH_SKIP_KEY);
       await useConfigStore.getState().loadConfig();
-      if (shouldAutoTidal(user)) {
-        await useConfigStore.getState().setTidalCloudCredentials(user.email, 'bearer-session');
-        await useConfigStore.getState().setTidalUnlocked(true);
-        await useConfigStore.getState().setAppMode('tidal', { deferHeavyReset: true });
-      }
+
       await (await import('./listeningStatsStore')).useListeningStatsStore.getState().load();
       await (await import('./downloadStore')).useDownloadStore.getState().loadDownloads();
       set({ token, user, skippedLocalOnly: false, isLoading: false, isReady: true });

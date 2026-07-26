@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { StorageAccessFramework } from 'expo-file-system/legacy';
 import { useAuthStore, useConfigStore, useThemeStore, useDialogStore } from '../store';
 import type { ServerConfig } from '../types';
+import { ServerConfigService } from '../services/ServerConfigService';
 
 interface ServerConfigScreenProps {
   navigation?: any;
@@ -72,9 +73,7 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
   const {
     serverConfig,
     appMode,
-    tidalUnlocked,
-    tidalCloudUsername,
-    hasTidalCloudCredentials,
+
     localLibraryPath,
     downloadLyricsForOffline,
     saveConfig,
@@ -85,13 +84,11 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
     saveConfigToAccount,
     clearConfigFromAccount,
     setAppMode,
-    setTidalUnlocked,
-    setTidalCloudCredentials,
+
     setLocalLibraryPath,
     setDownloadLyricsForOffline,
   } = useConfigStore();
   const authUser = useAuthStore((s) => s.user);
-  const isAdmin = useAuthStore((s) => s.isAdmin());
   const logout = useAuthStore((s) => s.logout);
   const { currentTheme } = useThemeStore();
   const showConfirm = useDialogStore((s) => s.showConfirm);
@@ -103,16 +100,7 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
   const [useLegacyAuth, setUseLegacyAuth] = useState(serverConfig?.useLegacyAuth || false);
   const [showPassword, setShowPassword] = useState(false);
   
-  const [showTidalPrompt, setShowTidalPrompt] = useState(false);
 
-  const normalizeUrl = (inputUrl: string): string => {
-    let serverUrl = inputUrl.trim();
-    // Remove trailing slashes
-    serverUrl = serverUrl.replace(/\/+$/, '');
-    // Remove /rest suffix if user included it — the API client adds it automatically
-    serverUrl = serverUrl.replace(/\/rest\/?$/, '');
-    return serverUrl;
-  };
 
   const handlePickLocalFolder = async () => {
     try {
@@ -133,12 +121,18 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
       return;
     }
 
-    const config: ServerConfig = {
-      url: normalizeUrl(url),
+    const candidate: ServerConfig = {
+      url,
       username: username.trim(),
       password,
       useLegacyAuth,
     };
+    const validation = ServerConfigService.validate(candidate);
+    if (!validation.config) {
+      showMessage('Error', validation.error || 'Configuración inválida');
+      return;
+    }
+    const config = validation.config;
 
     const success = await saveConfig(config);
 
@@ -184,12 +178,18 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
       return;
     }
 
-    const config: ServerConfig = {
-      url: normalizeUrl(url),
+    const candidate: ServerConfig = {
+      url,
       username: username.trim(),
       password,
       useLegacyAuth,
     };
+    const validation = ServerConfigService.validate(candidate);
+    if (!validation.config) {
+      showMessage('Error', validation.error || 'Configuración inválida');
+      return;
+    }
+    const config = validation.config;
 
     const connected = await testConnection(config);
 
@@ -258,12 +258,12 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
         <View style={styles.heroTopRow}>
           <View style={[styles.heroPill, { backgroundColor: currentTheme.colors.background }]}>
             <Ionicons
-              name={appMode === 'local' ? 'folder-outline' : appMode === 'tidal' ? 'musical-notes-outline' : 'cloud-outline'}
+              name={appMode === 'local' ? 'folder-outline' : 'cloud-outline'}
               size={14}
               color={currentTheme.colors.primary}
             />
             <Text style={[styles.heroPillText, { color: currentTheme.colors.textSecondary }]}>
-              {appMode === 'local' ? 'Modo local' : appMode === 'tidal' ? 'Tidal activo' : 'Servidor / nube'}
+              {appMode === 'local' ? 'Modo local' : 'Servidor / nube'}
             </Text>
           </View>
           {authUser ? (
@@ -279,20 +279,16 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
         <Text style={[styles.heroTitle, { color: currentTheme.colors.text }]}>
           {appMode === 'local'
             ? 'Tu biblioteca del dispositivo está lista'
-            : appMode === 'tidal'
-              ? 'Tu acceso a Tidal está configurado'
-              : serverConfig
-                ? 'Tu servidor está enlazado'
-                : 'Termina de conectar tu servidor'}
+            : serverConfig
+              ? 'Tu servidor está enlazado'
+              : 'Termina de conectar tu servidor'}
         </Text>
         <Text style={[styles.heroDescription, { color: currentTheme.colors.textSecondary }]}>
           {appMode === 'local'
             ? 'Gestiona carpetas, descargas y apariencia desde una vista más cuidada.'
-            : appMode === 'tidal'
-              ? 'Ajusta descargas, apariencia y acceso premium sin salir de esta pantalla.'
-              : serverConfig
-                ? 'Revisa credenciales, sincronización y herramientas de forma más ordenada.'
-                : 'Introduce URL, usuario y contraseña para dejar lista la experiencia de nube.'}
+            : serverConfig
+              ? 'Revisa credenciales, sincronización y herramientas de forma más ordenada.'
+              : 'Introduce URL, usuario y contraseña para dejar lista la experiencia de nube.'}
         </Text>
 
         <View style={styles.heroStats}>
@@ -310,7 +306,7 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
           </View>
           <View style={[styles.heroStatCard, { backgroundColor: currentTheme.colors.background }]}>
             <Text style={[styles.heroStatValue, { color: currentTheme.colors.text }]}>
-              {serverConfig || appMode === 'local' || appMode === 'tidal' ? 'OK' : 'Pend.'}
+              {serverConfig || appMode === 'local' ? 'OK' : 'Pend.'}
             </Text>
             <Text style={[styles.heroStatLabel, { color: currentTheme.colors.textSecondary }]}>estado</Text>
           </View>
@@ -321,43 +317,27 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
         <SettingsSectionCard
           icon="swap-horizontal-outline"
           title="Modo de uso"
-          description="Selecciona si quieres entrar con tu música local, tu servidor o el catálogo de Tidal."
+          description="Selecciona si quieres entrar con tu música local o tu servidor."
           currentTheme={currentTheme}
         >
           <View style={[styles.tabContainer, { backgroundColor: currentTheme.colors.background }]}>
             <TouchableOpacity 
-              style={[styles.tabButton, appMode === 'local' && !showTidalPrompt && { backgroundColor: currentTheme.colors.primary }]} 
-              onPress={() => { setShowTidalPrompt(false); setAppMode('local'); }}
+              style={[styles.tabButton, appMode === 'local' && { backgroundColor: currentTheme.colors.primary }]}
+              onPress={() => { setAppMode('local'); }}
             >
-              <Ionicons name="folder-outline" size={16} color={appMode === 'local' && !showTidalPrompt ? currentTheme.colors.black : currentTheme.colors.text} />
-              <Text style={[styles.tabButtonText, { color: appMode === 'local' && !showTidalPrompt ? currentTheme.colors.black : currentTheme.colors.text }]}>Local</Text>
+              <Ionicons name="folder-outline" size={16} color={appMode === 'local' ? currentTheme.colors.black : currentTheme.colors.text} />
+              <Text style={[styles.tabButtonText, { color: appMode === 'local' ? currentTheme.colors.black : currentTheme.colors.text }]}>Local</Text>
             </TouchableOpacity>
             <TouchableOpacity 
-              style={[styles.tabButton, appMode === 'cloud' && !showTidalPrompt && { backgroundColor: currentTheme.colors.primary }]} 
-              onPress={() => { setShowTidalPrompt(false); setAppMode('cloud'); }}
+              style={[styles.tabButton, appMode === 'cloud' && { backgroundColor: currentTheme.colors.primary }]}
+              onPress={() => { setAppMode('cloud'); }}
             >
-              <Ionicons name="cloud-outline" size={16} color={appMode === 'cloud' && !showTidalPrompt ? currentTheme.colors.black : currentTheme.colors.text} />
-              <Text style={[styles.tabButtonText, { color: appMode === 'cloud' && !showTidalPrompt ? currentTheme.colors.black : currentTheme.colors.text }]}>Nube</Text>
-            </TouchableOpacity>
-            <TouchableOpacity 
-              style={[styles.tabButton, (appMode === 'tidal' || showTidalPrompt) && { backgroundColor: currentTheme.colors.primary }]} 
-              onPress={() => {
-                if (!isAdmin) {
-                  showMessage('Solo administradores', 'La opcion Tidal esta limitada a cuentas administradoras.');
-                  return;
-                }
-                setShowTidalPrompt(false);
-                setTidalUnlocked(true);
-                setTidalCloudCredentials(authUser?.email || 'admin', 'bearer-session');
-                setAppMode('tidal');
-              }}
-            >
-              <Ionicons name="musical-notes-outline" size={16} color={(appMode === 'tidal' || showTidalPrompt) ? currentTheme.colors.black : currentTheme.colors.text} />
-              <Text style={[styles.tabButtonText, { color: (appMode === 'tidal' || showTidalPrompt) ? currentTheme.colors.black : currentTheme.colors.text }]}>Tidal</Text>
+              <Ionicons name="cloud-outline" size={16} color={appMode === 'cloud' ? currentTheme.colors.black : currentTheme.colors.text} />
+              <Text style={[styles.tabButtonText, { color: appMode === 'cloud' ? currentTheme.colors.black : currentTheme.colors.text }]}>Nube</Text>
             </TouchableOpacity>
           </View>
           <Text style={[styles.sectionFootnote, { color: currentTheme.colors.textSecondary }]}>
-            Activo ahora: {appMode === 'local' ? 'Local' : appMode === 'tidal' ? 'Tidal' : 'Nube'}
+            Activo ahora: {appMode === 'local' ? 'Local' : 'Nube'}
           </Text>
         </SettingsSectionCard>
 
@@ -462,30 +442,7 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
         </View>
         </SettingsSectionCard>
 
-        {appMode === 'tidal' && !showTidalPrompt && (
-          <SettingsSectionCard
-            icon="musical-notes-outline"
-            title="Tidal"
-            description="Estado del acceso premium y atajo para volver a tu biblioteca."
-            currentTheme={currentTheme}
-          >
-          <View style={[styles.localContainer, { backgroundColor: currentTheme.colors.background }]}>
-            <Ionicons name="checkmark-circle" size={48} color={currentTheme.colors.primary} style={{ alignSelf: 'center', marginBottom: 16 }} />
-            <Text style={[styles.label, { color: currentTheme.colors.text, textAlign: 'center' }]}>Tidal Activado</Text>
-            <Text style={[styles.hint, { color: currentTheme.colors.textSecondary, textAlign: 'center', marginBottom: 24 }]}>
-              Estás conectado y listo para escuchar el catálogo de Tidal.
-            </Text>
-            <TouchableOpacity
-              style={[styles.button, { backgroundColor: currentTheme.colors.primary }]}
-              onPress={() => navigation?.goBack()}
-            >
-              <Text style={[styles.buttonText, { color: currentTheme.colors.black }]}>Ir a mi Biblioteca</Text>
-            </TouchableOpacity>
-          </View>
-          </SettingsSectionCard>
-        )}
-
-        {appMode === 'cloud' && !showTidalPrompt && (
+        {appMode === 'cloud' && (
           <SettingsSectionCard
             icon="cloud-outline"
             title="Navidrome / Subsonic"
@@ -507,6 +464,11 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
           <Text style={[styles.hint, { color: currentTheme.colors.textSecondary }]}>
             Ej: https://music.example.com o http://192.168.1.100:4533
           </Text>
+          {ServerConfigService.validate({ url, username, password, useLegacyAuth }).warning ? (
+            <Text style={[styles.hint, { color: '#f5a623', marginTop: 6 }]}>
+              HTTP no cifra tus credenciales. Úsalo solamente en una red local de confianza.
+            </Text>
+          ) : null}
         </View>
 
         <View style={styles.inputGroup}>

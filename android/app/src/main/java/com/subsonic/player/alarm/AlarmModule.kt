@@ -15,7 +15,6 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableNativeMap
-import android.media.AudioManager
 import com.subsonic.player.MainActivity
 import com.subsonic.player.NotificationHelper
 
@@ -32,11 +31,11 @@ class AlarmModule(reactContext: ReactApplicationContext) :
     @ReactMethod
     fun setAlarm(epochMs: Double, promise: Promise) {
         // Legacy single-alarm method — delegates to setAlarmWithId with default code
-        setAlarmWithId(epochMs, "", REQUEST_CODE.toDouble(), promise)
+        setAlarmWithId(epochMs, "", REQUEST_CODE.toDouble(), "Alarma musical", 5.0, true, promise)
     }
 
     @ReactMethod
-    fun setAlarmWithId(epochMs: Double, alarmId: String, requestCode: Double, promise: Promise) {
+    fun setAlarmWithId(epochMs: Double, alarmId: String, requestCode: Double, label: String, snoozeMinutes: Double, vibrationEnabled: Boolean, promise: Promise) {
         try {
             val context = reactApplicationContext
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -61,6 +60,10 @@ class AlarmModule(reactContext: ReactApplicationContext) :
 
             val intent = Intent(context, AlarmReceiver::class.java).apply {
                 putExtra("ALARM_ID", alarmId)
+                putExtra("ALARM_LABEL", label)
+                putExtra("REQUEST_CODE", code)
+                putExtra("SNOOZE_MINUTES", snoozeMinutes.toInt().coerceIn(1, 30))
+                putExtra("VIBRATION_ENABLED", vibrationEnabled)
             }
             val pendingIntent = PendingIntent.getBroadcast(
                 context,
@@ -113,6 +116,7 @@ class AlarmModule(reactContext: ReactApplicationContext) :
 
             val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             notificationManager.cancel(AlarmReceiver.NOTIFICATION_ID)
+            AlarmRingingService.stop(context)
 
             val prefs = context.getSharedPreferences("AlarmPrefs", Context.MODE_PRIVATE)
             prefs.edit()
@@ -144,11 +148,6 @@ class AlarmModule(reactContext: ReactApplicationContext) :
                 val notificationManager = reactApplicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 notificationManager.cancel(AlarmReceiver.NOTIFICATION_ID)
 
-                val audioManager = reactApplicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxVolume, 0)
-                Log.i(NAME, "Volumen maximizado a $maxVolume")
-
                 Log.i(NAME, "⏰ PASO 4/4: Alarm triggered, id=$alarmId")
                 // Return the alarm ID so JS knows which alarm fired
                 promise.resolve(alarmId ?: true)
@@ -163,6 +162,7 @@ class AlarmModule(reactContext: ReactApplicationContext) :
     @ReactMethod
     fun dismissAlarmScreen(promise: Promise) {
         try {
+            AlarmRingingService.stop(reactApplicationContext)
             val activity = reactApplicationContext.currentActivity
             if (activity is MainActivity) {
                 activity.runOnUiThread {
@@ -173,6 +173,16 @@ class AlarmModule(reactContext: ReactApplicationContext) :
             promise.resolve(true)
         } catch (e: Exception) {
             Log.e(NAME, "Failed to dismiss alarm screen", e)
+            promise.reject("ALARM_ERROR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun stopNativeRinging(promise: Promise) {
+        try {
+            AlarmRingingService.stop(reactApplicationContext)
+            promise.resolve(true)
+        } catch (e: Exception) {
             promise.reject("ALARM_ERROR", e.message, e)
         }
     }

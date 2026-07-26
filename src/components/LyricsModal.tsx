@@ -1,17 +1,17 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useRef, useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, type LayoutChangeEvent, type TextStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useProgress } from 'react-native-track-player';
 import { useThemeStore, usePlayerStore, useNetworkStore, useDownloadStore } from '../store';
 import { EmptyStateCard } from './EmptyStateCard';
-import { LyricsService, LyricLine } from '../services/LyricsService';
 import type { Song } from '../types';
+import type { SyncedLyricsState } from '../hooks/useSyncedLyrics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 interface LyricsModalProps {
   visible: boolean;
   onClose: () => void;
   currentSong: Song | null;
+  lyricsState: SyncedLyricsState;
 }
 
 /** Simula “desenfoque” por profundidad: RN no puede difuminar el glyph del texto; opacidad + escala + sombra suave según distancia al verso activo. */
@@ -33,27 +33,32 @@ function inactiveLyricDefocusStyle(distance: number, textSecondary: string): Tex
   };
 }
 
-export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, currentSong }) => {
-  const LYRIC_VISUAL_ADVANCE_SECONDS = 1;
+export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, currentSong, lyricsState }) => {
   const { currentTheme } = useThemeStore();
   const { seekTo } = usePlayerStore();
   const isOffline = useNetworkStore((state) => state.isOffline);
-  const markOfflineLyrics = useDownloadStore((state) => state.markOfflineLyrics);
   const hasOfflineLyrics = useDownloadStore((state) => currentSong ? state.hasOfflineLyrics(currentSong.id) : false);
   const insets = useSafeAreaInsets();
-  const [lyrics, setLyrics] = useState<LyricLine[] | null>(null);
-  const [lyricsSource, setLyricsSource] = useState<'cache' | 'network' | null>(null);
-  const [lyricsFormat, setLyricsFormat] = useState<'synced' | 'plain' | 'none'>('none');
-  const [cachedAt, setCachedAt] = useState<number | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isRefreshingCache, setIsRefreshingCache] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
+  // La obtención de letras y el seguimiento de la línea activa viven en el hook
+  // useSyncedLyrics (SRP); aquí solo presentamos y hacemos scroll a la línea.
+  const {
+    lyrics,
+    source: lyricsSource,
+    format: lyricsFormat,
+    cachedAt,
+    isLoading,
+    isRefreshing: isRefreshingCache,
+    error,
+    activeIndex,
+    reload,
+    forceRefresh: handleForceRefresh,
+  } = lyricsState;
+
   const scrollViewRef = useRef<ScrollView>(null);
-  const [activeIndex, setActiveIndex] = useState(-1);
   const activeIndexRef = useRef(-1);
   const lineMetricsRef = useRef<Record<number, { y: number; h: number }>>({});
   const viewportHeightRef = useRef(0);
-  const { position: currentSeconds } = useProgress(250); // Updates every 250ms for smooth sync
 
   activeIndexRef.current = activeIndex;
 
@@ -71,78 +76,11 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, curr
     scrollViewRef.current.scrollTo({ y: targetY, animated });
   }, []);
 
+  // Al cambiar las líneas (nueva canción / refresco), descartamos las métricas
+  // de posición cacheadas para que el autoscroll se recalcule.
   useEffect(() => {
-    if (visible && currentSong) {
-      loadLyrics();
-    }
-  }, [visible, currentSong?.id]);
-
-  const loadLyrics = async () => {
-    if (!currentSong) return;
-    setIsLoading(true);
-    setError(null);
-    setLyrics(null);
-    setLyricsSource(null);
-    setLyricsFormat('none');
-    setCachedAt(null);
-    setActiveIndex(-1);
-    
-    try {
-      const response = await LyricsService.fetchLyricsForSong(currentSong, {
-        allowNetwork: !isOffline,
-        preferCache: true,
-      });
-      if (response?.syncedLyrics && response.syncedLyrics.length > 0) {
-        lineMetricsRef.current = {};
-        setLyricsSource(response.source || null);
-        setLyricsFormat('synced');
-        setCachedAt(response.cachedAt || null);
-        setLyrics(response.syncedLyrics);
-        markOfflineLyrics(currentSong.id, response.source === 'cache' || hasOfflineLyrics);
-      } else if (response?.plainLyrics) {
-        lineMetricsRef.current = {};
-        setLyricsSource(response.source || null);
-        setLyricsFormat('plain');
-        setCachedAt(response.cachedAt || null);
-        setLyrics([{ time: 0, text: response.plainLyrics }]);
-        markOfflineLyrics(currentSong.id, response.source === 'cache' || hasOfflineLyrics);
-      } else {
-        setError(isOffline ? 'No hay letras guardadas sin conexión para esta canción.' : 'No se encontraron letras.');
-      }
-    } catch (e) {
-      setError(isOffline ? 'No se pudieron leer las letras guardadas.' : 'Error al obtener las letras.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleForceRefresh = async () => {
-    if (!currentSong || isOffline) return;
-    setIsRefreshingCache(true);
-    setError(null);
-    try {
-      const response = await LyricsService.forceRefreshLyricsForSong(currentSong);
-      if (response?.syncedLyrics?.length) {
-        setLyrics(response.syncedLyrics);
-        setLyricsSource('network');
-        setLyricsFormat('synced');
-        setCachedAt(response.cachedAt || Date.now());
-        markOfflineLyrics(currentSong.id, true);
-      } else if (response?.plainLyrics) {
-        setLyrics([{ time: 0, text: response.plainLyrics }]);
-        setLyricsSource('network');
-        setLyricsFormat('plain');
-        setCachedAt(response.cachedAt || Date.now());
-        markOfflineLyrics(currentSong.id, true);
-      } else {
-        setError('No se encontró una versión nueva de la letra.');
-      }
-    } catch {
-      setError('No se pudo refrescar la letra.');
-    } finally {
-      setIsRefreshingCache(false);
-    }
-  };
+    lineMetricsRef.current = {};
+  }, [lyrics]);
 
   const statusPills = [
     lyricsFormat === 'synced'
@@ -157,22 +95,6 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, curr
         : null,
     hasOfflineLyrics ? { icon: 'cloud-done-outline' as const, text: 'Offline lista' } : null,
   ].filter(Boolean) as Array<{ icon: keyof typeof Ionicons.glyphMap; text: string }>;
-
-  useEffect(() => {
-    if (!lyrics || !visible || (lyrics.length === 1 && lyrics[0].time === 0)) return;
-
-    let newIndex = -1;
-    const visualPosition = Math.max(0, currentSeconds + LYRIC_VISUAL_ADVANCE_SECONDS);
-    for (let i = 0; i < lyrics.length; i++) {
-      if (visualPosition >= lyrics[i].time) {
-        newIndex = i;
-      } else {
-        break;
-      }
-    }
-
-    setActiveIndex((prev) => (prev === newIndex ? prev : newIndex));
-  }, [currentSeconds, lyrics, visible]);
 
   useEffect(() => {
     if (!visible || activeIndex < 0) return;
@@ -214,7 +136,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, curr
             title={isOffline ? 'No hay letras offline' : 'No se pudieron mostrar las letras'}
             description={error}
             actionLabel={!isOffline ? 'Reintentar' : undefined}
-            onAction={!isOffline ? loadLyrics : undefined}
+            onAction={!isOffline ? reload : undefined}
           />
         </View>
       ) : (

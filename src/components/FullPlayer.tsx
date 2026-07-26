@@ -8,13 +8,17 @@ import {
   StatusBar,
   Animated as RNAnimated,
   Image,
+  Modal,
+  Pressable,
 } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { GestureHandlerRootView, Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { runOnJS } from 'react-native-reanimated';
+import { useSyncedLyrics } from '../hooks/useSyncedLyrics';
 import DraggableFlatList, {
   ScaleDecorator,
   RenderItemParams,
 } from 'react-native-draggable-flatlist';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { CustomSlider } from './CustomSlider';
 import { usePlayerStore, useThemeStore } from '../store';
 import { useSleepTimerStore } from '../store/sleepTimerStore';
@@ -24,6 +28,8 @@ import { ThemeIcon } from './ThemeIcon';
 import { AnimatedBackground } from './AnimatedBackground';
 import { SleepTimerModal } from './SleepTimerModal';
 import { LyricsModal } from './LyricsModal';
+import { EqualizerModal } from './EqualizerModal';
+import { useAudioFxStore } from '../store/audioFxStore';
 import { useIsTablet } from '../hooks/useIsTablet';
 import { useLandscape } from '../hooks/useLandscape';
 import { subsonicApi } from '../api/subsonic';
@@ -40,6 +46,42 @@ const formatTime = (milliseconds: number): string => {
   const secs = totalSeconds % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 };
+
+// Quick-seek steps (podcast style): back 10s, forward 30s.
+const SEEK_BACK_MS = 10_000;
+const SEEK_FORWARD_MS = 30_000;
+
+// ─── Compact quick-seek controls (live inside the progress time row) ─────────
+
+interface SkipControlsProps {
+  color: string;
+  onSeekBy: (deltaMs: number) => void;
+  style?: any;
+}
+
+const SkipControls: React.FC<SkipControlsProps> = ({ color, onSeekBy, style }) => (
+  <View style={[skipStyles.row, style]}>
+    <TouchableOpacity
+      onPress={() => onSeekBy(-SEEK_BACK_MS)}
+      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+      style={skipStyles.btn}
+    >
+      <MaterialIcons name="replay-10" size={26} color={color} />
+    </TouchableOpacity>
+    <TouchableOpacity
+      onPress={() => onSeekBy(SEEK_FORWARD_MS)}
+      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+      style={skipStyles.btn}
+    >
+      <MaterialIcons name="forward-30" size={26} color={color} />
+    </TouchableOpacity>
+  </View>
+);
+
+const skipStyles = StyleSheet.create({
+  row: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 18 },
+  btn: { paddingHorizontal: 5, paddingVertical: 1 },
+});
 
 // ─── Immersive Fullscreen View ───────────────────────────────────────────────
 
@@ -58,6 +100,7 @@ interface ImmersiveViewProps {
   position: number;
   duration: number;
   onSeek: (value: number) => void;
+  onSeekBy: (deltaMs: number) => void;
   screenWidth: number;
   screenHeight: number;
   currentTheme: any;
@@ -78,6 +121,7 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
   position,
   duration,
   onSeek,
+  onSeekBy,
   screenWidth,
   screenHeight,
   currentTheme,
@@ -226,6 +270,10 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
         />
         <View style={immersiveStyles.timeRow}>
           <Text style={immersiveStyles.timeText}>{formatTime(displayPosition)}</Text>
+          <SkipControls
+            color="rgba(255,255,255,0.62)"
+            onSeekBy={(delta) => { onSeekBy(delta); scheduleHide(); }}
+          />
           <Text style={immersiveStyles.timeText}>{formatTime(displayDuration)}</Text>
         </View>
       </View>
@@ -643,31 +691,56 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
     playPrevious,
     setRepeatMode,
     toggleShuffle,
-    setVolume,
     seekTo,
     playSong,
     reorderQueue,
   } = usePlayerStore();
 
-  const { currentSong, isPlaying, position, duration, repeatMode, shuffleMode, volume, queue, currentIndex } = player;
+  const { currentSong, isPlaying, position, duration, repeatMode, shuffleMode, queue, currentIndex } = player;
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekPosition, setSeekPosition] = useState(0);
   const [showQueue, setShowQueue] = useState(false);
   const [showLyrics, setShowLyrics] = useState(false);
   const [isImmersive, setIsImmersive] = useState(false);
   const [showSleepTimer, setShowSleepTimer] = useState(false);
+  const [showEqualizer, setShowEqualizer] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
+  const eqActive = useAudioFxStore((s) => s.eqMode !== 'off');
   const { currentTheme } = useThemeStore();
   const sleepTimerActive = useSleepTimerStore((s) => s.isActive);
   const { isTablet, screenWidth } = useIsTablet();
   const { isLandscape, screenWidth: lsWidth, screenHeight: lsHeight } = useLandscape();
   const insets = useSafeAreaInsets();
   const bottomPadding = Math.max(insets.bottom, 16);
-  const artSize = isTablet ? screenWidth * 0.35 : screenWidth * 0.75;
+  const artSize = isTablet ? screenWidth * 0.35 : screenWidth * 0.66;
 
   const handleSeek = useCallback(async (value: number) => {
     await seekTo(value);
     setIsSeeking(false);
   }, [seekTo]);
+
+  const handleSeekBy = useCallback((deltaMs: number) => {
+    const max = duration || 0;
+    const target = Math.max(0, Math.min(max, position + deltaMs));
+    seekTo(target);
+  }, [seekTo, position, duration]);
+
+  // Letras compartidas: se obtienen una sola vez aquí y se pasan tanto a la
+  // tarjeta que asoma abajo (línea actual) como a la pantalla completa.
+  const lyricsState = useSyncedLyrics(currentSong, !!currentSong);
+  const openLyrics = useCallback(() => { setShowLyrics(true); setShowQueue(false); }, []);
+  // Tarjeta de letras: se abre a pantalla completa al tocarla o al deslizar hacia arriba.
+  const lyricsCardGesture = React.useMemo(() => {
+    const tap = Gesture.Tap().onEnd(() => { runOnJS(openLyrics)(); });
+    const pan = Gesture.Pan().onEnd((e) => {
+      'worklet';
+      if (e.translationY < -24) runOnJS(openLyrics)();
+    });
+    return Gesture.Race(pan, tap);
+  }, [openLyrics]);
+  const currentLyricLine = lyricsState.isSynced && lyricsState.activeIndex >= 0
+    ? lyricsState.lyrics?.[lyricsState.activeIndex]?.text ?? null
+    : null;
 
   const handleSlidingStart = useCallback((value: number) => {
     setIsSeeking(true);
@@ -736,6 +809,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
         position={position}
         duration={duration || currentSong.duration * 1000}
         onSeek={seekTo}
+        onSeekBy={handleSeekBy}
         screenWidth={lsWidth}
         screenHeight={lsHeight}
         currentTheme={currentTheme}
@@ -771,29 +845,20 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
         <TouchableOpacity onPress={onClose} style={styles.closeButton}>
           <Ionicons name="chevron-down" size={32} color={currentTheme.colors.text} />
         </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: currentTheme.colors.text }]}>{showLyrics ? 'LETRAS' : (showQueue ? 'COLA' : 'REPRODUCIENDO')}</Text>
-        <View style={styles.headerActions}>
-          <TouchableOpacity style={styles.moreButton} onPress={() => setShowSleepTimer(true)}>
-            <Ionicons
-              name={sleepTimerActive ? 'moon' : 'moon-outline'}
-              size={22}
-              color={sleepTimerActive ? currentTheme.colors.primary : currentTheme.colors.text}
-            />
+        <Text style={[styles.headerTitle, { color: currentTheme.colors.text }]} numberOfLines={1}>{showLyrics ? 'LETRAS' : (showQueue ? 'COLA' : 'REPRODUCIENDO')}</Text>
+        {/* Header derecha: X para cerrar letras/cola, o menú ⋮ (Spotify style). */}
+        {showLyrics || showQueue ? (
+          <TouchableOpacity style={styles.closeButton} onPress={() => { setShowLyrics(false); setShowQueue(false); }}>
+            <Ionicons name="close" size={28} color={currentTheme.colors.text} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.moreButton} onPress={() => { setShowLyrics(!showLyrics); setShowQueue(false); }}>
-            <Ionicons
-              name="document-text-outline"
-              size={22}
-              color={showLyrics ? currentTheme.colors.primary : currentTheme.colors.text}
-            />
+        ) : (
+          <TouchableOpacity style={styles.closeButton} onPress={() => setShowMenu(true)}>
+            <Ionicons name="ellipsis-vertical" size={24} color={currentTheme.colors.text} />
+            {(eqActive || sleepTimerActive) && (
+              <View style={[styles.menuIndicatorDot, { backgroundColor: currentTheme.colors.primary }]} />
+            )}
           </TouchableOpacity>
-          <TouchableOpacity style={styles.moreButton} onPress={() => setIsImmersive(true)}>
-            <Ionicons name="expand" size={22} color={currentTheme.colors.text} />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.moreButton} onPress={() => { setShowQueue(!showQueue); setShowLyrics(false); }}>
-            <Ionicons name={showQueue ? "close" : "list"} size={26} color={currentTheme.colors.text} />
-          </TouchableOpacity>
-        </View>
+        )}
       </View>
 
       {showLyrics ? (
@@ -801,6 +866,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
           visible={showLyrics}
           onClose={() => setShowLyrics(false)}
           currentSong={currentSong}
+          lyricsState={lyricsState}
         />
       ) : showQueue ? (
         <View style={styles.queueContainer}>
@@ -811,6 +877,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
             onDragEnd={handleDragEnd}
             showsVerticalScrollIndicator={false}
             containerStyle={styles.dragListContainer}
+            contentContainerStyle={{ paddingBottom: bottomPadding + 16 }}
             activationDistance={10}
           />
         </View>
@@ -836,6 +903,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
               <CustomSlider style={styles.slider} minimumValue={0} maximumValue={displayDuration} value={displayPosition} onSlidingStart={handleSlidingStart} onSlidingComplete={handleSlidingComplete} onValueChange={handleValueChange} minimumTrackTintColor={currentTheme.colors.primary} maximumTrackTintColor={currentTheme.colors.surface} thumbTintColor={currentTheme.colors.text} />
               <View style={styles.timeContainer}>
                 <Text style={[styles.timeText, { color: currentTheme.colors.textSecondary }]}>{formatTime(displayPosition)}</Text>
+                <SkipControls color={currentTheme.colors.textSecondary} onSeekBy={handleSeekBy} />
                 <Text style={[styles.timeText, { color: currentTheme.colors.textSecondary }]}>{formatTime(displayDuration)}</Text>
               </View>
             </View>
@@ -863,11 +931,23 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
                 )}
               </TouchableOpacity>
             </View>
-            <View style={[styles.volumeContainer, { paddingBottom: bottomPadding + 8 }]}>
-              <Ionicons name="volume-low" size={20} color={currentTheme.colors.textSecondary} />
-              <CustomSlider style={styles.volumeSlider} minimumValue={0} maximumValue={1} value={volume} onValueChange={setVolume} minimumTrackTintColor={currentTheme.colors.text} maximumTrackTintColor={currentTheme.colors.surface} thumbTintColor={currentTheme.colors.text} />
-              <Ionicons name="volume-high" size={20} color={currentTheme.colors.textSecondary} />
+            <View style={[styles.bottomBar, { justifyContent: 'flex-end' }]}>
+              <TouchableOpacity style={styles.bottomBarBtn} onPress={() => { setShowQueue(true); setShowLyrics(false); }} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Ionicons name="list" size={22} color={currentTheme.colors.text} />
+                <Text style={[styles.bottomBarLabel, { color: currentTheme.colors.text }]}>Cola</Text>
+              </TouchableOpacity>
             </View>
+            <GestureDetector gesture={lyricsCardGesture}>
+              <View style={[styles.lyricsCard, { backgroundColor: currentTheme.colors.surface, paddingBottom: bottomPadding + 10 }]}>
+                <View style={styles.lyricsCardHeader}>
+                  <Text style={[styles.lyricsCardTitle, { color: currentTheme.colors.text }]}>Letras</Text>
+                  <Ionicons name="chevron-up" size={18} color={currentTheme.colors.textSecondary} />
+                </View>
+                <Text style={[styles.lyricsCardLine, { color: currentLyricLine ? currentTheme.colors.text : currentTheme.colors.textSecondary }]} numberOfLines={1}>
+                  {currentLyricLine ?? (lyricsState.isLoading ? 'Cargando letra…' : 'Toca para ver la letra')}
+                </Text>
+              </View>
+            </GestureDetector>
           </View>
         </View>
       ) : (
@@ -898,6 +978,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
             <CustomSlider style={styles.slider} minimumValue={0} maximumValue={displayDuration} value={displayPosition} onSlidingStart={handleSlidingStart} onSlidingComplete={handleSlidingComplete} onValueChange={handleValueChange} minimumTrackTintColor={currentTheme.colors.primary} maximumTrackTintColor={currentTheme.colors.surface} thumbTintColor={currentTheme.colors.text} />
             <View style={styles.timeContainer}>
               <Text style={[styles.timeText, { color: currentTheme.colors.textSecondary }]}>{formatTime(displayPosition)}</Text>
+              <SkipControls color={currentTheme.colors.textSecondary} onSeekBy={handleSeekBy} />
               <Text style={[styles.timeText, { color: currentTheme.colors.textSecondary }]}>{formatTime(displayDuration)}</Text>
             </View>
           </View>
@@ -927,11 +1008,27 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
             </TouchableOpacity>
           </View>
 
-          <View style={[styles.volumeContainer, { paddingBottom: bottomPadding + 8 }]}>
-            <Ionicons name="volume-low" size={20} color={currentTheme.colors.textSecondary} />
-            <CustomSlider style={styles.volumeSlider} minimumValue={0} maximumValue={1} value={volume} onValueChange={setVolume} minimumTrackTintColor={currentTheme.colors.text} maximumTrackTintColor={currentTheme.colors.surface} thumbTintColor={currentTheme.colors.text} />
-            <Ionicons name="volume-high" size={20} color={currentTheme.colors.textSecondary} />
+          {/* Barra inferior estilo Spotify: cola de reproducción a la derecha. */}
+          <View style={[styles.bottomBar, { justifyContent: 'flex-end' }]}>
+            <TouchableOpacity style={styles.bottomBarBtn} onPress={() => { setShowQueue(true); setShowLyrics(false); }} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Ionicons name="list" size={22} color={currentTheme.colors.text} />
+              <Text style={[styles.bottomBarLabel, { color: currentTheme.colors.text }]}>Cola</Text>
+            </TouchableOpacity>
           </View>
+
+          {/* Tarjeta de letras que asoma abajo (línea actual). Toca o desliza
+              hacia arriba para ver la letra completa (estilo Spotify). */}
+          <GestureDetector gesture={lyricsCardGesture}>
+            <View style={[styles.lyricsCard, { backgroundColor: currentTheme.colors.surface, paddingBottom: bottomPadding + 10 }]}>
+              <View style={styles.lyricsCardHeader}>
+                <Text style={[styles.lyricsCardTitle, { color: currentTheme.colors.text }]}>Letras</Text>
+                <Ionicons name="chevron-up" size={18} color={currentTheme.colors.textSecondary} />
+              </View>
+              <Text style={[styles.lyricsCardLine, { color: currentLyricLine ? currentTheme.colors.text : currentTheme.colors.textSecondary }]} numberOfLines={1}>
+                {currentLyricLine ?? (lyricsState.isLoading ? 'Cargando letra…' : 'Toca para ver la letra')}
+              </Text>
+            </View>
+          </GestureDetector>
         </>
       )}
 
@@ -940,9 +1037,59 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
         visible={showSleepTimer}
         onClose={() => setShowSleepTimer(false)}
       />
+
+      {/* Equalizer Modal */}
+      <EqualizerModal
+        visible={showEqualizer}
+        onClose={() => setShowEqualizer(false)}
+      />
+
+      {/* Menú ⋮ estilo Spotify: ecualizador, pantalla completa y temporizador. */}
+      <Modal visible={showMenu} transparent animationType="fade" onRequestClose={() => setShowMenu(false)}>
+        <Pressable style={styles.menuBackdrop} onPress={() => setShowMenu(false)}>
+          <Pressable style={[styles.menuSheet, { paddingBottom: bottomPadding + 8 }]}>
+            <View style={styles.menuHandle} />
+            <MenuRow
+              icon={eqActive ? 'options' : 'options-outline'}
+              iconColor={eqActive ? currentTheme.colors.primary : currentTheme.colors.text}
+              textColor={currentTheme.colors.text}
+              label="Ecualizador"
+              onPress={() => { setShowMenu(false); setShowEqualizer(true); }}
+            />
+            <MenuRow
+              icon="expand"
+              iconColor={currentTheme.colors.text}
+              textColor={currentTheme.colors.text}
+              label="Pantalla completa"
+              onPress={() => { setShowMenu(false); setIsImmersive(true); }}
+            />
+            <MenuRow
+              icon={sleepTimerActive ? 'moon' : 'moon-outline'}
+              iconColor={sleepTimerActive ? currentTheme.colors.primary : currentTheme.colors.text}
+              textColor={currentTheme.colors.text}
+              label={sleepTimerActive ? 'Temporizador (activo)' : 'Temporizador de apagado'}
+              onPress={() => { setShowMenu(false); setShowSleepTimer(true); }}
+            />
+          </Pressable>
+        </Pressable>
+      </Modal>
     </GestureHandlerRootView>
   );
 };
+
+// Fila del menú ⋮ (icono + etiqueta). Componente pequeño y reutilizable (SRP).
+const MenuRow: React.FC<{
+  icon: keyof typeof Ionicons.glyphMap;
+  iconColor: string;
+  textColor: string;
+  label: string;
+  onPress: () => void;
+}> = ({ icon, iconColor, textColor, label, onPress }) => (
+  <TouchableOpacity style={styles.menuRow} onPress={onPress}>
+    <Ionicons name={icon} size={24} color={iconColor} style={styles.menuRowIcon} />
+    <Text style={[styles.menuRowLabel, { color: textColor }]}>{label}</Text>
+  </TouchableOpacity>
+);
 
 const styles = StyleSheet.create({
   container: {
@@ -966,9 +1113,19 @@ const styles = StyleSheet.create({
     padding: 8,
   },
   headerTitle: {
+    flex: 1,
+    textAlign: 'center',
     fontSize: 12,
     fontWeight: '600',
     letterSpacing: 2,
+  },
+  menuIndicatorDot: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 7,
+    height: 7,
+    borderRadius: 4,
   },
   moreButton: {
     padding: 8,
@@ -979,9 +1136,13 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   artContainer: {
+    // flex:1 lets the artwork absorb whatever vertical space is left over so the
+    // transport controls below always fit on screen and keep
+    // even spacing, instead of the fixed column overflowing under the gesture bar.
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 32,
+    paddingVertical: 12,
   },
   infoContainer: {
     paddingHorizontal: 32,
@@ -1047,15 +1208,84 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  volumeContainer: {
+  // Barra inferior (Cola / Letras) estilo Spotify.
+  bottomBar: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 32,
+    paddingTop: 12,
   },
-  volumeSlider: {
-    flex: 1,
+  bottomBarBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+  },
+  bottomBarLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    letterSpacing: 0.5,
+  },
+  // Tarjeta de letras (asoma abajo, estilo Spotify).
+  lyricsCard: {
     marginHorizontal: 16,
-    height: 40,
+    marginTop: 6,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingTop: 12,
+    paddingHorizontal: 16,
+  },
+  lyricsCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  lyricsCardTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  lyricsCardLine: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  // Menú ⋮ (bottom sheet).
+  menuBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  menuSheet: {
+    // Fondo sólido (independiente del tema, cuyo `surface` puede ser translúcido)
+    // para que no se transparenten los controles del reproductor detrás.
+    backgroundColor: '#1e1e1e',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingTop: 8,
+    paddingHorizontal: 8,
+  },
+  menuHandle: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.3)',
+    marginBottom: 12,
+  },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 16,
+    paddingHorizontal: 16,
+  },
+  menuRowIcon: {
+    width: 32,
+  },
+  menuRowLabel: {
+    fontSize: 16,
+    fontWeight: '500',
   },
   repeatOneBadge: {
     position: 'absolute',

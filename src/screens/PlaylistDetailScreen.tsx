@@ -78,7 +78,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
             ? (CacheManager.getPlaylistCoverUri(playlistId, customPlaylistImages[playlistId] || playlist?.coverArt || null)
                 || customPlaylistImages[playlistId]
                 || playlist?.coverArt)
-            : customPlaylistImages[playlistId] || playlist?.coverArt;
+            : (playlistId ? customPlaylistImages[playlistId] : undefined) || playlist?.coverArt;
 
     // Rename state for local playlists
     const [isRenaming, setIsRenaming] = useState(false);
@@ -802,7 +802,6 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                 )}
                 onDragEnd={handleDragEnd}
                 activationDistance={10}
-                data={filteredSongs}
                 ListEmptyComponent={
                     isLocalMode || filterQuery ? (
                         <View style={offlineStyles.emptyContainer}>
@@ -832,7 +831,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                     setIsAddSongsModalVisible(true);
                 }}
             />
-            {Boolean(playlistId) && (
+            {playlistId ? (
                 <PlaylistAddSongsModal
                     visible={isAddSongsModalVisible}
                     playlistId={playlistId}
@@ -841,7 +840,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                         loadPlaylistDetails(); // Refresh to show newly added songs
                     }}
                 />
-            )}
+            ) : null}
             <Modal
                 visible={!!songOptionsContext}
                 transparent

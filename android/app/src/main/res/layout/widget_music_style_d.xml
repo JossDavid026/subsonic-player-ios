@@ -1,91 +1,101 @@
 <?xml version="1.0" encoding="utf-8"?>
-<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Estilo D · Píldora: una sola fila para widgets de poca altura (4x1).
+     Portada pequeña, texto y controles compactos. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_surface_pill"
-    android:paddingStart="16dp"
-    android:paddingEnd="16dp"
-    android:paddingTop="8dp"
-    android:paddingBottom="8dp">
+    android:background="@drawable/widget_bg_surface_pill">
+
+    <ImageView
+        android:id="@+id/widget_backdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:gravity="center_vertical">
+        android:paddingStart="10dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="8dp">
+
+        <ImageView
+            android:id="@+id/widget_cover"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:src="@drawable/widget_cover_placeholder" />
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            android:paddingStart="10dp"
+            android:paddingEnd="8dp">
 
             <TextView
                 android:id="@+id/widget_title"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Por Qué Te Vas"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:text="Subsonic Player"
                 android:textColor="@color/widget_on_surface"
-                android:textSize="15.5sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/widget_artist"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="TINI, Cali Y El Dandee"
-                android:textColor="@color/widget_on_surface"
-                android:textSize="12.5sp" />
-
-            <ProgressBar
-                style="@android:style/Widget.ProgressBar.Horizontal"
-                android:id="@+id/widget_progress"
                 android:layout_width="match_parent"
-                android:layout_height="4dp"
-                android:layout_marginTop="10dp"
-                android:max="100"
-                android:progress="55"
-            android:progressDrawable="@drawable/widget_progress_yellow" />
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:text="Elige una pista…"
+                android:textColor="@color/widget_on_surface_variant"
+                android:textSize="12sp" />
         </LinearLayout>
 
-        <LinearLayout
-            android:id="@+id/widget_controls_bg"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
+        <ImageButton
+            android:id="@+id/widget_btn_prev"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/widget_chip_flat"
+            android:contentDescription="Anterior"
+            android:padding="7dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_prev"
+            android:tint="@color/widget_on_surface" />
 
-            <ImageButton
-                android:id="@+id/widget_btn_prev"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:background="@drawable/widget_tonal_button"
-                android:scaleType="centerInside"
-                android:src="@android:drawable/ic_media_previous"
-                android:tint="@color/widget_on_surface" />
+        <ImageButton
+            android:id="@+id/widget_btn_play"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/widget_play_button"
+            android:contentDescription="Reproducir o pausar"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_play"
+            android:tint="@android:color/white" />
 
-            <ImageButton
-                android:id="@+id/widget_btn_play"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
-                android:layout_marginStart="8dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/widget_primary_button"
-                android:scaleType="centerInside"
-                android:src="@android:drawable/ic_media_play"
-                android:tint="@android:color/white" />
-
-            <ImageButton
-                android:id="@+id/widget_btn_next"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:background="@drawable/widget_tonal_button"
-                android:scaleType="centerInside"
-                android:src="@android:drawable/ic_media_next"
-                android:tint="@color/widget_on_surface" />
-        </LinearLayout>
+        <ImageButton
+            android:id="@+id/widget_btn_next"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/widget_chip_flat"
+            android:contentDescription="Siguiente"
+            android:padding="7dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_next"
+            android:tint="@color/widget_on_surface" />
     </LinearLayout>
 
-</RelativeLayout>
+</FrameLayout>

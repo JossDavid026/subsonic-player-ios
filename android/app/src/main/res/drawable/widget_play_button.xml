@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Círculo del botón principal. El color real lo pone el proveedor con el
+     acento del tema (API 31+); este es el valor por defecto y el de la vista
+     previa del selector de widgets. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="@color/widget_primary" />
+</shape>

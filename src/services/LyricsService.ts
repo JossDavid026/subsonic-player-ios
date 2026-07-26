@@ -17,6 +17,8 @@ export interface LyricsResponse {
 
 export class LyricsService {
   private static CACHE_PREFIX = '@lyrics_cache:';
+  private static REQUEST_TIMEOUT_MS = 8_000;
+  private static inflightRequests = new Map<string, Promise<LyricsResponse | null>>();
 
   private static normalizePart(value?: string): string {
     return String(value || '')
@@ -59,43 +61,157 @@ export class LyricsService {
       .filter(Boolean) as LyricLine[];
   }
 
+  private static cleanSearchPart(value: string): string {
+    return value
+      .replace(/\s*[\(\[].*?(?:feat\.?|ft\.?|remaster(?:ed)?|version|edit|mix).*?[\)\]]/gi, '')
+      .replace(/\s+(?:feat\.?|ft\.).*$/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  private static lyricsFromData(data: any): LyricsResponse | null {
+    if (!data) return null;
+    const synced = data.syncedLyrics ? this.parseSyncedLyrics(data.syncedLyrics) : null;
+    const plain = typeof data.plainLyrics === 'string' && data.plainLyrics.trim()
+      ? data.plainLyrics
+      : null;
+    if (!synced?.length && !plain) return null;
+    return {
+      syncedLyrics: synced?.length ? synced : null,
+      plainLyrics: plain,
+      provider: 'LRCLIB',
+      source: 'network',
+    };
+  }
+
+  private static async requestJson(url: string, retries = 1): Promise<any | null> {
+    for (let attempt = 0; attempt <= retries; attempt += 1) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), this.REQUEST_TIMEOUT_MS);
+      try {
+        const response = await fetch(url, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+        if (response.ok) return await response.json();
+
+        // Un resultado exacto inexistente no mejorará con un reintento.
+        if (response.status === 404) return null;
+        if (response.status < 500 && response.status !== 429) return null;
+      } catch (error) {
+        if (attempt === retries) {
+          console.warn('LRCLIB request failed:', error);
+        }
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    return null;
+  }
+
+  private static candidateScore(
+    candidate: any,
+    trackName: string,
+    artistName: string,
+    albumName?: string,
+    durationInSeconds?: number
+  ): number {
+    const title = this.normalizePart(candidate?.trackName);
+    const artist = this.normalizePart(candidate?.artistName);
+    const album = this.normalizePart(candidate?.albumName);
+    const wantedTitle = this.normalizePart(trackName);
+    const wantedArtist = this.normalizePart(artistName);
+    const wantedAlbum = this.normalizePart(albumName);
+    let score = 0;
+    if (title === wantedTitle) score += 8;
+    else if (title.includes(wantedTitle) || wantedTitle.includes(title)) score += 3;
+    if (artist === wantedArtist) score += 8;
+    else if (artist.includes(wantedArtist) || wantedArtist.includes(artist)) score += 3;
+    if (wantedAlbum && album === wantedAlbum) score += 2;
+    if (durationInSeconds && candidate?.duration) {
+      const difference = Math.abs(Number(candidate.duration) - durationInSeconds);
+      if (difference <= 2) score += 5;
+      else if (difference <= 5) score += 2;
+      else if (difference > 15) score -= 4;
+    }
+    if (candidate?.syncedLyrics) score += 1;
+    return score;
+  }
+
+  private static async fetchLyricsUncached(
+    trackName: string,
+    artistName: string,
+    albumName?: string,
+    durationInSeconds?: number
+  ): Promise<LyricsResponse | null> {
+    const exactParams = new URLSearchParams({
+      track_name: trackName.trim(),
+      artist_name: artistName.trim(),
+    });
+    if (albumName?.trim()) exactParams.append('album_name', albumName.trim());
+    if (durationInSeconds && durationInSeconds > 0) {
+      exactParams.append('duration', Math.round(durationInSeconds).toString());
+    }
+
+    const exactData = await this.requestJson(`https://lrclib.net/api/get?${exactParams.toString()}`);
+    const exactLyrics = this.lyricsFromData(exactData);
+    if (exactLyrics) return exactLyrics;
+
+    // Los tags de archivos suelen incluir “feat.”, “remastered”, etc. LRCLIB puede
+    // rechazar la consulta exacta, así que buscamos y elegimos el mejor candidato.
+    const cleanTrack = this.cleanSearchPart(trackName) || trackName.trim();
+    const cleanArtist = this.cleanSearchPart(artistName) || artistName.trim();
+    const searchParams = new URLSearchParams({
+      track_name: cleanTrack,
+      artist_name: cleanArtist,
+    });
+    const searchData = await this.requestJson(
+      `https://lrclib.net/api/search?${searchParams.toString()}`
+    );
+    if (!Array.isArray(searchData) || searchData.length === 0) return null;
+
+    const ranked = searchData
+      .filter((candidate) => candidate?.syncedLyrics || candidate?.plainLyrics)
+      .map((candidate) => ({
+        candidate,
+        score: this.candidateScore(candidate, cleanTrack, cleanArtist, albumName, durationInSeconds),
+      }))
+      .sort((a, b) => b.score - a.score);
+
+    // Evita mostrar una canción distinta cuando la búsqueda es demasiado ambigua.
+    if (!ranked[0] || ranked[0].score < 8) return null;
+    return this.lyricsFromData(ranked[0].candidate);
+  }
+
   static async fetchLyrics(
     trackName: string,
     artistName: string,
     albumName?: string,
     durationInSeconds?: number
   ): Promise<LyricsResponse | null> {
-    try {
-      if (!trackName || !artistName) return null;
+    if (!trackName?.trim() || !artistName?.trim()) return null;
 
-      const params = new URLSearchParams({
-        track_name: trackName,
-        artist_name: artistName,
-      });
+    const requestKey = [
+      this.normalizePart(trackName),
+      this.normalizePart(artistName),
+      this.normalizePart(albumName),
+      Math.round(durationInSeconds || 0),
+    ].join('|');
+    const existing = this.inflightRequests.get(requestKey);
+    if (existing) return existing;
 
-      if (albumName) params.append('album_name', albumName);
-      if (durationInSeconds && durationInSeconds > 0) {
-        params.append('duration', durationInSeconds.toString());
+    const request = this.fetchLyricsUncached(
+      trackName,
+      artistName,
+      albumName,
+      durationInSeconds
+    ).finally(() => {
+      if (this.inflightRequests.get(requestKey) === request) {
+        this.inflightRequests.delete(requestKey);
       }
-
-      const response = await fetch(`https://lrclib.net/api/get?${params.toString()}`);
-
-      if (response.ok) {
-        const data = await response.json();
-        const synced = data.syncedLyrics ? this.parseSyncedLyrics(data.syncedLyrics) : null;
-        
-        return {
-          syncedLyrics: synced,
-          plainLyrics: data.plainLyrics || null,
-          provider: 'LRCLIB',
-          source: 'network',
-        };
-      }
-      return null;
-    } catch (error) {
-      console.warn('LRCLIB fetch failed:', error);
-      return null;
-    }
+    });
+    this.inflightRequests.set(requestKey, request);
+    return request;
   }
 
   static async getCachedLyrics(song: Pick<Song, 'id' | 'title' | 'artist' | 'album'>): Promise<LyricsResponse | null> {

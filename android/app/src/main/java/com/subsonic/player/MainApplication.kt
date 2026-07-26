@@ -24,6 +24,9 @@ import com.subsonic.player.alarm.AlarmPackage
 import com.subsonic.player.widget.WidgetPackage
 import com.subsonic.player.tv.TvPackage
 import com.subsonic.player.metadata.MusicMetadataPackage
+import com.subsonic.player.equalizer.EqualizerPackage
+import com.subsonic.player.audiofx.AudioEffectsPackage
+import com.subsonic.player.download.DownloadNotificationPackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -48,6 +51,9 @@ class MainApplication : Application(), ReactApplication {
                 add(TvPackage())
               }
               add(MusicMetadataPackage())
+              add(EqualizerPackage())
+              add(AudioEffectsPackage())
+              add(DownloadNotificationPackage())
             }
 
           override fun getJSMainModuleName(): String = ".expo/.virtual-metro-entry"

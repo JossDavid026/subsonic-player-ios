@@ -17,7 +17,7 @@ export function playlistSongFingerprint(song: Song): string {
  *
  * - Mismo `id`: se deja la primera aparición.
  * - Mismo título+artista con mezcla de preview (~≤60s) y tema largo (≥90s): se deja solo
- *   la entrada de mayor duración (Tidal suele listar preview 30s y el álbum por separado).
+ *   la entrada de mayor duración.
  * - Resto del mismo título+artista: dedupe por fingerprint título+artista+duración, primera gana.
  */
 export function getPlaylistDuplicateIndices(songs: Song[]): number[] {

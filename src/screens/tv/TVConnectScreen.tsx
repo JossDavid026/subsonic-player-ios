@@ -1,13 +1,24 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, StyleSheet, NativeModules, NativeEventEmitter, TextInput, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, StyleSheet, TextInput, ActivityIndicator, Alert, Platform } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { useConfigStore, useThemeStore } from '../../store';
+import { useAuthStore } from '../../store/authStore';
 import { AnimatedBackground, TVFocusable } from '../../components';
 import { Ionicons } from '@expo/vector-icons';
 import type { ServerConfig } from '../../types';
+import { authApi } from '../../api/auth';
+import { TvPairingService } from '../../services/TvPairingService';
 
-const { TvAuthModule } = NativeModules;
-const authEventEmitter = new NativeEventEmitter(TvAuthModule);
+type PairingStatus = 'starting' | 'waiting' | 'approved' | 'denied' | 'expired' | 'error';
+
+function wait(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Etiqueta que verá el usuario en la lista de dispositivos vinculados. */
+function deviceName(): string {
+    return Platform.OS === 'android' ? 'Televisión Android' : 'Televisión';
+}
 
 const FocusableTextInput = (props: any) => {
     const [isFocused, setIsFocused] = useState(false);
@@ -33,7 +44,14 @@ const FocusableTextInput = (props: any) => {
 export const TVConnectScreen = ({ navigation }: any) => {
     const { currentTheme } = useThemeStore();
     const { saveConfig, isLoading } = useConfigStore();
-    const [ipAddress, setIpAddress] = useState<string>('');
+    const loginWithDeviceToken = useAuthStore((state) => state.loginWithDeviceToken);
+
+    const [pairingCode, setPairingCode] = useState<string | null>(null);
+    const [pairingStatus, setPairingStatus] = useState<PairingStatus>('starting');
+    const [pairingError, setPairingError] = useState<string | null>(null);
+    // Los códigos caducan a los 10 minutos; incrementar esto reinicia el efecto
+    // y pide uno nuevo sin salir de la pantalla.
+    const [pairingAttempt, setPairingAttempt] = useState(0);
 
     // Manual Login State
     const [url, setUrl] = useState('');
@@ -43,45 +61,69 @@ export const TVConnectScreen = ({ navigation }: any) => {
 
     const colors = currentTheme.colors;
 
-    useEffect(() => {
-        // Get local IP
-        TvAuthModule.getLocalIpAddress()
-            .then((ip: string) => {
-                setIpAddress(ip);
-                // Start listening on port 4533
-                return TvAuthModule.startAuthServer(4533);
-            })
-            .catch((e: Error) => console.error(e));
+    // Un solo flag para el desmontaje: el sondeo es un bucle asíncrono largo y
+    // debe dejar de tocar el estado en cuanto la pantalla desaparece.
+    const isMountedRef = useRef(true);
 
-        const subscription = authEventEmitter.addListener('onTvAuthCredentialsReceived', async (data: string) => {
+    useEffect(() => {
+        isMountedRef.current = true;
+
+        /**
+         * Flujo device code: la TV pide una solicitud de emparejamiento, muestra
+         * el código corto y sondea hasta que un celular con sesión lo apruebe.
+         * Nada sensible circula por la red local; el token que llega al final es
+         * una sesión propia de esta TV, revocable desde el celular.
+         */
+        const runPairing = async () => {
             try {
-                const creds = JSON.parse(data);
-                if (creds.url && creds.username && creds.password) {
-                    await saveConfig({
-                        url: creds.url,
-                        username: creds.username,
-                        password: creds.password,
-                        useLegacyAuth: creds.useLegacyAuth || false
-                    });
-                    TvAuthModule.stopAuthServer(); // We don't need it anymore
+                const start = await authApi.startTvPairing(deviceName());
+                if (!isMountedRef.current) return;
+                setPairingCode(start.userCode);
+                setPairingStatus('waiting');
+
+                const deadline = Date.now() + start.expiresInSeconds * 1000;
+                const intervalMs = Math.max(2, start.intervalSeconds) * 1000;
+
+                while (isMountedRef.current && Date.now() < deadline) {
+                    await wait(intervalMs);
+                    if (!isMountedRef.current) return;
+
+                    const result = await authApi.pollTvPairing(start.deviceCode);
+                    if (!isMountedRef.current) return;
+
+                    if (result.status === 'pending') continue;
+
+                    if (result.status === 'approved') {
+                        setPairingStatus('approved');
+                        // El token sustituye a cualquier envío de contraseña: con
+                        // él la TV lee su configuración por HTTPS desde la API.
+                        await loginWithDeviceToken(result.token);
+                        return;
+                    }
+
+                    if (result.status === 'denied') {
+                        setPairingStatus('denied');
+                        return;
+                    }
+
+                    setPairingStatus('expired');
+                    return;
                 }
-            } catch (error) {
-                console.error("Invalid credentials payload received", error);
+
+                if (isMountedRef.current) setPairingStatus('expired');
+            } catch (error: any) {
+                if (!isMountedRef.current) return;
+                setPairingStatus('error');
+                setPairingError('No se pudo contactar con el servicio de vinculación.');
             }
-        });
+        };
+
+        void runPairing();
 
         return () => {
-            subscription.remove();
-            TvAuthModule.stopAuthServer();
+            isMountedRef.current = false;
         };
-    }, []);
-
-    const normalizeUrl = (inputUrl: string): string => {
-        let serverUrl = inputUrl.trim();
-        serverUrl = serverUrl.replace(/\/+$/, '');
-        serverUrl = serverUrl.replace(/\/rest\/?$/, '');
-        return serverUrl;
-    };
+    }, [pairingAttempt]);
 
     const handleManualSave = async () => {
         if (!url || !username || !password) {
@@ -89,9 +131,11 @@ export const TVConnectScreen = ({ navigation }: any) => {
             return;
         }
 
+        // La normalización y validación de la URL viven en ServerConfigService,
+        // invocado por saveConfig: aquí no se replica ninguna regla.
         const config: ServerConfig = {
-            url: normalizeUrl(url),
-            username: username.trim(),
+            url,
+            username,
             password,
             useLegacyAuth,
         };
@@ -99,11 +143,26 @@ export const TVConnectScreen = ({ navigation }: any) => {
         const success = await saveConfig(config);
 
         if (!success) {
-            Alert.alert('Error', 'No se pudo conectar al servidor');
+            Alert.alert('Error', useConfigStore.getState().error || 'No se pudo conectar al servidor');
         }
     };
 
-    const qrValue = JSON.stringify({ ip: ipAddress, port: 4533, action: 'subsonic_tv_auth' });
+    // El QR sólo transporta el código: sin una cuenta que lo apruebe no sirve
+    // de nada, así que ya no hay ningún secreto delante de la cámara.
+    const qrValue = pairingCode ? TvPairingService.encodeOffer(pairingCode) : '';
+
+    const statusMessage = (): string => {
+        switch (pairingStatus) {
+            case 'starting': return 'Generando código…';
+            case 'waiting': return 'Esperando la aprobación desde el celular…';
+            case 'approved': return 'Vinculada. Cargando tu biblioteca…';
+            case 'denied': return 'La vinculación se rechazó desde el celular.';
+            case 'expired': return 'El código caducó.';
+            case 'error': return pairingError || 'No se pudo iniciar la vinculación.';
+        }
+    };
+
+    const canRetry = pairingStatus === 'expired' || pairingStatus === 'denied' || pairingStatus === 'error';
 
     return (
         <View style={styles.container}>
@@ -115,22 +174,50 @@ export const TVConnectScreen = ({ navigation }: any) => {
                     <Ionicons name="tv-outline" size={60} color={colors.primary} style={{ marginBottom: 10, alignSelf: 'center' }} />
                     <Text style={[styles.title, { color: colors.text }]}>Vincular Televisión</Text>
                     <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                        Abre Subsonic Player en el celular.
-                        Ve a Configuración ➔ Dispositivos y escanea el código.
+                        Inicia sesión en Subsonic Player en el celular.
+                        Ve a Configuración ➔ Dispositivos y escanea el código,
+                        o escribe el código de abajo.
                     </Text>
 
                     <View style={[styles.qrWrapper, { backgroundColor: '#fff', padding: 16 }]}>
-                        {ipAddress ? (
+                        {qrValue ? (
                             <QRCode value={qrValue} size={150} />
                         ) : (
-                            <Text style={{ color: '#000' }}>Cargando QR...</Text>
+                            <Text style={{ color: '#000' }}>Generando código…</Text>
                         )}
                     </View>
 
-                    {Boolean(ipAddress) && (
-                        <Text style={[styles.ipText, { color: colors.textSecondary }]}>
-                            Esperando conexión {ipAddress}:4533
+                    {Boolean(pairingCode) && (
+                        <Text style={[styles.pairingCode, { color: colors.primary }]}>
+                            {TvPairingService.formatCodeForDisplay(pairingCode!)}
                         </Text>
+                    )}
+
+                    <Text
+                        style={[
+                            styles.ipText,
+                            { color: canRetry ? '#ff6b6b' : colors.textSecondary },
+                        ]}
+                    >
+                        {statusMessage()}
+                    </Text>
+
+                    {canRetry && (
+                        <TVFocusable
+                            onPress={() => {
+                                setPairingCode(null);
+                                setPairingError(null);
+                                setPairingStatus('starting');
+                                setPairingAttempt((n) => n + 1);
+                            }}
+                            primaryColor={colors.primary}
+                            focusScale={1.1}
+                            borderRadius={8}
+                            borderWidth={3}
+                            style={[styles.retryButton, { borderColor: colors.primary }]}
+                        >
+                            <Text style={{ color: colors.text, fontWeight: 'bold' }}>Generar código nuevo</Text>
+                        </TVFocusable>
                     )}
                 </View>
 
@@ -247,6 +334,21 @@ const styles = StyleSheet.create({
     ipText: {
         fontSize: 14,
         textAlign: 'center',
+    },
+    pairingCode: {
+        fontSize: 32,
+        fontWeight: 'bold',
+        letterSpacing: 6,
+        textAlign: 'center',
+        marginBottom: 4,
+    },
+    retryButton: {
+        marginTop: 10,
+        paddingVertical: 8,
+        paddingHorizontal: 16,
+        borderRadius: 8,
+        borderWidth: 1,
+        alignItems: 'center',
     },
     formContainer: {
         width: '100%',

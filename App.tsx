@@ -5,16 +5,12 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AppNavigator } from './src/navigation';
 import { useDownloadStore, usePlayerStore, useAlarmStore, useNetworkStore, useStartupStore } from './src/store';
 import { useConfigStore } from './src/store/configStore';
-import { useAuthStore } from './src/store/authStore';
+
 
 function canRunAutoDownloadSync(): boolean {
   const config = useConfigStore.getState();
-  const auth = useAuthStore.getState();
   if (config.appMode === 'local') return false;
   if (config.appMode === 'cloud') return config.isConfigured;
-  if (config.appMode === 'tidal') {
-    return auth.isReady && (!!auth.token || !!config.hasTidalCloudCredentials);
-  }
   return false;
 }
 
@@ -34,10 +30,7 @@ export default function App() {
       return InteractionManager.runAfterInteractions(async () => {
         await usePlayerStore.getState().initTrackPlayer();
         await usePlayerStore.getState().restorePlaybackSession();
-        const appMode = useConfigStore.getState().appMode;
-        // Do not run heavy playlist auto-sync during cold start in Tidal mode.
-        // It can block startup interactions on lower-end devices.
-        if (appMode !== 'tidal' && canRunAutoDownloadSync()) {
+        if (canRunAutoDownloadSync()) {
           await useDownloadStore.getState().syncAutoDownloadPlaylists().catch(console.warn);
         }
       });
@@ -52,9 +45,7 @@ export default function App() {
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         useAlarmStore.getState().checkPendingAlarm();
-        const appMode = useConfigStore.getState().appMode;
-        // In Tidal, foreground auto-sync can be expensive and lock UI on some devices.
-        if (appMode !== 'tidal' && canRunAutoDownloadSync() && shouldRunAutoSyncNow()) {
+        if (canRunAutoDownloadSync() && shouldRunAutoSyncNow()) {
           InteractionManager.runAfterInteractions(() => {
             useDownloadStore.getState().syncAutoDownloadPlaylists().catch(console.warn);
           });

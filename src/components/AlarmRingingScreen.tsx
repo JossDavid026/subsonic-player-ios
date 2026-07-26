@@ -27,6 +27,7 @@ export const AlarmRingingScreen: React.FC = () => {
 
     const [currentTime, setCurrentTime] = useState(new Date());
     const [localSnoozeMinutes, setLocalSnoozeMinutes] = useState(5);
+    const [isMuted, setIsMuted] = useState(false);
 
     // Find the triggered alarm to get its config
     const triggeredAlarm: Alarm | undefined = useMemo(() => {
@@ -76,7 +77,13 @@ export const AlarmRingingScreen: React.FC = () => {
     };
 
     const handleSnooze = () => {
-        snoozeAlarm();
+        snoozeAlarm(localSnoozeMinutes);
+    };
+
+    const handleMute = async () => {
+        const nextMuted = !isMuted;
+        await usePlayerStore.getState().setVolume(nextMuted ? 0 : 1);
+        setIsMuted(nextMuted);
     };
 
     const colors = currentTheme.colors;
@@ -128,7 +135,7 @@ export const AlarmRingingScreen: React.FC = () => {
                     {Boolean(coverArtUrl) && (
                         <View style={styles.albumArtContainer}>
                             <Image
-                                source={{ uri: coverArtUrl }}
+                                source={coverArtUrl ? { uri: coverArtUrl } : undefined}
                                 style={styles.albumArt}
                                 blurRadius={0}
                             />
@@ -157,6 +164,8 @@ export const AlarmRingingScreen: React.FC = () => {
                         style={[styles.dismissButton, { borderColor: colors.textSecondary + '60' }]}
                         onPress={handleDismiss}
                         activeOpacity={0.7}
+                        accessibilityRole="button"
+                        accessibilityLabel="Detener alarma"
                     >
                         <Ionicons name="close" size={32} color={colors.text} />
                     </TouchableOpacity>
@@ -175,6 +184,8 @@ export const AlarmRingingScreen: React.FC = () => {
                                 style={[styles.snoozeMainBtn, { backgroundColor: colors.surface + '80' }]}
                                 onPress={handleSnooze}
                                 activeOpacity={0.7}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Posponer alarma ${localSnoozeMinutes} minutos`}
                             >
                                 <Text style={[styles.snoozeText, { color: colors.text }]}>
                                     Aplazar {localSnoozeMinutes} min
@@ -190,9 +201,17 @@ export const AlarmRingingScreen: React.FC = () => {
                         </View>
                     )}
 
-                    {/* Mute icon */}
-                    <TouchableOpacity style={styles.muteButton} onPress={() => {/* toggle mute */ }}>
-                        <Ionicons name="volume-mute-outline" size={24} color={colors.textSecondary} />
+                    <TouchableOpacity
+                        style={styles.muteButton}
+                        onPress={handleMute}
+                        accessibilityRole="button"
+                        accessibilityLabel={isMuted ? 'Activar sonido' : 'Silenciar música'}
+                    >
+                        <Ionicons
+                            name={isMuted ? 'volume-high-outline' : 'volume-mute-outline'}
+                            size={24}
+                            color={isMuted ? colors.primary : colors.textSecondary}
+                        />
                     </TouchableOpacity>
                 </View>
             </View>

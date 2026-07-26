@@ -1,15 +1,11 @@
 package com.subsonic.player.alarm
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
-import androidx.core.app.NotificationCompat
-import com.subsonic.player.R
+import com.subsonic.player.MainActivity
 
 class AlarmReceiver : BroadcastReceiver() {
     companion object {
@@ -29,42 +25,24 @@ class AlarmReceiver : BroadcastReceiver() {
             .apply()
         Log.i("AlarmModule", "⏰ PASO 2/4: Flag guardado con alarmId=$alarmId")
 
-        // Create a high-priority notification channel for the alarm trigger
-        createAlarmTriggerChannel(context)
+        // Start audible native fallback immediately. JS hands over to the selected
+        // music once React Native and (if needed) the network are ready.
+        val serviceIntent = Intent(context, AlarmRingingService::class.java).apply {
+            action = AlarmRingingService.ACTION_START
+            putExtras(intent)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.startForegroundService(serviceIntent)
+        } else {
+            context.startService(serviceIntent)
+        }
 
-        // Build a full-screen intent to launch the app
+        // The foreground service owns the full-screen notification and actions.
         Log.i("AlarmModule", "⏰ PASO 3/4: Lanzando la aplicación principal con full-screen intent...")
-        val activityClass = Class.forName("com.subsonic.player.MainActivity")
-        val activityIntent = Intent(context, activityClass).apply {
+        val activityIntent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra("ALARM_TRIGGERED", true)
         }
-        
-        val fullScreenPendingIntent = PendingIntent.getActivity(
-            context,
-            AlarmModule.REQUEST_CODE + 1,
-            activityIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        // Build a high-priority notification with fullScreenIntent
-        // This is the official Android way to launch an activity for alarms,
-        // and it works on Samsung S24 (Android 14) where startActivity from
-        // a BroadcastReceiver is blocked.
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("⏰ ¡Alarma Musical!")
-            .setContentText("Toca para abrir tu música")
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setFullScreenIntent(fullScreenPendingIntent, true)
-            .setContentIntent(fullScreenPendingIntent)
-            .setAutoCancel(true)
-            .build()
-
-        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        notificationManager.notify(NOTIFICATION_ID, notification)
 
         // Also try to start the activity directly as a fallback (works on some devices)
         try {
@@ -74,19 +52,4 @@ class AlarmReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun createAlarmTriggerChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = "Alarma Musical"
-            val descriptionText = "Notificación cuando suena la alarma musical"
-            val importance = NotificationManager.IMPORTANCE_HIGH
-            val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
-                description = descriptionText
-                setShowBadge(true)
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
-                setBypassDnd(true)
-            }
-            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
-        }
-    }
 }

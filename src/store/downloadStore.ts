@@ -7,6 +7,11 @@ import { useNetworkStore } from './networkStore';
 import { useConfigStore } from './configStore';
 import { useAuthStore } from './authStore';
 import { LyricsService } from '../services/LyricsService';
+import {
+    hideDownloadNotification,
+    onDownloadNotificationCancel,
+    showDownloadNotification,
+} from '../services/downloadNotifications';
 
 const DOWNLOADS_KEY = '@downloaded_songs';
 const AUTH_USER_KEY = 'auth_user';
@@ -25,6 +30,7 @@ interface DownloadProgress {
 
 interface PlaylistDownloadProgress {
     playlistId: string;
+    playlistName: string;
     total: number;
     completed: number;
     currentSongTitle: string;
@@ -84,6 +90,49 @@ interface DownloadStore {
 let playlistDownloadCancelled = false;
 const PLAYLISTS_KEY = '@downloaded_playlists';
 
+/**
+ * Refleja el estado de descarga en la notificación del sistema.
+ *
+ * Se llama después de cada cambio de `currentDownload`/`playlistDownloadProgress`
+ * en lugar de mostrar/ocultar desde cada sitio: así una descarga suelta que
+ * termina no borra la notificación de una playlist que sigue en curso.
+ * La descarga de playlist manda porque tiene progreso real que enseñar.
+ */
+let downloadNotificationVisible = false;
+
+function syncDownloadNotification(summary?: string | null): void {
+    const { currentDownload, playlistDownloadProgress } = useDownloadStore.getState();
+
+    if (playlistDownloadProgress) {
+        showDownloadNotification({
+            title: `Descargando ${playlistDownloadProgress.playlistName}`,
+            text: playlistDownloadProgress.currentSongTitle,
+            total: playlistDownloadProgress.total,
+            completed: playlistDownloadProgress.completed,
+            cancelable: true,
+        });
+        downloadNotificationVisible = true;
+        return;
+    }
+
+    if (currentDownload) {
+        showDownloadNotification({
+            title: 'Descargando canción',
+            text: currentDownload.songTitle,
+            // expo-file-system descarga el archivo de una pieza y no reporta bytes,
+            // así que aquí no hay porcentaje que mostrar.
+            indeterminate: true,
+        });
+        downloadNotificationVisible = true;
+        return;
+    }
+
+    if (downloadNotificationVisible) {
+        hideDownloadNotification(summary ?? null);
+        downloadNotificationVisible = false;
+    }
+}
+
 function createFailure(input: Omit<DownloadFailure, 'id' | 'createdAt'>): DownloadFailure {
     return {
         ...input,
@@ -115,6 +164,9 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
     playlistDownloadProgress: null,
 
     loadDownloads: async () => {
+        // Si el proceso murió con una descarga a medias, la notificación puede
+        // haber sobrevivido: al arrancar no hay nada descargando todavía.
+        hideDownloadNotification();
         try {
             const { downloadsKey, playlistsKey } = await getScopedStorageKeys();
             const stored = await AsyncStorage.getItem(downloadsKey);
@@ -229,16 +281,14 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
         }
 
         set({ currentDownload: { songId: song.id, songTitle: song.title } });
+        syncDownloadNotification();
 
         // Protect BEFORE downloading so LRU eviction never touches this song
         CacheManager.addProtectedId(song.id);
 
         try {
             const streamUrl = subsonicApi.getStreamUrl(song.id);
-            // For Tidal, resolve the placeholder URL to a real stream URL
-            const remoteUrl = streamUrl.startsWith('tidal://')
-                ? await subsonicApi.getPlaybackUrl(song.id, { purpose: 'offline' })
-                : streamUrl;
+            const remoteUrl = streamUrl;
             if (!remoteUrl) {
                 console.error(`[Downloads] Could not resolve stream URL for: ${song.title}`);
                 CacheManager.removeProtectedId(song.id);
@@ -329,6 +379,10 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
                     ...get().failures,
                 ].slice(0, 25),
             });
+        } finally {
+            // Todas las salidas de arriba dejan `currentDownload` en null, así que
+            // esto retira la notificación salvo que siga corriendo una playlist.
+            syncDownloadNotification();
         }
     },
 
@@ -367,15 +421,24 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
         set({
             playlistDownloadProgress: {
                 playlistId: playlist.id,
+                playlistName: playlist.name,
                 total: songsToDownload.length,
                 completed: 0,
                 currentSongTitle: songsToDownload[0].title,
             },
         });
+        syncDownloadNotification();
+
+        let savedCount = 0;
 
         for (let i = 0; i < songsToDownload.length; i++) {
             if (playlistDownloadCancelled) {
                 set({ playlistDownloadProgress: null });
+                syncDownloadNotification(
+                    savedCount > 0
+                        ? `${playlist.name}: descarga cancelada (${savedCount} de ${songsToDownload.length})`
+                        : null
+                );
                 return;
             }
 
@@ -384,20 +447,20 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
             set({
                 playlistDownloadProgress: {
                     playlistId: playlist.id,
+                    playlistName: playlist.name,
                     total: songsToDownload.length,
                     completed: i,
                     currentSongTitle: song.title,
                 },
             });
+            syncDownloadNotification();
 
             try {
                 // Protect BEFORE downloading so LRU never evicts this song
                 CacheManager.addProtectedId(song.id);
 
                 const streamUrl = subsonicApi.getStreamUrl(song.id);
-                const remoteUrl = streamUrl.startsWith('tidal://')
-                    ? await subsonicApi.getPlaybackUrl(song.id, { purpose: 'offline' })
-                    : streamUrl;
+                const remoteUrl = streamUrl;
                 if (!remoteUrl) {
                     console.error(`[Downloads] Could not resolve stream URL for: ${song.title}, skipping`);
                     CacheManager.removeProtectedId(song.id);
@@ -422,6 +485,8 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
                     downloadedAt: Date.now(),
                     fileSize,
                 };
+
+                savedCount++;
 
                 const newDownloads = { ...get().downloadedSongs, [song.id]: downloadedSong };
                 set({ downloadedSongs: newDownloads });
@@ -461,7 +526,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
 
         if (unsupportedManifestCount > 0) {
             console.warn(
-                `[Downloads] Playlist "${playlist.name}": ${unsupportedManifestCount} canciones no se pudieron guardar offline porque Tidal entrego URL de manifiesto (stream-only).`
+                `[Downloads] Playlist "${playlist.name}": ${unsupportedManifestCount} canciones no se pudieron guardar offline porque el proveedor entrego URL de manifiesto (stream-only).`
             );
             set({
                 failures: [
@@ -493,7 +558,14 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
                 ].slice(0, 25),
             });
         }
+
+        const skipped = unsupportedManifestCount + failedDownloadCount;
+        const summary = skipped > 0
+            ? `${playlist.name}: ${savedCount} de ${songsToDownload.length} canciones (${skipped} con errores)`
+            : `${playlist.name}: ${savedCount} canciones listas sin conexión`;
+
         set({ playlistDownloadProgress: null });
+        syncDownloadNotification(summary);
     },
 
     removeDownload: async (songId: string) => {
@@ -602,6 +674,15 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
 
     cancelPlaylistDownload: () => {
         playlistDownloadCancelled = true;
+        // La cancelación no es inmediata: hay que esperar a que termine la canción
+        // en curso, así que damos señal en la notificación mientras tanto.
+        if (downloadNotificationVisible) {
+            showDownloadNotification({
+                title: 'Cancelando descarga…',
+                text: get().playlistDownloadProgress?.playlistName ?? '',
+                indeterminate: true,
+            });
+        }
     },
 
     retryFailure: async (failureId: string) => {
@@ -653,7 +734,6 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
         // Mitigate mobile data usage: avoid auto-download on cellular or poor links.
         if (net.isOffline || net.isCellular || net.isPoorConnection) return;
         if (config.appMode === 'cloud' && !config.isConfigured) return;
-        if (config.appMode === 'tidal' && (!auth.isReady || (!auth.token && !config.hasTidalCloudCredentials))) return;
 
         const entries = Object.values(get().downloadedPlaylists);
         if (entries.length === 0) return;
@@ -668,3 +748,8 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
         }
     },
 }));
+
+// Botón "Cancelar" de la notificación → misma ruta que el botón de la app.
+onDownloadNotificationCancel(() => {
+    useDownloadStore.getState().cancelPlaylistDownload();
+});

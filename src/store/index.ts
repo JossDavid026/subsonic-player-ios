@@ -19,7 +19,6 @@ export { useLocalMetadataStore } from './localMetadataStore';
 export type { SongMetadataOverride, AlbumMetadataOverride, ArtistMetadataOverride } from './localMetadataStore';
 export { useLocalPlaylistStore } from './localPlaylistStore';
 export type { LocalPlaylist } from './localPlaylistStore';
-export { useFavoritesStore } from './favoritesStore';
 export { useListeningStatsStore } from './listeningStatsStore';
 export { useAuthStore } from './authStore';
 export { useStartupStore } from './startupStore';

@@ -55,6 +55,16 @@ export interface Song {
   suffix?: string;
   path?: string;
   starred?: string; // Date string if starred
+  // OpenSubsonic ReplayGain metadata (opcional; se usa para normalizar volumen).
+  replayGain?: ReplayGain;
+}
+
+/** Metadatos ReplayGain de OpenSubsonic. Ganancias en dB, picos en escala lineal. */
+export interface ReplayGain {
+  trackGain?: number;
+  albumGain?: number;
+  trackPeak?: number;
+  albumPeak?: number;
 }
 
 export interface Playlist {
@@ -88,11 +98,11 @@ export interface SearchResult {
   song?: Song[];
 }
 
-export type GlobalSearchSource = 'recent' | 'local' | 'navidrome' | 'tidal';
+export type GlobalSearchSource = 'recent' | 'local' | 'navidrome';
 
 export interface GlobalSearchPlaylist {
   playlist: Playlist;
-  source: Extract<GlobalSearchSource, 'local' | 'navidrome' | 'tidal'>;
+  source: Extract<GlobalSearchSource, 'local' | 'navidrome'>;
 }
 
 export interface GlobalSearchResults {
@@ -109,7 +119,7 @@ export interface GlobalSearchResults {
 
 export interface GlobalSearchMeta {
   query: string;
-  appMode: 'cloud' | 'local' | 'tidal' | null;
+  appMode: 'cloud' | 'local' | null;
   isOffline: boolean;
   isPoorConnection: boolean;
   completedSources: string[];

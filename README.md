@@ -1,169 +1,131 @@
-# Subsonic Player
+# Subsonic Móvil
 
-Una aplicación de música tipo Spotify construida con React Native y Expo que se conecta a servidores Subsonic (Navidrome, Airsonic, etc.).
+Subsonic Player es una aplicación móvil de música de código abierto, desarrollada con React Native y Expo, que nació de una necesidad muy concreta: tener control total sobre la experiencia de escucha musical, sin depender de plataformas de streaming comerciales que dictan cómo, qué y cuándo escuchar.
+
+Lo que distingue a esta aplicación no es solo lo que hace, sino cómo lo hace: cada detalle fue construido pensando en la personalización, la privacidad y la experiencia del usuario. La música permanece en tu servidor y tú decides cómo disfrutarla.
 
 ## Características
 
-- 🎵 **Reproducción de música** - Streaming de audio desde tu servidor Subsonic
-- 🔍 **Búsqueda** - Busca artistas, álbumes y canciones
-- 📚 **Biblioteca** - Explora tu colección de música organizada
-- 🎨 **UI tipo Spotify** - Interfaz oscura y moderna inspirada en Spotify
-- 🔀 **Modo aleatorio** - Reproducción aleatoria de canciones
-- 🔁 **Repetición** - Repite canción, álbum o lista completa
-- 📱 **Controles de reproducción** - Play, pause, siguiente, anterior, seek
-- 🔊 **Control de volumen** - Ajusta el volumen de reproducción
-- 💾 **Persistencia** - Configuración del servidor guardada de forma segura
+- 🎵 **Streaming Subsonic** — Reproduce tu biblioteca desde Navidrome, Airsonic y otros servidores compatibles.
+- 🎨 **Temas dinámicos** — Instala temas desde una URL, crea los tuyos y transforma la apariencia de la aplicación.
+- 🎛️ **Ecualizador avanzado con AutoEQ** — Incluye presets, efectos de audio y perfiles para modelos reales de auriculares.
+- 📱 **Widgets configurables** — Elige distintos estilos y controla la reproducción desde la pantalla de inicio.
+- 💿 **Vinilo animado y fondos dinámicos** — Una experiencia visual inmersiva, además de funcional.
+- 📖 **Letras sincronizadas** — Sigue la letra en tiempo real durante la reproducción.
+- ⏰ **Alarma musical y temporizador de sueño** — Integra tu biblioteca en la rutina diaria.
+- ⬇️ **Descargas y reproducción sin conexión** — Conserva música en el dispositivo con soporte para tareas en segundo plano.
+- 📺 **Vinculación con TV** — Conecta dispositivos mediante un flujo de emparejamiento.
+- 🔍 **Biblioteca y búsqueda** — Explora artistas, álbumes, canciones y listas de reproducción.
+- 🔀 **Cola, repetición y modo aleatorio** — Control completo sobre el orden de reproducción.
+- 🔐 **Configuración segura** — Credenciales protegidas y validaciones de red y rutas.
 
-## Servidores Compatibles
+## Servidores compatibles
 
 - [Navidrome](https://www.navidrome.org/)
 - [Airsonic / Airsonic-Advanced](https://airsonic.github.io/)
 - [Subsonic](http://www.subsonic.org/)
-- [Funkwhale](https://funkwhale.audio/) (con API Subsonic)
 - [Gonic](https://github.com/sentriz/gonic)
-- [Ampache](https://ampache.org/) (con API Subsonic)
+- [Funkwhale](https://funkwhale.audio/) mediante su API Subsonic
+- [Ampache](https://ampache.org/) mediante su API Subsonic
 
-## Instalación
+## Instalación para desarrollo
 
-### Prerrequisitos
+### Requisitos
 
-- Node.js 18+
-- Expo CLI
-- Cuenta de Expo (opcional, para builds en la nube)
+- Node.js 18 o superior
+- JDK y Android SDK para ejecutar la compilación nativa
+- Un servidor compatible con la API Subsonic
 
-### Pasos
+### Preparación
 
-1. Clona el repositorio:
 ```bash
-git clone <url-del-repositorio>
-cd subsonic-player
-```
-
-2. Instala las dependencias:
-```bash
+git clone https://git.dvguzman.com/DavidGC026/Subsonic-movil.git
+cd Subsonic-movil
 npm install
+npm run android
 ```
 
-3. Inicia la aplicación:
+El proyecto utiliza un cliente de desarrollo de Expo porque integra módulos nativos. Expo Go no incluye todas las capacidades necesarias, como reproducción avanzada, widgets, ecualización, alarmas y descargas en segundo plano.
+
+Otros comandos disponibles:
+
 ```bash
-npx expo start
+npm start          # Inicia Expo con el cliente de desarrollo
+npm run ios        # Ejecuta el proyecto nativo en iOS
+npm run web        # Inicia la versión web
+npm run prebuild   # Regenera los proyectos nativos
 ```
 
-4. Escanea el código QR con la app de Expo Go en tu dispositivo móvil, o presiona:
-   - `a` para abrir en Android emulator
-   - `i` para abrir en iOS simulator
-   - `w` para abrir en navegador web
+## Configuración del servidor
 
-## Configuración del Servidor
+1. Abre la aplicación.
+2. Entra en **Configuración del servidor**.
+3. Indica la URL, el usuario y la contraseña de tu servidor.
+4. Activa la autenticación heredada únicamente si tu servidor la necesita.
+5. Prueba la conexión y guarda la configuración.
 
-1. Abre la aplicación
-2. Ve a "Configuración del Servidor" (icono de engranaje en Home)
-3. Ingresa los datos de tu servidor:
-   - **URL**: La URL de tu servidor (ej: `https://music.example.com` o `http://192.168.1.100:4533`)
-   - **Usuario**: Tu nombre de usuario
-   - **Contraseña**: Tu contraseña
-   - **Autenticación Legacy**: Actívalo solo si usas un servidor antiguo
+Ejemplos de URL:
 
-4. Presiona "Probar Conexión" para verificar
-5. Presiona "Guardar Configuración"
-
-## Estructura del Proyecto
-
+```text
+https://musica.example.com
+http://192.168.1.100:4533
 ```
-subsonic-player/
+
+## Estructura del proyecto
+
+```text
+.
+├── android/                 # Aplicación y módulos nativos de Android
+├── docs/                    # Arquitectura y documentación técnica
+├── playlist-cloud/          # Servicio auxiliar para sincronización
+├── scripts/                 # Ajustes aplicados durante la instalación
 ├── src/
-│   ├── api/
-│   │   └── subsonic.ts          # Cliente API para Subsonic
-│   ├── components/
-│   │   ├── AlbumArt.tsx         # Componente de portada
-│   │   ├── AlbumCard.tsx        # Tarjeta de álbum
-│   │   ├── ArtistCard.tsx       # Tarjeta de artista
-│   │   ├── SongItem.tsx         # Item de canción
-│   │   ├── MiniPlayer.tsx       # Mini reproductor
-│   │   └── FullPlayer.tsx       # Reproductor completo
-│   ├── navigation/
-│   │   └── AppNavigator.tsx     # Configuración de navegación
-│   ├── screens/
-│   │   ├── HomeScreen.tsx       # Pantalla principal
-│   │   ├── LibraryScreen.tsx    # Pantalla de biblioteca
-│   │   ├── SearchScreen.tsx     # Pantalla de búsqueda
-│   │   ├── AlbumDetailScreen.tsx # Detalle de álbum
-│   │   ├── ArtistDetailScreen.tsx # Detalle de artista
-│   │   └── ServerConfigScreen.tsx # Configuración de servidor
-│   ├── store/
-│   │   ├── musicStore.ts        # Estado de música (Zustand)
-│   │   └── configStore.ts       # Estado de configuración
-│   ├── types/
-│   │   └── index.ts             # Tipos TypeScript
-│   └── utils/
-│       └── helpers.ts           # Funciones utilitarias
-├── App.tsx                      # Punto de entrada
-├── app.json                     # Configuración de Expo
-├── package.json                 # Dependencias
-└── tsconfig.json               # Configuración de TypeScript
+│   ├── api/                 # Clientes de la API Subsonic
+│   ├── components/          # Reproductor, modales y componentes visuales
+│   ├── hooks/               # Hooks reutilizables
+│   ├── navigation/          # Navegación de la aplicación
+│   ├── screens/             # Pantallas móviles y de TV
+│   ├── services/            # Audio, letras, AutoEQ, descargas y configuración
+│   ├── store/               # Estado persistente con Zustand
+│   ├── types/               # Tipos compartidos
+│   └── utils/               # Utilidades y validaciones
+├── App.tsx                  # Punto de entrada
+├── app.json                 # Configuración de Expo
+└── package.json             # Dependencias y scripts
 ```
 
-## Tecnologías Utilizadas
+La documentación detallada se encuentra en [`docs/`](docs/README.md), incluyendo:
 
-- [React Native](https://reactnative.dev/) - Framework móvil
-- [Expo](https://expo.dev/) - Plataforma de desarrollo
-- [TypeScript](https://www.typescriptlang.org/) - Tipado estático
-- [Zustand](https://github.com/pmndrs/zustand) - Gestión de estado
-- [React Navigation](https://reactnavigation.org/) - Navegación
-- [Expo AV](https://docs.expo.dev/versions/latest/sdk/av/) - Reproducción de audio
-- [Axios](https://axios-http.com/) - Cliente HTTP (a través de fetch)
+- arquitectura general;
+- alarmas y reproducción en segundo plano;
+- descargas;
+- ecualizador y efectos;
+- widgets;
+- seguridad y memoria.
 
-## API Subsonic
+## Tecnologías principales
 
-La aplicación implementa los siguientes endpoints de la API Subsonic:
-
-- `ping` - Verificar conexión
-- `getArtists` - Obtener artistas
-- `getAlbumList` - Obtener lista de álbumes
-- `getAlbum` - Obtener detalle de álbum
-- `getArtist` - Obtener detalle de artista
-- `getPlaylists` - Obtener playlists
-- `getPlaylist` - Obtener detalle de playlist
-- `search2` - Buscar contenido
-- `stream` - Stream de audio
-- `getCoverArt` - Obtener portadas
-- `getRandomSongs` - Obtener canciones aleatorias
-- `scrobble` - Registrar reproducción
-
-## Scripts
-
-```bash
-# Iniciar desarrollo
-npx expo start
-
-# Android
-npx expo start --android
-
-# iOS
-npx expo start --ios
-
-# Web
-npx expo start --web
-
-# Build para producción
-npx expo build:android
-npx expo build:ios
-```
+- [React Native](https://reactnative.dev/)
+- [Expo](https://expo.dev/)
+- [TypeScript](https://www.typescriptlang.org/)
+- [Zustand](https://github.com/pmndrs/zustand)
+- [React Navigation](https://reactnavigation.org/)
+- [React Native Track Player](https://rntp.dev/)
 
 ## Contribuir
 
-1. Fork el repositorio
-2. Crea una rama (`git checkout -b feature/nueva-funcionalidad`)
-3. Commit tus cambios (`git commit -am 'Agrega nueva funcionalidad'`)
-4. Push a la rama (`git push origin feature/nueva-funcionalidad`)
-5. Crea un Pull Request
+1. Crea una rama para el cambio.
+2. Mantén los commits enfocados y descriptivos.
+3. Verifica la aplicación en Android y, cuando corresponda, los módulos nativos.
+4. Abre un pull request explicando el propósito y las pruebas realizadas.
 
 ## Licencia
 
-MIT License - ver [LICENSE](LICENSE) para más detalles.
+Este proyecto se distribuye bajo la licencia MIT. Consulta [LICENSE](LICENSE) para conocer los términos.
 
 ## Agradecimientos
 
-- Inspirado en la interfaz de Spotify
-- API Subsonic por [subsonic.org](http://www.subsonic.org/)
-- Iconos por [Ionicons](https://ionicons.com/)
+- A los proyectos que mantienen viva la API Subsonic y el ecosistema de música autohospedada.
+- A la comunidad de [Navidrome](https://www.navidrome.org/).
+- A [AutoEQ](https://github.com/jaakkopasanen/AutoEq) por su trabajo con perfiles de auriculares.
+- A [Ionicons](https://ionicons.com/) por los iconos.

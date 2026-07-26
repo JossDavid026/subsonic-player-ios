@@ -31,6 +31,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ navigation }) 
     retryFailure,
     clearFailure,
     clearFailures,
+    cancelPlaylistDownload,
   } = useDownloadStore();
   const showConfirm = useDialogStore(state => state.showConfirm);
 
@@ -82,11 +83,31 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ navigation }) 
             </View>
           ) : null}
           {playlistDownloadProgress ? (
-            <View style={styles.progressRow}>
-              <Ionicons name="albums-outline" size={18} color={currentTheme.colors.primary} />
-              <Text style={[styles.progressText, { color: currentTheme.colors.textSecondary }]}>
-                Playlist: {playlistDownloadProgress.completed}/{playlistDownloadProgress.total} - {playlistDownloadProgress.currentSongTitle}
-              </Text>
+            <View>
+              <View style={styles.progressRow}>
+                <Ionicons name="albums-outline" size={18} color={currentTheme.colors.primary} />
+                <Text style={[styles.progressText, { color: currentTheme.colors.textSecondary }]} numberOfLines={1}>
+                  {playlistDownloadProgress.completed}/{playlistDownloadProgress.total} · {playlistDownloadProgress.currentSongTitle}
+                </Text>
+                <TouchableOpacity
+                  onPress={cancelPlaylistDownload}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancelar descarga de playlist"
+                >
+                  <Ionicons name="close-circle" size={24} color="#ff6b6b" />
+                </TouchableOpacity>
+              </View>
+              <View style={[styles.progressTrack, { backgroundColor: currentTheme.colors.background }]}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      backgroundColor: currentTheme.colors.primary,
+                      width: `${Math.round((playlistDownloadProgress.completed / Math.max(1, playlistDownloadProgress.total)) * 100)}%`,
+                    },
+                  ]}
+                />
+              </View>
             </View>
           ) : null}
         </View>
@@ -278,6 +299,16 @@ const styles = StyleSheet.create({
   progressText: {
     flex: 1,
     fontSize: 14,
+  },
+  progressTrack: {
+    height: 8,
+    borderRadius: 4,
+    overflow: 'hidden',
+    marginTop: 12,
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 4,
   },
   playlistRow: {
     flexDirection: 'row',

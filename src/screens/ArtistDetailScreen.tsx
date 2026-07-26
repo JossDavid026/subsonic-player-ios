@@ -10,7 +10,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { usePlayerStore, useThemeStore, useModalStore, useLibraryStore, useConfigStore, useFavoritesStore, useDialogStore } from '../store';
+import { usePlayerStore, useThemeStore, useModalStore, useLibraryStore, useConfigStore, useDialogStore } from '../store';
 import { AlbumArt, AlbumCard, AlbumCardSkeleton, SkeletonBlock } from '../components';
 import type { Album, Artist, Song } from '../types';
 import { subsonicApi } from '../api/subsonic';
@@ -44,29 +44,14 @@ export const ArtistDetailScreen: React.FC<ArtistDetailScreenProps> = ({ navigati
   const numColumns = getColumns(2, 3);
   const cardSize = getSize(160, 200);
 
-  const appMode = useConfigStore((s) => s.appMode);
-  const hasTidalCloudCredentials = useConfigStore((s) => s.hasTidalCloudCredentials);
-  const loadCloudFavorites = useFavoritesStore((s) => s.loadCloudFavorites);
-  const toggleFollowArtist = useFavoritesStore((s) => s.toggleFollowArtist);
-  const isArtistFollowPending = useFavoritesStore((s) => artistId ? s.isArtistPending(artistId) : false);
-  const artistIsFollowed = useFavoritesStore((s) =>
-    artist ? s.followedArtists.some((a) => a.id === artist.id) : false
-  );
   const showMessage = useDialogStore((s) => s.showMessage);
-  const followScale = useRef(new Animated.Value(1)).current;
 
-  const showCloudFollow =
-    appMode === 'tidal' && hasTidalCloudCredentials && artistId && !artistId.startsWith('local-');
+  // Favoritos en la nube desactivados
+  const showCloudFollow = false;
 
   useEffect(() => {
     loadArtistDetails();
   }, [artistId, globalArtists, globalAlbums]);
-
-  useEffect(() => {
-    if (showCloudFollow && artistId) {
-      loadCloudFavorites();
-    }
-  }, [showCloudFollow, artistId, loadCloudFavorites]);
 
   const loadArtistDetails = async () => {
     if (!artistId) return;
@@ -182,20 +167,7 @@ export const ArtistDetailScreen: React.FC<ArtistDetailScreenProps> = ({ navigati
     }
   };
 
-  const handleToggleCloudFollow = async () => {
-    if (!artist) return;
-    const ok = await toggleFollowArtist(artist);
-    if (!ok) {
-      showMessage('Error', 'No se pudo actualizar artistas seguidos. Comprueba la conexión y el API en ajustes Tidal.');
-    }
-  };
 
-  useEffect(() => {
-    Animated.sequence([
-      Animated.spring(followScale, { toValue: 1.12, useNativeDriver: true, speed: 20, bounciness: 10 }),
-      Animated.spring(followScale, { toValue: 1, useNativeDriver: true, speed: 20, bounciness: 8 }),
-    ]).start();
-  }, [artistIsFollowed, followScale]);
 
   if (isLoading) {
     return (
@@ -228,27 +200,6 @@ export const ArtistDetailScreen: React.FC<ArtistDetailScreenProps> = ({ navigati
             >
               <Ionicons name="arrow-back" size={28} color={currentTheme.colors.text} />
             </TouchableOpacity>
-
-            {showCloudFollow && artist && (
-              <TouchableOpacity
-                style={styles.followHeaderButton}
-                onPress={handleToggleCloudFollow}
-                disabled={isArtistFollowPending}
-                accessibilityLabel={artistIsFollowed ? 'Dejar de seguir' : 'Seguir artista'}
-              >
-                <Animated.View style={{ transform: [{ scale: followScale }], opacity: isArtistFollowPending ? 0.65 : 1 }}>
-                  {isArtistFollowPending ? (
-                    <ActivityIndicator size="small" color={currentTheme.colors.primary} />
-                  ) : (
-                    <Ionicons
-                      name={artistIsFollowed ? 'checkmark-circle' : 'person-add-outline'}
-                      size={26}
-                      color={artistIsFollowed ? currentTheme.colors.primary : currentTheme.colors.text}
-                    />
-                  )}
-                </Animated.View>
-              </TouchableOpacity>
-            )}
 
             {/* Options Button */}
             <TouchableOpacity
