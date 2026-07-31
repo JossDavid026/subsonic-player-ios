@@ -10,6 +10,9 @@ import {
   type DeemixLibrary,
   type DeemixBitrate,
   type DeemixResult,
+  type DeemixArtist,
+  type DeemixAlbumSummary,
+  type DeemixAlbumDetail,
   type DeemixSearchType,
   type DeemixStatus,
 } from '../api/deemix';
@@ -31,6 +34,16 @@ interface DeemixState {
   results: DeemixResult[];
   isSearching: boolean;
   searchError: string | null;
+
+  /** Navegación del catálogo: búsqueda → artista → álbum. */
+  browseLevel: 'search' | 'artist' | 'album';
+  artistResults: DeemixArtist[];
+  currentArtist: DeemixArtist | null;
+  artistAlbums: DeemixAlbumSummary[];
+  artistOwnedCount: number;
+  currentAlbum: DeemixAlbumDetail | null;
+  isBrowsing: boolean;
+  browseError: string | null;
 
   jobs: DeemixJob[];
   /** enlaces recién encolados, para dar respuesta inmediata en la lista */
@@ -56,6 +69,11 @@ interface DeemixState {
   clearSearch: () => void;
 
   enqueue: (result: DeemixResult) => Promise<{ ok: boolean; error?: string }>;
+  enqueueLink: (payload: { link: string; title: string; artist: string; cover?: string | null }) => Promise<{ ok: boolean; error?: string }>;
+  openArtist: (id: string) => Promise<void>;
+  openAlbum: (id: string) => Promise<void>;
+  browseBack: () => void;
+  resetBrowse: () => void;
   loadJobs: () => Promise<void>;
   importCsv: (name: string, csv: string) => Promise<{ ok: boolean; error?: string; discarded?: number }>;
   loadImports: () => Promise<void>;
@@ -108,6 +126,15 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
   results: [],
   isSearching: false,
   searchError: null,
+
+  browseLevel: 'search',
+  artistResults: [],
+  currentArtist: null,
+  artistAlbums: [],
+  artistOwnedCount: 0,
+  currentAlbum: null,
+  isBrowsing: false,
+  browseError: null,
 
   jobs: [],
   pendingLinks: [],
@@ -178,7 +205,7 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
   },
 
   setSearchType: (type: DeemixSearchType) => {
-    set({ searchType: type, results: [], searchError: null });
+    set({ searchType: type, results: [], artistResults: [], searchError: null, browseLevel: 'search' });
     const term = get().searchTerm.trim();
     if (term) get().search(term);
   },
@@ -193,16 +220,22 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
     }
     set({ isSearching: true, searchError: null });
     try {
+      if (get().searchType === 'artist') {
+        const { results } = await deemixApi.searchArtists(token, trimmed);
+        if (get().searchTerm.trim() !== trimmed) return;
+        set({ artistResults: results, results: [], isSearching: false });
+        return;
+      }
       const { results } = await deemixApi.search(token, trimmed, get().searchType);
       // Descarta respuestas de búsquedas que ya quedaron obsoletas.
       if (get().searchTerm.trim() !== trimmed) return;
-      set({ results, isSearching: false });
+      set({ results, artistResults: [], isSearching: false });
     } catch (e: any) {
       set({ isSearching: false, results: [], searchError: describeDeemixError(e?.code) });
     }
   },
 
-  clearSearch: () => set({ searchTerm: '', results: [], searchError: null }),
+  clearSearch: () => set({ searchTerm: '', results: [], artistResults: [], searchError: null }),
 
   enqueue: async (result: DeemixResult) => {
     const token = useAuthStore.getState().token;
@@ -229,6 +262,77 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
       set({ pendingLinks: get().pendingLinks.filter((link) => link !== result.link) });
     }
   },
+
+  /** Encola cualquier enlace de Deezer; lo usan el artista y el tracklist. */
+  enqueueLink: async ({ link, title, artist, cover = null }) => {
+    const token = useAuthStore.getState().token;
+    const libraryId = get().libraryId;
+    if (!token) return { ok: false, error: describeDeemixError('session_required') };
+    if (!libraryId) return { ok: false, error: describeDeemixError('invalid_library') };
+
+    set({ pendingLinks: [...get().pendingLinks, link] });
+    try {
+      const { job } = await deemixApi.createJob(token, {
+        url: link,
+        libraryId,
+        bitrate: get().bitrate,
+        title,
+        artist,
+        cover,
+      });
+      set({ jobs: [job, ...get().jobs.filter((j) => j.id !== job.id)] });
+      get().startPolling();
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: describeDeemixError(e?.code) };
+    } finally {
+      set({ pendingLinks: get().pendingLinks.filter((l) => l !== link) });
+    }
+  },
+
+  openArtist: async (id: string) => {
+    const token = useAuthStore.getState().token;
+    if (!token) return;
+    set({ isBrowsing: true, browseError: null, browseLevel: 'artist', currentAlbum: null });
+    try {
+      const { artist, albums, ownedCount } = await deemixApi.artistAlbums(token, id);
+      set({ currentArtist: artist, artistAlbums: albums, artistOwnedCount: ownedCount, isBrowsing: false });
+    } catch (e: any) {
+      set({ isBrowsing: false, browseError: describeDeemixError(e?.code), artistAlbums: [] });
+    }
+  },
+
+  openAlbum: async (id: string) => {
+    const token = useAuthStore.getState().token;
+    if (!token) return;
+    set({ isBrowsing: true, browseError: null, browseLevel: 'album' });
+    try {
+      const detail = await deemixApi.album(token, id);
+      set({ currentAlbum: detail, isBrowsing: false });
+    } catch (e: any) {
+      set({ isBrowsing: false, browseError: describeDeemixError(e?.code), currentAlbum: null });
+    }
+  },
+
+  /** Sube un nivel. Desde un álbum sólo se vuelve al artista si se llegó por él. */
+  browseBack: () => {
+    const { browseLevel, currentArtist } = get();
+    if (browseLevel === 'album' && currentArtist) {
+      set({ browseLevel: 'artist', currentAlbum: null });
+      return;
+    }
+    set({ browseLevel: 'search', currentAlbum: null, currentArtist: null, artistAlbums: [] });
+  },
+
+  resetBrowse: () =>
+    set({
+      browseLevel: 'search',
+      currentArtist: null,
+      currentAlbum: null,
+      artistAlbums: [],
+      artistResults: [],
+      browseError: null,
+    }),
 
   loadJobs: async () => {
     const token = useAuthStore.getState().token;
@@ -376,6 +480,11 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
       status: null,
       searchTerm: '',
       results: [],
+      artistResults: [],
+      currentArtist: null,
+      currentAlbum: null,
+      artistAlbums: [],
+      browseLevel: 'search',
       searchError: null,
       jobs: [],
       pendingLinks: [],

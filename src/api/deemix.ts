@@ -16,7 +16,7 @@ export type DeemixStatus = {
   libraries?: DeemixLibrary[];
 };
 
-export type DeemixSearchType = 'track' | 'album';
+export type DeemixSearchType = 'track' | 'album' | 'artist';
 
 export type DeemixResult = {
   id: string;
@@ -28,6 +28,55 @@ export type DeemixResult = {
   duration: number;
   explicit: boolean;
   trackCount: number;
+};
+
+export type DeemixArtist = {
+  id: string;
+  link: string;
+  name: string;
+  picture: string | null;
+  albumCount: number;
+  fans: number;
+};
+
+export type DeemixAlbumSummary = {
+  id: string;
+  link: string;
+  title: string;
+  cover: string | null;
+  year: string | null;
+  recordType: string | null;
+  trackCount: number;
+  explicit: boolean;
+  /** Si un álbum equivalente ya está en la biblioteca de Navidrome. */
+  inLibrary: boolean;
+};
+
+export type DeemixAlbumTrack = {
+  id: string;
+  link: string;
+  position: number;
+  title: string;
+  artist: string;
+  duration: number;
+  explicit: boolean;
+  inLibrary: boolean;
+};
+
+export type DeemixAlbumDetail = {
+  album: {
+    id: string;
+    link: string;
+    title: string;
+    artist: string;
+    artistId: string | null;
+    cover: string | null;
+    year: string | null;
+    recordType: string | null;
+    duration: number;
+  };
+  tracks: DeemixAlbumTrack[];
+  ownedCount: number;
 };
 
 export type DeemixJobStatus =
@@ -130,6 +179,22 @@ export const deemixApi = {
   search(token: string, term: string, type: DeemixSearchType): Promise<{ type: string; results: DeemixResult[] }> {
     const query = new URLSearchParams({ q: term, type });
     return request(`/v1/deemix/search?${query.toString()}`, token, { method: 'GET' });
+  },
+
+  searchArtists(token: string, term: string): Promise<{ results: DeemixArtist[] }> {
+    const query = new URLSearchParams({ q: term, type: 'artist' });
+    return request(`/v1/deemix/search?${query.toString()}`, token, { method: 'GET' });
+  },
+
+  artistAlbums(
+    token: string,
+    id: string
+  ): Promise<{ artist: DeemixArtist; albums: DeemixAlbumSummary[]; ownedCount: number }> {
+    return request(`/v1/deemix/artists/${encodeURIComponent(id)}/albums`, token, { method: 'GET' });
+  },
+
+  album(token: string, id: string): Promise<DeemixAlbumDetail> {
+    return request(`/v1/deemix/albums/${encodeURIComponent(id)}`, token, { method: 'GET' });
   },
 
   saveArl(token: string, arl: string): Promise<{ ok: boolean; deezerUser: string | null }> {

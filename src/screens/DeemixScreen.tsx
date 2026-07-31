@@ -12,12 +12,20 @@ import {
   Platform,
   RefreshControl,
   Keyboard,
+  BackHandler,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThemeStore, useDialogStore, useDeemixStore } from '../store';
-import { isJobActive, type DeemixJob, type DeemixResult } from '../api/deemix';
+import {
+  isJobActive,
+  type DeemixJob,
+  type DeemixResult,
+  type DeemixArtist,
+  type DeemixAlbumSummary,
+  type DeemixAlbumTrack,
+} from '../api/deemix';
 
 interface DeemixScreenProps {
   navigation?: any;
@@ -74,6 +82,19 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
     searchTerm,
     searchType,
     results,
+    artistResults,
+    browseLevel,
+    currentArtist,
+    artistAlbums,
+    artistOwnedCount,
+    currentAlbum,
+    isBrowsing,
+    browseError,
+    openArtist,
+    openAlbum,
+    browseBack,
+    resetBrowse,
+    enqueueLink,
     isSearching,
     searchError,
     jobs,
@@ -115,6 +136,19 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
     if (status?.allowed) loadImports();
   }, [status?.allowed, loadImports]);
 
+  // El botón físico de Android debe subir un nivel del catálogo antes de
+  // abandonar la pantalla; si no, salir de un álbum cierra toda la sección.
+  useEffect(() => {
+    if (browseLevel === 'search') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      browseBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [browseLevel, browseBack]);
+
+  useEffect(() => () => resetBrowse(), [resetBrowse]);
+
   const activeJobs = useMemo(() => jobs.filter(isJobActive), [jobs]);
   const finishedJobs = useMemo(() => jobs.filter(job => !isJobActive(job)).slice(0, 20), [jobs]);
   const queuedLinks = useMemo(() => new Set(activeJobs.map(job => job.url)), [activeJobs]);
@@ -147,6 +181,11 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
       setSavingArl(false);
     }
   }, [arlInput, saveArl, showMessage]);
+
+  const handleDownloadLink = useCallback(async (link: string, title: string, artist: string) => {
+    const outcome = await enqueueLink({ link, title, artist });
+    if (!outcome.ok) showMessage('No se pudo encolar', outcome.error);
+  }, [enqueueLink, showMessage]);
 
   const handleDownload = useCallback(async (result: DeemixResult) => {
     const outcome = await enqueue(result);
@@ -224,13 +263,29 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
 
   const header = (
     <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
-      <TouchableOpacity onPress={() => navigation?.goBack()} style={styles.backButton} hitSlop={12}>
+      <TouchableOpacity
+        onPress={() => (browseLevel === 'search' ? navigation?.goBack() : browseBack())}
+        style={styles.backButton}
+        hitSlop={12}
+      >
         <Ionicons name="arrow-back" size={24} color={colors.text} />
       </TouchableOpacity>
       <View style={styles.headerCopy}>
-        <Text style={[styles.headerTitle, { color: colors.text }]}>Descargar de Deezer</Text>
+        <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
+          {browseLevel === 'album'
+            ? currentAlbum?.album.title || 'Álbum'
+            : browseLevel === 'artist'
+              ? currentArtist?.name || 'Artista'
+              : 'Descargar de Deezer'}
+        </Text>
         <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
-          {status?.deezerUser ? `Cuenta: ${status.deezerUser}` : 'Añade música a la biblioteca del servidor'}
+          {browseLevel === 'album'
+            ? `${currentAlbum?.album.artist || ''}${currentAlbum?.album.year ? ` · ${currentAlbum.album.year}` : ''}`
+            : browseLevel === 'artist'
+              ? `${artistAlbums.length} álbumes · ${artistOwnedCount} ya en tu biblioteca`
+              : status?.deezerUser
+                ? `Cuenta: ${status.deezerUser}`
+                : 'Añade música a la biblioteca del servidor'}
         </Text>
       </View>
       {status?.deemixOnline === false && (
@@ -432,7 +487,7 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
       </View>
 
       <View style={styles.chipRow}>
-        {([['track', 'Canciones'], ['album', 'Álbumes']] as const).map(([value, label]) => {
+        {([['track', 'Canciones'], ['album', 'Álbumes'], ['artist', 'Artistas']] as const).map(([value, label]) => {
           const selected = searchType === value;
           return (
             <TouchableOpacity
@@ -506,6 +561,90 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
     </View>
   );
 
+  const renderArtist = ({ item }: { item: DeemixArtist }) => (
+    <TouchableOpacity
+      style={[styles.resultRow, { borderBottomColor: colors.surface }]}
+      onPress={() => openArtist(item.id)}
+      activeOpacity={0.7}
+    >
+      {item.picture
+        ? <Image source={{ uri: item.picture }} style={styles.avatar} />
+        : <View style={[styles.avatar, { backgroundColor: colors.surface }]} />}
+      <View style={styles.resultInfo}>
+        <Text style={[styles.resultTitle, { color: colors.text }]} numberOfLines={1}>{item.name}</Text>
+        <Text style={[styles.resultSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
+          {[item.albumCount ? `${item.albumCount} álbumes` : '', item.fans ? `${item.fans.toLocaleString('es')} seguidores` : '']
+            .filter(Boolean).join(' · ')}
+        </Text>
+      </View>
+      <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
+    </TouchableOpacity>
+  );
+
+  const renderAlbum = ({ item }: { item: DeemixAlbumSummary }) => (
+    <TouchableOpacity
+      style={[styles.resultRow, { borderBottomColor: colors.surface }]}
+      onPress={() => openAlbum(item.id)}
+      activeOpacity={0.7}
+    >
+      {item.cover
+        ? <Image source={{ uri: item.cover }} style={styles.cover} />
+        : <View style={[styles.cover, { backgroundColor: colors.surface }]} />}
+      <View style={styles.resultInfo}>
+        <Text style={[styles.resultTitle, { color: colors.text }]} numberOfLines={1}>{item.title}</Text>
+        <Text style={[styles.resultSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
+          {[item.year, item.recordType === 'single' ? 'single' : item.recordType === 'ep' ? 'EP' : 'álbum',
+            item.trackCount ? `${item.trackCount} pistas` : ''].filter(Boolean).join(' · ')}
+        </Text>
+      </View>
+      {item.inLibrary && (
+        <View style={[styles.ownedBadge, { backgroundColor: colors.primary }]}>
+          <Text style={styles.ownedBadgeText}>ya la tienes</Text>
+        </View>
+      )}
+      <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
+    </TouchableOpacity>
+  );
+
+  const renderTrack = ({ item }: { item: DeemixAlbumTrack }) => {
+    const busy = pendingLinks.includes(item.link);
+    const queued = queuedLinks.has(item.link);
+    return (
+      <View style={[styles.resultRow, { borderBottomColor: colors.surface }]}>
+        <Text style={[styles.trackNumber, { color: colors.textSecondary }]}>{item.position}</Text>
+        <View style={styles.resultInfo}>
+          <Text
+            style={[styles.resultTitle, { color: item.inLibrary ? colors.textSecondary : colors.text }]}
+            numberOfLines={1}
+          >
+            {item.title}{item.explicit ? ' 🅴' : ''}
+          </Text>
+          <Text style={[styles.resultSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
+            {[formatDuration(item.duration), item.inLibrary ? 'en tu biblioteca' : ''].filter(Boolean).join(' · ')}
+          </Text>
+        </View>
+        {item.inLibrary ? (
+          <Ionicons name="checkmark-circle" size={24} color={colors.primary} style={styles.downloadButton} />
+        ) : (
+          <TouchableOpacity
+            style={[styles.downloadButton, (busy || queued) && styles.disabled]}
+            onPress={() => handleDownloadLink(item.link, item.title, item.artist)}
+            disabled={busy || queued}
+            hitSlop={8}
+          >
+            {busy
+              ? <ActivityIndicator size="small" color={colors.primary} />
+              : <Ionicons
+                  name={queued ? 'checkmark-circle' : 'cloud-download-outline'}
+                  size={26}
+                  color={queued ? colors.primary : colors.text}
+                />}
+          </TouchableOpacity>
+        )}
+      </View>
+    );
+  };
+
   const renderResult = ({ item }: { item: DeemixResult }) => {
     const busy = pendingLinks.includes(item.link);
     const alreadyQueued = queuedLinks.has(item.link);
@@ -543,6 +682,48 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
     );
   };
 
+  const listData =
+    browseLevel === 'artist' ? artistAlbums
+      : browseLevel === 'album' ? currentAlbum?.tracks ?? []
+      : searchType === 'artist' ? artistResults
+      : results;
+
+  const renderCurrent =
+    browseLevel === 'artist' ? renderAlbum
+      : browseLevel === 'album' ? renderTrack
+      : searchType === 'artist' ? renderArtist
+      : renderResult;
+
+  const browseHeader = (
+    <View>
+      {isBrowsing && <ActivityIndicator style={styles.searchSpinner} color={colors.primary} />}
+      {!!browseError && <Text style={styles.errorText}>{browseError}</Text>}
+
+      {browseLevel === 'album' && currentAlbum && !isBrowsing && (
+        <View style={styles.albumHero}>
+          {currentAlbum.album.cover
+            ? <Image source={{ uri: currentAlbum.album.cover }} style={styles.albumHeroCover} />
+            : <View style={[styles.albumHeroCover, { backgroundColor: colors.surface }]} />}
+          <Text style={[styles.albumHeroMeta, { color: colors.textSecondary }]}>
+            {currentAlbum.tracks.length} pistas · {currentAlbum.ownedCount} ya en tu biblioteca
+          </Text>
+          {currentAlbum.ownedCount < currentAlbum.tracks.length && (
+            <TouchableOpacity
+              style={[styles.primaryButton, styles.albumHeroButton, { backgroundColor: colors.primary }]}
+              onPress={() => handleDownloadLink(
+                currentAlbum.album.link,
+                currentAlbum.album.title,
+                currentAlbum.album.artist,
+              )}
+            >
+              <Text style={styles.primaryButtonText}>Descargar el álbum completo</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+    </View>
+  );
+
   return (
     <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
@@ -550,11 +731,11 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
     >
       {header}
       <FlatList
-        data={results}
-        renderItem={renderResult}
-        keyExtractor={item => `${item.id}-${item.link}`}
-        ListHeaderComponent={listHeader}
-        ListFooterComponent={listFooter}
+        data={listData as any[]}
+        renderItem={renderCurrent as any}
+        keyExtractor={(item: any) => `${browseLevel}-${item.id}`}
+        ListHeaderComponent={browseLevel === 'search' ? listHeader : browseHeader}
+        ListFooterComponent={browseLevel === 'search' ? listFooter : null}
         contentContainerStyle={styles.listContent}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -652,6 +833,14 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   cover: { width: 48, height: 48, borderRadius: 4 },
+  avatar: { width: 48, height: 48, borderRadius: 24 },
+  trackNumber: { width: 24, fontSize: 13, fontWeight: '600', textAlign: 'center' },
+  ownedBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10 },
+  ownedBadgeText: { color: '#fff', fontSize: 10, fontWeight: '700' },
+  albumHero: { alignItems: 'center', paddingVertical: 16, gap: 10 },
+  albumHeroCover: { width: 160, height: 160, borderRadius: 8 },
+  albumHeroMeta: { fontSize: 13 },
+  albumHeroButton: { alignSelf: 'stretch' },
   resultInfo: { flex: 1, minWidth: 0 },
   resultTitle: { fontSize: 15, fontWeight: '600' },
   resultSubtitle: { fontSize: 12, marginTop: 2 },

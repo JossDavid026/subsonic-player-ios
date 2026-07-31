@@ -162,6 +162,23 @@ En una lista propia eso salta la mayoría: de un recorte de 8 filas, 7 ya estaba
 Resultado real reconstruyendo las dos listas con la biblioteca ya poblada:
 MIS ALABANZAS 455 de 516, Chambilla 375 de 416.
 
+## Navegar el catálogo
+
+Además de buscar canciones y álbumes se puede buscar **artistas**, entrar a su
+discografía y abrir cada álbum con su lista de pistas, descargando el álbum entero
+o canciones sueltas.
+
+deemix no expone endpoints de artista ni de álbum —sólo búsqueda—, así que la
+discografía y el tracklist salen de la API pública de Deezer.
+
+Lo que hace útil la navegación es que **marca lo que ya tienes**. Consultar Navidrome
+álbum por álbum sería inviable (Mägo de Oz tiene 60 en Deezer), así que basta una
+consulta por vista: `search3` con `albumCount` alto para la discografía, y `getAlbum`
+para las pistas. La discografía de 59 álbumes tarda 1.1 s.
+
+En móvil, el botón físico de atrás sube un nivel del catálogo antes de abandonar la
+pantalla: sin eso, salir de un álbum cerraba toda la sección.
+
 ## Particularidades de la versión móvil
 
 Lo que cambia respecto a la web no es la lógica, sino el entorno:
