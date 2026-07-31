@@ -1,0 +1,137 @@
+# Descargas de Deezer desde la app (módulo deemix)
+
+## Problema
+
+Añadir música al servidor obligaba a salir de la app: entrar a la interfaz web de
+deemix desde un navegador, buscar el álbum, descargarlo a una carpeta cualquiera y
+después mover los archivos a mano hasta la biblioteca que lee Navidrome. Para el
+teléfono eso significaba, en la práctica, no hacerlo nunca.
+
+La vía obvia —añadir un botón "descargar de Deezer" que hable directamente con
+deemix— no sirve por dos razones:
+
+1. **La API de Subsonic es cerrada.** No tiene ningún endpoint para esto y nunca lo
+   va a tener, así que no hay forma de colgar la función del servidor de música.
+2. **El ARL no puede vivir en el teléfono.** Es una cookie de sesión con acceso
+   total a la cuenta de Deezer. Si la app la guarda, queda en el almacenamiento del
+   dispositivo y viaja en cada petición.
+
+## Arquitectura
+
+El trabajo sucio ocurre en el servidor. La app sólo pide y observa.
+
+```
+app (admin)                    playlist-cloud API                deemix
+    │  POST /v1/deemix/jobs           │                             │
+    │────────────────────────────────►│  1. valida sesión            │
+    │                                 │  2. getUser.view → adminRole │
+    │                                 │  3. loginArl (ARL cifrado)   │
+    │                                 │─────────────────────────────►│
+    │  GET /v1/deemix/jobs (sondeo)   │  4. addToQueue               │
+    │◄───────────────────────────────►│  5. sondea getQueue          │
+    │                                 │                              ▼
+    │                                 │  6. mueve archivos    /mnt/AlmacenPro
+    │                                 │  7. startScan.view ──► Navidrome
+```
+
+El ARL se guarda cifrado (AES-256-GCM) en la base de datos de la API y **nunca se
+devuelve a la app**: el endpoint de estado sólo informa de si existe y de si sigue
+siendo válido.
+
+## Contrato real de deemix
+
+Está sin documentar y no es lo que aparenta. Esto se determinó probando contra la
+instancia real; conviene no volver a deducirlo:
+
+| Qué | Cómo |
+|-----|------|
+| Buscar | `GET /api/search/?term=&type=track\|album&start=&nb=` |
+| Estado de la cola | `GET /api/getQueue` |
+| Ajustes | `GET /api/getSettings` |
+| Iniciar sesión | `POST /api/loginArl` `{arl}` → `{status, user}` |
+| Encolar | `POST /api/addToQueue` `{url, bitrate}` → `{result, errid}` |
+| Quitar de la cola | `POST /api/removeFromQueue` `{uuid}` |
+
+Detalles que costaron tiempo:
+
+- **`addToQueue` sí responde**, y en milisegundos. La primera versión asumió que no
+  contestaba (porque el WebSocket emite eventos de progreso) y tiraba la respuesta;
+  el resultado era que un rechazo inmediato se manifestaba como un job colgado
+  durante un minuto con el mensaje inútil «deemix no registró la descarga».
+- El **WebSocket** (`ws://host:6595/`, sobres `{key, data}`) sólo sirve para recibir
+  eventos. No hace falta: sondear `getQueue` da la misma información con menos
+  piezas móviles.
+- El `uuid` de la cola es **`<tipo>_<id>_<bitrate>`**, así que se puede calcular sin
+  esperar respuesta.
+- La sesión va por cookie `connect.sid`; el cliente mantiene su propio tarro.
+
+## Decisiones y alternativas descartadas
+
+**No se tocan los ajustes globales de deemix.** La opción evidente para dirigir cada
+descarga a su biblioteca era cambiar `downloadLocation` antes de cada job. Se
+descartó: es estado global compartido, y quien esté usando la interfaz web de deemix
+en ese momento se lleva las descargas a una carpeta que no eligió. En su lugar el
+worker lee las rutas reales del campo `files[]` del job terminado y mueve **sólo
+esas**. Las descargas que otras personas hagan por su cuenta quedan intactas.
+
+**El movimiento respeta los álbumes ajenos.** Se mueven los directorios de álbum del
+job, no la carpeta del artista, porque ahí pueden convivir álbumes de otras
+descargas. La carátula del artista, que vive un nivel más arriba, se mueve archivo
+por archivo. Un fichero que cuelgue directamente de la raíz de descargas se trata
+como suelto: mover ese directorio arrastraría material ajeno.
+
+**Las calidades las dicta la cuenta, no el usuario.** Deezer rechaza con
+`CantStream` cualquier calidad por encima del plan contratado. El login devuelve
+`can_stream_hq` y `can_stream_lossless`, así que la API ofrece únicamente las
+opciones viables y rechaza el resto al encolar, no un minuto más tarde. Con cuenta
+gratuita eso deja sólo MP3 128.
+
+**El permiso lo decide Navidrome.** El rol local de la app (`app_users.role`) no se
+usa para esto: se consulta `getUser.view` contra el Navidrome del propio usuario y
+se exige `adminRole`. Un rol guardado en la base de datos de la app es más fácil de
+manipular que la fuente de la verdad.
+
+**Los jobs viven en PostgreSQL.** Podían haber sido estado en memoria del worker,
+pero así sobreviven a un reinicio de la API, se ven desde cualquier dispositivo y
+dejan historial de errores. Al arrancar, los que quedaron a medias se marcan como
+fallidos en vez de quedar colgados para siempre.
+
+**Un job cada vez.** El servidor de deemix tiene una sola sesión de Deezer: dos
+descargas en paralelo con ARL distintos se pisarían. El worker los serializa.
+
+## Particularidades de la versión móvil
+
+Lo que cambia respecto a la web no es la lógica, sino el entorno:
+
+- **El sondeo se suspende en segundo plano.** Las descargas corren en el servidor;
+  seguir preguntando desde el teléfono mientras la app no está visible sólo gasta
+  batería y datos. `AppState` corta el temporizador al salir y lo reanuda al volver.
+- **`FlatList` en vez de lista completa**, con los controles como cabecera y la cola
+  como pie, para no renderizar resultados fuera de pantalla.
+- **`KeyboardAvoidingView`** y `Keyboard.dismiss()` al buscar o guardar el ARL: el
+  campo del ARL queda tapado por el teclado en pantallas cortas.
+- **Safe area** en la cabecera y áreas táctiles de 40 px mínimo con `hitSlop`.
+- **Deslizar para refrescar** revalida estado y cola de una vez.
+
+## Archivos
+
+| Archivo | Responsabilidad |
+|---------|-----------------|
+| `src/api/deemix.ts` | Cliente HTTP del módulo. Sin estado ni dependencias de plataforma. |
+| `src/store/deemixStore.ts` | Estado, preferencias persistidas y sondeo consciente de `AppState`. |
+| `src/screens/DeemixScreen.tsx` | Interfaz: alta del ARL, destino, calidad, búsqueda y cola. |
+
+El backend vive en el repositorio de servicios, en
+`playlist-cloud/api/src/deemix.js`.
+
+## Limitaciones conocidas
+
+- **El ARL caduca** (meses, o al cambiar la contraseña de Deezer o cerrar sesiones).
+  Cuando ocurre, el estado deja de considerarlo válido y hay que pegarlo de nuevo.
+- **No se descargan artistas completos**; hay que elegir álbumes o canciones.
+- **Sin notificación al terminar.** Si la app está cerrada, el usuario se entera al
+  volver a abrirla. La infraestructura de notificaciones de
+  [DESCARGAS-EN-SEGUNDO-PLANO.md](DESCARGAS-EN-SEGUNDO-PLANO.md) es para descargas
+  locales al dispositivo, no para jobs del servidor.
+- **Los archivos existentes no se sobrescriben** (`overwriteFile: 'n'` en deemix):
+  volver a pedir algo ya descargado termina sin mover nada y el job lo indica.

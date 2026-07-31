@@ -1,4 +1,4 @@
-const AUTH_API_BASE = 'https://playlists.dvguzman.com';
+export const AUTH_API_BASE = 'https://playlists.dvguzman.com';
 const AUTH_API_TIMEOUT_MS = 8000;
 
 export type AuthUser = {

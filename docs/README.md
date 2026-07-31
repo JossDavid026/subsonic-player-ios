@@ -20,6 +20,7 @@ Esta carpeta documenta la revisión técnica realizada sobre la aplicación móv
 - Se añadieron al reproductor tres mejoras: salto rápido ±10/30 s en la barra de tiempo, efectos de audio (realce de graves y envolvente) y normalización de volumen entre canciones vía ReplayGain. Los efectos usan un módulo nativo propio (`AudioEffectsModule`) separado del ecualizador. Detalle en [REPRODUCTOR-EFECTOS-Y-SALTO.md](./REPRODUCTOR-EFECTOS-Y-SALTO.md).
 - Las descargas continúan al salir de la app y muestran su progreso en la barra de notificaciones, con acción de cancelar y resumen final. Se implementó con un servicio en primer plano (`DownloadNotificationService`), que es a la vez lo que impide que Android congele el proceso. Detalle en [DESCARGAS-EN-SEGUNDO-PLANO.md](./DESCARGAS-EN-SEGUNDO-PLANO.md).
 - Los widgets de pantalla de inicio usan la carátula de la canción como fondo (recortada, desenfocada y con las esquinas del sistema) y se rediseñaron los cuatro estilos. El dibujo se hace en la app y viaja al launcher como bitmap, porque RemoteViews no sabe recortar ni desenfocar. Detalle en [WIDGETS.md](./WIDGETS.md).
+- Los administradores de Navidrome pueden buscar en Deezer y encolar descargas hacia la biblioteca del servidor sin salir de la app. El ARL se guarda cifrado en el backend y nunca llega al teléfono; el permiso se verifica contra `getUser.view` de Navidrome, no contra el rol local. Detalle en [DEEMIX.md](./DEEMIX.md).
 
 ## Verificación ejecutada
 

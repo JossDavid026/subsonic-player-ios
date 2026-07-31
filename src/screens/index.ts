@@ -10,3 +10,4 @@ export { DevicesScreen } from './DevicesScreen';
 export { AuthScreen } from './AuthScreen';
 export { JamScreen } from './JamScreen';
 export { DownloadsScreen } from './DownloadsScreen';
+export { DeemixScreen } from './DeemixScreen';

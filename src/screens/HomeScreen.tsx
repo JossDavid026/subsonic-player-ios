@@ -11,7 +11,7 @@ import {
 
 import { useIsTablet } from '../hooks/useIsTablet';
 import { Ionicons } from '@expo/vector-icons';
-import { usePlayerStore, useLibraryStore, useConfigStore, useThemeStore, useDownloadStore, useNetworkStore, useListeningStatsStore, useAuthStore, useStartupStore } from '../store';
+import { usePlayerStore, useLibraryStore, useConfigStore, useThemeStore, useDownloadStore, useNetworkStore, useListeningStatsStore, useAuthStore, useStartupStore, useDeemixStore } from '../store';
 import { AlbumArt, AlbumCard, AlbumCardSkeleton, ArtistCard, AlarmModal, EmptyStateCard, SongItem, SongItemSkeleton } from '../components';
 import type { Album, Artist, Playlist, Song } from '../types';
 import { subsonicApi } from '../api/subsonic';
@@ -142,6 +142,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     isPoorConnection ||
     networkQuality !== 'good' ||
     Boolean(startupHealth?.shouldUseLightStartup);
+
+  // El acceso a deemix lo decide el servidor comprobando adminRole en Navidrome;
+  // el rol local de la app no basta. Se consulta una sola vez por sesión.
+  const deemixAllowed = useDeemixStore(state => state.status?.allowed === true);
+  const deemixStatusLoaded = useDeemixStore(state => state.status !== null);
+  const checkDeemixStatus = useDeemixStore(state => state.checkStatus);
+  const authToken = useAuthStore(state => state.token);
+  useEffect(() => {
+    if (authToken && !deemixStatusLoaded) checkDeemixStatus();
+  }, [authToken, deemixStatusLoaded, checkDeemixStatus]);
 
 
 
@@ -805,6 +815,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>Encuentra algo nuevo</Text>
             </View>
           </TouchableOpacity>
+
+          {appMode === 'cloud' && deemixAllowed && (
+            <TouchableOpacity
+              style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface }]}
+              onPress={() => navigation?.navigate('Deemix')}
+            >
+              <View
+                style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}
+              >
+                <Ionicons name="cloud-download-outline" size={24} color={currentTheme.colors.text} />
+              </View>
+              <View style={styles.quickActionCopy}>
+                <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Deezer</Text>
+                <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>Añadir a la biblioteca</Text>
+              </View>
+            </TouchableOpacity>
+          )}
 
           {appMode === 'cloud' && (
             <TouchableOpacity

@@ -23,3 +23,4 @@ export { useListeningStatsStore } from './listeningStatsStore';
 export { useAuthStore } from './authStore';
 export { useStartupStore } from './startupStore';
 export { useDialogStore } from './dialogStore';
+export { useDeemixStore } from './deemixStore';

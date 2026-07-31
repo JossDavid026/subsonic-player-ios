@@ -1,0 +1,302 @@
+import { create } from 'zustand/react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState, type AppStateStatus } from 'react-native';
+import {
+  deemixApi,
+  isJobActive,
+  type DeemixJob,
+  type DeemixLibrary,
+  type DeemixBitrate,
+  type DeemixResult,
+  type DeemixSearchType,
+  type DeemixStatus,
+} from '../api/deemix';
+import { useAuthStore } from './authStore';
+
+const PREFS_KEY = 'deemix_prefs';
+const ACTIVE_POLL_MS = 2500;
+const IDLE_POLL_MS = 20000;
+
+type DeemixPrefs = { libraryId: string | null; bitrate: number };
+
+interface DeemixState {
+  status: DeemixStatus | null;
+  isCheckingStatus: boolean;
+  statusError: string | null;
+
+  searchTerm: string;
+  searchType: DeemixSearchType;
+  results: DeemixResult[];
+  isSearching: boolean;
+  searchError: string | null;
+
+  jobs: DeemixJob[];
+  /** enlaces recién encolados, para dar respuesta inmediata en la lista */
+  pendingLinks: string[];
+
+  libraryId: string | null;
+  bitrate: number;
+
+  loadPrefs: () => Promise<void>;
+  setLibraryId: (id: string) => void;
+  setBitrate: (value: number) => void;
+
+  checkStatus: () => Promise<void>;
+  saveArl: (arl: string) => Promise<{ ok: boolean; deezerUser?: string | null; error?: string }>;
+  setSearchType: (type: DeemixSearchType) => void;
+  search: (term: string) => Promise<void>;
+  clearSearch: () => void;
+
+  enqueue: (result: DeemixResult) => Promise<{ ok: boolean; error?: string }>;
+  loadJobs: () => Promise<void>;
+  cancelJob: (id: string) => Promise<void>;
+  clearFinished: () => Promise<void>;
+
+  startPolling: () => void;
+  stopPolling: () => void;
+  reset: () => void;
+}
+
+const ERROR_MESSAGES: Record<string, string> = {
+  admin_required: 'Necesitas ser administrador en Navidrome para usar esta sección.',
+  session_required: 'Tu sesión expiró. Vuelve a iniciar sesión.',
+  arl_not_configured: 'Falta configurar el ARL de Deezer.',
+  arl_invalid_or_expired: 'El ARL no es válido o ya caducó.',
+  already_queued: 'Eso ya está en la cola de descargas.',
+  invalid_deezer_url: 'El enlace de Deezer no es válido.',
+  invalid_library: 'Elige una biblioteca de destino.',
+  invalid_bitrate: 'Calidad no soportada.',
+  bitrate_not_available: 'Tu cuenta de Deezer no permite esa calidad. Elige una de las disponibles.',
+  artist_download_not_supported: 'No se puede descargar un artista completo; elige álbumes.',
+  deemix_unreachable: 'No se pudo contactar con deemix.',
+};
+
+export function describeDeemixError(code: string | undefined): string {
+  if (!code) return 'Ocurrió un error inesperado.';
+  return ERROR_MESSAGES[code] || code;
+}
+
+let pollTimer: ReturnType<typeof setTimeout> | null = null;
+let appStateSubscription: { remove: () => void } | null = null;
+let pollingRequested = false;
+
+export const useDeemixStore = create<DeemixState>((set, get) => ({
+  status: null,
+  isCheckingStatus: false,
+  statusError: null,
+
+  searchTerm: '',
+  searchType: 'track',
+  results: [],
+  isSearching: false,
+  searchError: null,
+
+  jobs: [],
+  pendingLinks: [],
+
+  libraryId: null,
+  bitrate: 1,
+
+  loadPrefs: async () => {
+    try {
+      const raw = await AsyncStorage.getItem(PREFS_KEY);
+      if (!raw) return;
+      const prefs = JSON.parse(raw) as DeemixPrefs;
+      set({
+        libraryId: prefs.libraryId ?? null,
+        bitrate: typeof prefs.bitrate === 'number' ? prefs.bitrate : 1,
+      });
+    } catch {
+      /* preferencias corruptas: se ignoran */
+    }
+  },
+
+  setLibraryId: (id: string) => {
+    set({ libraryId: id });
+    AsyncStorage.setItem(PREFS_KEY, JSON.stringify({ libraryId: id, bitrate: get().bitrate })).catch(() => {});
+  },
+
+  setBitrate: (value: number) => {
+    set({ bitrate: value });
+    AsyncStorage.setItem(PREFS_KEY, JSON.stringify({ libraryId: get().libraryId, bitrate: value })).catch(() => {});
+  },
+
+  checkStatus: async () => {
+    const token = useAuthStore.getState().token;
+    if (!token) {
+      set({ status: { allowed: false, reason: 'session_required' }, isCheckingStatus: false });
+      return;
+    }
+    set({ isCheckingStatus: true, statusError: null });
+    try {
+      const status = await deemixApi.status(token);
+      const libraries: DeemixLibrary[] = status.libraries || [];
+      const current = get().libraryId;
+      const libraryId = current && libraries.some((l) => l.id === current) ? current : libraries[0]?.id ?? null;
+      // El servidor devuelve las calidades de mejor a peor según el plan de la
+      // cuenta; si la guardada ya no está disponible se cae a la mejor posible.
+      const bitrates: DeemixBitrate[] = status.bitrates || [];
+      const bitrate = bitrates.some((b) => b.value === get().bitrate) ? get().bitrate : bitrates[0]?.value ?? 1;
+      set({ status, libraryId, bitrate, isCheckingStatus: false });
+    } catch (e: any) {
+      set({ isCheckingStatus: false, statusError: describeDeemixError(e?.code), status: { allowed: false } });
+    }
+  },
+
+  saveArl: async (arl: string) => {
+    const token = useAuthStore.getState().token;
+    if (!token) return { ok: false, error: describeDeemixError('session_required') };
+    try {
+      const { deezerUser } = await deemixApi.saveArl(token, arl.trim());
+      await get().checkStatus();
+      return { ok: true, deezerUser };
+    } catch (e: any) {
+      return { ok: false, error: describeDeemixError(e?.code) };
+    }
+  },
+
+  setSearchType: (type: DeemixSearchType) => {
+    set({ searchType: type, results: [], searchError: null });
+    const term = get().searchTerm.trim();
+    if (term) get().search(term);
+  },
+
+  search: async (term: string) => {
+    const token = useAuthStore.getState().token;
+    const trimmed = term.trim();
+    set({ searchTerm: term });
+    if (!token || !trimmed) {
+      set({ results: [], isSearching: false, searchError: null });
+      return;
+    }
+    set({ isSearching: true, searchError: null });
+    try {
+      const { results } = await deemixApi.search(token, trimmed, get().searchType);
+      // Descarta respuestas de búsquedas que ya quedaron obsoletas.
+      if (get().searchTerm.trim() !== trimmed) return;
+      set({ results, isSearching: false });
+    } catch (e: any) {
+      set({ isSearching: false, results: [], searchError: describeDeemixError(e?.code) });
+    }
+  },
+
+  clearSearch: () => set({ searchTerm: '', results: [], searchError: null }),
+
+  enqueue: async (result: DeemixResult) => {
+    const token = useAuthStore.getState().token;
+    const libraryId = get().libraryId;
+    if (!token) return { ok: false, error: describeDeemixError('session_required') };
+    if (!libraryId) return { ok: false, error: describeDeemixError('invalid_library') };
+
+    set({ pendingLinks: [...get().pendingLinks, result.link] });
+    try {
+      const { job } = await deemixApi.createJob(token, {
+        url: result.link,
+        libraryId,
+        bitrate: get().bitrate,
+        title: result.title,
+        artist: result.artist,
+        cover: result.cover,
+      });
+      set({ jobs: [job, ...get().jobs.filter((j) => j.id !== job.id)] });
+      get().startPolling();
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: describeDeemixError(e?.code) };
+    } finally {
+      set({ pendingLinks: get().pendingLinks.filter((link) => link !== result.link) });
+    }
+  },
+
+  loadJobs: async () => {
+    const token = useAuthStore.getState().token;
+    if (!token) return;
+    try {
+      const { jobs } = await deemixApi.listJobs(token);
+      set({ jobs });
+    } catch {
+      /* la siguiente vuelta del sondeo reintenta */
+    }
+  },
+
+  cancelJob: async (id: string) => {
+    const token = useAuthStore.getState().token;
+    if (!token) return;
+    try {
+      await deemixApi.cancelJob(token, id);
+    } finally {
+      await get().loadJobs();
+    }
+  },
+
+  clearFinished: async () => {
+    const token = useAuthStore.getState().token;
+    if (!token) return;
+    await deemixApi.clearFinished(token).catch(() => {});
+    await get().loadJobs();
+  },
+
+  /**
+   * Sondea el estado de la cola. En móvil el sondeo se suspende mientras la app
+   * está en segundo plano: las descargas corren en el servidor, así que seguir
+   * pidiendo desde el teléfono sólo gasta batería y datos sin aportar nada.
+   */
+  startPolling: () => {
+    pollingRequested = true;
+
+    const scheduleNext = () => {
+      const hasActive = get().jobs.some(isJobActive);
+      pollTimer = setTimeout(tick, hasActive ? ACTIVE_POLL_MS : IDLE_POLL_MS);
+    };
+
+    const tick = async () => {
+      await get().loadJobs();
+      if (!pollingRequested) return;
+      scheduleNext();
+    };
+
+    const clearTimer = () => {
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+    };
+
+    clearTimer();
+    pollTimer = setTimeout(tick, 0);
+
+    if (!appStateSubscription) {
+      appStateSubscription = AppState.addEventListener('change', (state: AppStateStatus) => {
+        if (!pollingRequested) return;
+        if (state === 'active') {
+          clearTimer();
+          pollTimer = setTimeout(tick, 0);
+        } else {
+          clearTimer();
+        }
+      });
+    }
+  },
+
+  stopPolling: () => {
+    pollingRequested = false;
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    appStateSubscription?.remove();
+    appStateSubscription = null;
+  },
+
+  reset: () => {
+    get().stopPolling();
+    set({
+      status: null,
+      searchTerm: '',
+      results: [],
+      searchError: null,
+      jobs: [],
+      pendingLinks: [],
+    });
+  },
+}));

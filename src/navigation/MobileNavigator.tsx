@@ -20,6 +20,7 @@ import {
   AuthScreen,
   JamScreen,
   DownloadsScreen,
+  DeemixScreen,
 } from '../screens';
 import { MiniPlayer, FullPlayer, SongOptionsModal, PlaylistSelectModal, AnimatedBackground, AlarmRingingScreen, LocalMetadataEditModal, ThemedDialogs } from '../components';
 import { usePlayerStore, useThemeStore, useModalStore, useAuthStore, useStartupStore, useConfigStore, useLibraryStore } from '../store';
@@ -37,6 +38,7 @@ export type RootStackParamList = {
   Devices: undefined;
   Jam: { code?: string } | undefined;
   Downloads: undefined;
+  Deemix: undefined;
 };
 
 export type MainTabParamList = {
@@ -255,6 +257,13 @@ export const MobileNavigator: React.FC = () => {
         <Stack.Screen
           name="Downloads"
           component={DownloadsScreen}
+          options={{
+            animation: 'slide_from_right',
+          }}
+        />
+        <Stack.Screen
+          name="Deemix"
+          component={DeemixScreen}
           options={{
             animation: 'slide_from_right',
           }}
