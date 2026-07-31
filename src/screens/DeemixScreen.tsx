@@ -14,6 +14,7 @@ import {
   Keyboard,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThemeStore, useDialogStore, useDeemixStore } from '../store';
 import { isJobActive, type DeemixJob, type DeemixResult } from '../api/deemix';
@@ -60,6 +61,15 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
   const {
     status,
     isCheckingStatus,
+    imports,
+    isImporting,
+    unresolvedRows,
+    unresolvedForImport,
+    importCsv,
+    makePlaylist,
+    loadImports,
+    loadUnresolved,
+    clearUnresolved,
     statusError,
     searchTerm,
     searchType,
@@ -89,6 +99,7 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
   const [arlInput, setArlInput] = useState('');
   const [savingArl, setSavingArl] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [csvBusy, setCsvBusy] = useState(false);
 
   useEffect(() => {
     loadPrefs().then(() => checkStatus());
@@ -99,6 +110,10 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
     startPolling();
     return () => stopPolling();
   }, [status?.allowed, startPolling, stopPolling]);
+
+  useEffect(() => {
+    if (status?.allowed) loadImports();
+  }, [status?.allowed, loadImports]);
 
   const activeJobs = useMemo(() => jobs.filter(isJobActive), [jobs]);
   const finishedJobs = useMemo(() => jobs.filter(job => !isJobActive(job)).slice(0, 20), [jobs]);
@@ -137,6 +152,64 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
     const outcome = await enqueue(result);
     if (!outcome.ok) showMessage('No se pudo encolar', outcome.error);
   }, [enqueue, showMessage]);
+
+  /** Lee el CSV elegido. En web el picker entrega un File; en nativo hay que leer la URI. */
+  const pickCsvText = useCallback(async (): Promise<{ name: string; csv: string } | null> => {
+    const picked = await DocumentPicker.getDocumentAsync({
+      type: ['text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel', 'text/plain', '*/*'],
+      copyToCacheDirectory: true,
+    });
+    if (picked.canceled || !picked.assets?.length) return null;
+    const asset = picked.assets[0];
+    try {
+      const csv = asset.file ? await asset.file.text() : await (await fetch(asset.uri)).text();
+      return { name: (asset.name || 'Importación').replace(/\.csv$/i, ''), csv };
+    } catch {
+      showMessage('No se pudo leer el archivo', 'Vuelve a intentarlo o prueba con otro CSV.');
+      return null;
+    }
+  }, [showMessage]);
+
+  const handleImportCsv = useCallback(async () => {
+    setCsvBusy(true);
+    try {
+      const picked = await pickCsvText();
+      if (!picked) return;
+      const outcome = await importCsv(picked.name, picked.csv);
+      if (!outcome.ok) {
+        showMessage('No se pudo importar', outcome.error);
+        return;
+      }
+      showMessage(
+        'Importación en marcha',
+        outcome.discarded
+          ? `Se descartaron ${outcome.discarded} filas sin datos utilizables. El resto se está resolviendo contra Deezer.`
+          : 'Resolviendo cada canción contra Deezer. Puedes salir de esta pantalla.'
+      );
+    } finally {
+      setCsvBusy(false);
+    }
+  }, [pickCsvText, importCsv, showMessage]);
+
+  const handleMakePlaylist = useCallback(async () => {
+    setCsvBusy(true);
+    try {
+      const picked = await pickCsvText();
+      if (!picked) return;
+      const outcome = await makePlaylist(picked.name, picked.csv);
+      if (!outcome.ok) {
+        showMessage('No se pudo crear', outcome.error);
+        return;
+      }
+      showMessage(
+        `Playlist "${picked.name}" creada`,
+        `${outcome.added} de ${outcome.total} canciones.` +
+          (outcome.missing ? ` ${outcome.missing} no están en la biblioteca todavía.` : '')
+      );
+    } finally {
+      setCsvBusy(false);
+    }
+  }, [pickCsvText, makePlaylist, showMessage]);
 
   const handleCancel = useCallback((job: DeemixJob) => {
     showConfirm({
@@ -258,6 +331,76 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
           Tu plan de Deezer sólo permite {status.bitrates[0].label}.
         </Text>
       )}
+
+      <View style={[styles.card, { backgroundColor: colors.surface }]}>
+        <Text style={[styles.cardTitle, { color: colors.text }]}>Playlist de Spotify (CSV)</Text>
+        <Text style={[styles.cardHint, { color: colors.textSecondary }]}>
+          Exportado con Exportify. Descargar busca cada canción en Deezer y encola lo que falte;
+          crear playlist arma la lista en Navidrome con lo que ya tienes.
+        </Text>
+        <View style={styles.csvButtons}>
+          <TouchableOpacity
+            style={[styles.primaryButton, styles.csvButton, { backgroundColor: colors.primary }, (csvBusy || isImporting) && styles.disabled]}
+            onPress={handleImportCsv}
+            disabled={csvBusy || isImporting}
+          >
+            {csvBusy || isImporting
+              ? <ActivityIndicator size="small" color="#fff" />
+              : <Text style={styles.primaryButtonText}>Descargar faltantes</Text>}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.primaryButton, styles.csvButton, styles.csvButtonAlt, { borderColor: colors.primary }, csvBusy && styles.disabled]}
+            onPress={handleMakePlaylist}
+            disabled={csvBusy}
+          >
+            <Text style={[styles.primaryButtonText, { color: colors.primary }]}>Crear playlist</Text>
+          </TouchableOpacity>
+        </View>
+
+        {imports.map(item => {
+          const pct = item.total ? Math.round((item.processed / item.total) * 100) : 0;
+          return (
+            <View key={item.id} style={[styles.importRow, { borderTopColor: colors.background }]}>
+              <View style={styles.jobCopy}>
+                <Text style={[styles.jobTitle, { color: colors.text }]} numberOfLines={1}>{item.name}</Text>
+                <Text style={[styles.jobMeta, { color: colors.textSecondary }]}>
+                  {item.status === 'resolving'
+                    ? `Resolviendo ${item.processed} de ${item.total} (${pct}%)`
+                    : item.status === 'failed'
+                      ? `Falló: ${item.error || 'error desconocido'}`
+                      : `${item.queued} encoladas · ${item.skipped} ya las tenías · ${item.unresolved} sin encontrar`}
+                </Text>
+                {item.status === 'resolving' && (
+                  <View style={[styles.progressTrack, { backgroundColor: colors.background }]}>
+                    <View style={[styles.progressFill, { backgroundColor: colors.primary, width: `${Math.max(2, pct)}%` }]} />
+                  </View>
+                )}
+              </View>
+              {item.status === 'done' && item.unresolved > 0 && (
+                <TouchableOpacity
+                  onPress={() => (unresolvedForImport === item.id ? clearUnresolved() : loadUnresolved(item.id))}
+                  hitSlop={10}
+                >
+                  <Text style={[styles.linkText, { color: colors.primary }]}>
+                    {unresolvedForImport === item.id ? 'ocultar' : 'faltantes'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          );
+        })}
+
+        {unresolvedForImport && unresolvedRows.length > 0 && (
+          <View style={[styles.unresolvedBox, { backgroundColor: colors.background }]}>
+            {unresolvedRows.map((row, i) => (
+              <Text key={i} style={[styles.unresolvedLine, { color: colors.textSecondary }]}>
+                <Text style={{ color: colors.text }}>{row.title}</Text>
+                {row.artist ? ` — ${row.artist}` : ''}{`\n   ${row.reason}`}
+              </Text>
+            ))}
+          </View>
+        )}
+      </View>
 
       <View style={styles.searchRow}>
         <View style={[styles.searchBar, { backgroundColor: colors.surface }]}>
@@ -513,6 +656,12 @@ const styles = StyleSheet.create({
   resultTitle: { fontSize: 15, fontWeight: '600' },
   resultSubtitle: { fontSize: 12, marginTop: 2 },
   downloadButton: { padding: 8 },
+  csvButtons: { flexDirection: 'row', gap: 10 },
+  csvButton: { flex: 1, paddingHorizontal: 12 },
+  csvButtonAlt: { backgroundColor: 'transparent', borderWidth: 1 },
+  importRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderTopWidth: 1, paddingTop: 10, marginTop: 12 },
+  unresolvedBox: { marginTop: 12, borderRadius: 8, padding: 12, gap: 8 },
+  unresolvedLine: { fontSize: 12, lineHeight: 17 },
   jobsSection: { marginTop: 28 },
   jobsHeader: {
     flexDirection: 'row',

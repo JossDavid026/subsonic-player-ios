@@ -58,6 +58,24 @@ export type DeemixJob = {
   finishedAt: string | null;
 };
 
+export type DeemixImport = {
+  id: string;
+  name: string;
+  libraryName?: string;
+  bitrate?: number;
+  status: 'resolving' | 'done' | 'failed';
+  total: number;
+  processed: number;
+  queued: number;
+  skipped: number;
+  unresolved: number;
+  error?: string | null;
+  createdAt?: string;
+  finishedAt?: string | null;
+};
+
+export type DeemixUnresolvedRow = { title: string; artist: string; reason: string };
+
 export class DeemixApiError extends Error {
   code: string;
   status: number;
@@ -139,6 +157,28 @@ export const deemixApi = {
 
   clearFinished(token: string): Promise<{ ok: boolean }> {
     return request('/v1/deemix/jobs', token, { method: 'DELETE' });
+  },
+
+  createImport(
+    token: string,
+    payload: { name: string; csv: string; libraryId: string; bitrate: number }
+  ): Promise<{ import: DeemixImport; discardedRows: number }> {
+    return request('/v1/deemix/imports', token, { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  listImports(token: string): Promise<{ imports: DeemixImport[] }> {
+    return request('/v1/deemix/imports', token, { method: 'GET' });
+  },
+
+  getImport(token: string, id: string): Promise<DeemixImport & { unresolvedRows: DeemixUnresolvedRow[] }> {
+    return request(`/v1/deemix/imports/${encodeURIComponent(id)}`, token, { method: 'GET' });
+  },
+
+  createPlaylistFromCsv(
+    token: string,
+    payload: { name: string; csv: string }
+  ): Promise<{ playlistId: string; name: string; total: number; added: number; missingCount: number; missing: DeemixUnresolvedRow[] }> {
+    return request('/v1/deemix/playlists', token, { method: 'POST', body: JSON.stringify(payload) });
   },
 };
 

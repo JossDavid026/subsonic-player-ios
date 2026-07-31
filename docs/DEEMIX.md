@@ -122,12 +122,15 @@ fallidos en vez de quedar colgados para siempre.
 **Un job cada vez.** El servidor de deemix tiene una sola sesión de Deezer: dos
 descargas en paralelo con ARL distintos se pisarían. El worker los serializa.
 
-## Importar playlists de Spotify (sólo web por ahora)
+## Importar playlists de Spotify
 
-El backend acepta un CSV de Exportify, resuelve cada fila contra Deezer y encola lo
-que falte. **La interfaz existe en la versión web; en móvil está pendiente**, pero
-el backend es compartido y `src/api/deemix.ts` es idéntico en ambos repositorios,
-así que portarlo es cuestión de store y pantalla.
+Ya disponible en móvil, con dos acciones sobre el mismo CSV de Exportify:
+
+- **Descargar faltantes**: resuelve cada fila contra Deezer y encola lo que no esté
+  en la biblioteca.
+- **Crear playlist**: arma la lista en Navidrome con las canciones que ya tienes, sin
+  descargar nada. Se rellena por lotes de 100 porque 500 identificadores no caben en
+  la query de `createPlaylist`.
 
 Los CSV de Exportify **no traen ISRC**, que sería el identificador común entre
 Spotify y Deezer. Hay que decidir por título, artista y duración, y la duración es
@@ -155,6 +158,9 @@ Dos reglas que salieron de los datos y no del diseño:
 
 Antes de encolar se comprueba con `search3` si la canción ya está en la biblioteca.
 En una lista propia eso salta la mayoría: de un recorte de 8 filas, 7 ya estaban.
+
+Resultado real reconstruyendo las dos listas con la biblioteca ya poblada:
+MIS ALABANZAS 455 de 516, Chambilla 375 de 416.
 
 ## Particularidades de la versión móvil
 

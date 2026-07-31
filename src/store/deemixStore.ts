@@ -4,6 +4,8 @@ import { AppState, type AppStateStatus } from 'react-native';
 import {
   deemixApi,
   isJobActive,
+  type DeemixImport,
+  type DeemixUnresolvedRow,
   type DeemixJob,
   type DeemixLibrary,
   type DeemixBitrate,
@@ -34,6 +36,12 @@ interface DeemixState {
   /** enlaces recién encolados, para dar respuesta inmediata en la lista */
   pendingLinks: string[];
 
+  imports: DeemixImport[];
+  isImporting: boolean;
+  /** informe de filas sin resolver de la última importación consultada */
+  unresolvedRows: DeemixUnresolvedRow[];
+  unresolvedForImport: string | null;
+
   libraryId: string | null;
   bitrate: number;
 
@@ -49,6 +57,11 @@ interface DeemixState {
 
   enqueue: (result: DeemixResult) => Promise<{ ok: boolean; error?: string }>;
   loadJobs: () => Promise<void>;
+  importCsv: (name: string, csv: string) => Promise<{ ok: boolean; error?: string; discarded?: number }>;
+  loadImports: () => Promise<void>;
+  makePlaylist: (name: string, csv: string) => Promise<{ ok: boolean; error?: string; added?: number; total?: number; missing?: number }>;
+  loadUnresolved: (id: string) => Promise<void>;
+  clearUnresolved: () => void;
   cancelJob: (id: string) => Promise<void>;
   clearFinished: () => Promise<void>;
 
@@ -69,6 +82,11 @@ const ERROR_MESSAGES: Record<string, string> = {
   bitrate_not_available: 'Tu cuenta de Deezer no permite esa calidad. Elige una de las disponibles.',
   artist_download_not_supported: 'No se puede descargar un artista completo; elige álbumes.',
   deemix_unreachable: 'No se pudo contactar con deemix.',
+  csv_no_usable_rows: 'Ese CSV no tiene filas utilizables. Exportify escribe "undefined" cuando el playlist no son canciones (audiolibros, podcasts).',
+  csv_missing_title_column: 'No encontré la columna del título en ese CSV.',
+  csv_empty_or_unreadable: 'No pude leer ese CSV.',
+  no_songs_found_in_library: 'Ninguna canción del CSV está en tu biblioteca todavía. Descárgalas primero.',
+  name_required: 'Ponle un nombre a la playlist.',
 };
 
 export function describeDeemixError(code: string | undefined): string {
@@ -93,6 +111,10 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
 
   jobs: [],
   pendingLinks: [],
+  imports: [],
+  isImporting: false,
+  unresolvedRows: [],
+  unresolvedForImport: null,
 
   libraryId: null,
   bitrate: 1,
@@ -219,6 +241,64 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
     }
   },
 
+  importCsv: async (name: string, csv: string) => {
+    const token = useAuthStore.getState().token;
+    const libraryId = get().libraryId;
+    if (!token) return { ok: false, error: describeDeemixError('session_required') };
+    if (!libraryId) return { ok: false, error: describeDeemixError('invalid_library') };
+    set({ isImporting: true });
+    try {
+      const { discardedRows } = await deemixApi.createImport(token, {
+        name,
+        csv,
+        libraryId,
+        bitrate: get().bitrate,
+      });
+      await get().loadImports();
+      get().startPolling();
+      return { ok: true, discarded: discardedRows };
+    } catch (e: any) {
+      return { ok: false, error: describeDeemixError(e?.code) };
+    } finally {
+      set({ isImporting: false });
+    }
+  },
+
+  makePlaylist: async (name: string, csv: string) => {
+    const token = useAuthStore.getState().token;
+    if (!token) return { ok: false, error: describeDeemixError('session_required') };
+    try {
+      const r = await deemixApi.createPlaylistFromCsv(token, { name, csv });
+      return { ok: true, added: r.added, total: r.total, missing: r.missingCount };
+    } catch (e: any) {
+      return { ok: false, error: describeDeemixError(e?.code) };
+    }
+  },
+
+  loadImports: async () => {
+    const token = useAuthStore.getState().token;
+    if (!token) return;
+    try {
+      const { imports } = await deemixApi.listImports(token);
+      set({ imports });
+    } catch {
+      /* el siguiente sondeo reintenta */
+    }
+  },
+
+  loadUnresolved: async (id: string) => {
+    const token = useAuthStore.getState().token;
+    if (!token) return;
+    try {
+      const detail = await deemixApi.getImport(token, id);
+      set({ unresolvedRows: detail.unresolvedRows || [], unresolvedForImport: id });
+    } catch {
+      set({ unresolvedRows: [], unresolvedForImport: null });
+    }
+  },
+
+  clearUnresolved: () => set({ unresolvedRows: [], unresolvedForImport: null }),
+
   cancelJob: async (id: string) => {
     const token = useAuthStore.getState().token;
     if (!token) return;
@@ -245,12 +325,14 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
     pollingRequested = true;
 
     const scheduleNext = () => {
-      const hasActive = get().jobs.some(isJobActive);
+      const hasActive =
+        get().jobs.some(isJobActive) || get().imports.some((item) => item.status === 'resolving');
       pollTimer = setTimeout(tick, hasActive ? ACTIVE_POLL_MS : IDLE_POLL_MS);
     };
 
     const tick = async () => {
       await get().loadJobs();
+      if (get().imports.some((item) => item.status === 'resolving')) await get().loadImports();
       if (!pollingRequested) return;
       scheduleNext();
     };
@@ -297,6 +379,9 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
       searchError: null,
       jobs: [],
       pendingLinks: [],
+      imports: [],
+      unresolvedRows: [],
+      unresolvedForImport: null,
     });
   },
 }));
