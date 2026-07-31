@@ -10,7 +10,12 @@ if [ -f "$MUSIC_MODULE" ]; then
   
   # Patch line with getActiveTrack - track is Bundle?
   sed -i 's/Arguments\.fromBundle(track)/Arguments.fromBundle(track ?: android.os.Bundle())/g' "$MUSIC_MODULE"
-  
+
+  # getActiveTrack parte la llamada en varias líneas y deja el argumento solo en
+  # la suya, así que las reglas de arriba —que buscan la llamada completa— no lo
+  # alcanzan. El ancla final evita volver a parchear una línea ya corregida.
+  sed -i -E 's/^([[:space:]]*)(musicService\.tracks\[[^]]*\]\.originalItem)$/\1\2 ?: android.os.Bundle()/' "$MUSIC_MODULE"
+
   echo "[patch] react-native-track-player MusicModule.kt patched for Kotlin 2.x"
 else
   echo "[patch] MusicModule.kt not found, skipping patch"
