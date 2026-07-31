@@ -88,6 +88,22 @@ encolar y se adopta la entrada nueva que aparezca, sea cual sea su uuid. Si no
 aparece ninguna —deemix puede reutilizar una entrada previa en lugar de crearla— se
 busca por el uuid esperado y, en último término, por título.
 
+## No cachear un fallo de red como si fuera una respuesta
+
+El acceso a la sección depende de preguntarle a Navidrome si el usuario es admin.
+Como esa consulta se repetiría en cada petición, el resultado se guarda cinco
+minutos. El error estaba en guardar **también los fallos**: si Navidrome tardaba de
+más una sola vez, ese «no se pudo contactar» quedaba fijado y el usuario perdía el
+acceso a toda la sección durante cinco minutos, con Navidrome respondiendo
+perfectamente —medido: 200 en 500 ms mientras la API seguía negando el paso.
+
+Un fallo de red no contesta a la pregunta que se estaba haciendo; sólo dice que no
+se pudo preguntar. Ahora caduca en diez segundos, y sólo las respuestas
+concluyentes —es admin, no lo es, no hay credenciales— mantienen los cinco minutos.
+
+Es el mismo patrón que el `AbortError` que daba jobs por fallidos: tratar un
+tropiezo momentáneo como un veredicto.
+
 ## Decisiones y alternativas descartadas
 
 **No se tocan los ajustes globales de deemix.** La opción evidente para dirigir cada

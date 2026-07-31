@@ -110,6 +110,32 @@ apksigner verify --print-certs app-release.apk   # firma
 aapt2 dump badging app-release.apk | head -3     # paquete, versión, SDK
 ```
 
+### Comprobar que el APK trae el código que crees
+
+Un build puede tardar dos minutos y anunciar «827 up-to-date», lo que da la falsa
+impresión de que reutilizó un bundle viejo. Para salir de dudas hay que mirar dentro
+de `assets/index.android.bundle`, y ahí conviene saber dos cosas:
+
+**No es JavaScript, es bytecode Hermes.** Un `grep` directo no encuentra las cadenas
+aunque estén; hay que pasar por `strings`:
+
+```bash
+unzip -p app-release.apk assets/index.android.bundle > /tmp/bundle
+file /tmp/bundle          # → Hermes JavaScript bytecode
+strings -n 3 /tmp/bundle | grep -cF "openArtist"
+```
+
+**`strings` corta en los acentos.** Sólo extrae secuencias ASCII, así que buscar
+«Artista, canción o álbum» devuelve cero aunque el texto esté: se parte en «Artista,
+canci», «n o » y «lbum». Hay que buscar fragmentos ASCII puros, y mejor aún
+identificadores de código (`openArtist`, `browseBack`) que sobreviven intactos.
+
+Conviene rematar con un **control negativo**: una cadena inventada que debe dar 0.
+Si también da 0 una que sí existe, el método está mal, no el APK.
+
+Si el APK no cambió realmente, el `sha256sum` sale idéntico al anterior: es la forma
+más rápida de confirmar que no había nada nuevo que compilar.
+
 La versión sale de `android/app/build.gradle` (`versionCode`, `versionName`) y debe
 coincidir con `app.json`. Ojo: la `version` de `package.json` va por su cuenta y no
 se usa para el APK.
