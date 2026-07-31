@@ -61,9 +61,32 @@ Detalles que costaron tiempo:
 - El **WebSocket** (`ws://host:6595/`, sobres `{key, data}`) sólo sirve para recibir
   eventos. No hace falta: sondear `getQueue` da la misma información con menos
   piezas móviles.
-- El `uuid` de la cola es **`<tipo>_<id>_<bitrate>`**, así que se puede calcular sin
-  esperar respuesta.
+- El `uuid` de la cola **parece** ser `<tipo>_<id>_<bitrate>`, pero calcularlo es una
+  trampa. Ver más abajo.
+- Los `errid` mezclan estilos de mayúsculas (`CantStream`, `NotLoggedIn`), así que la
+  traducción de errores compara en minúsculas; una mayúscula de más dejaba al usuario
+  con un código en bruto en pantalla.
 - La sesión va por cookie `connect.sid`; el cliente mantiene su propio tarro.
+
+## No predecir el uuid de la cola
+
+El fallo más caro de todos, porque no perdía descargas: las escondía.
+
+Un enlace de **álbum con una sola pista** (un single) no genera
+`album_<idAlbum>_<bitrate>` como cabría esperar, sino `track_<idPista>_<bitrate>`,
+con tipo `track`. La primera versión calculaba el uuid por adelantado y esperaba a
+que apareciera; como nunca llegaba, el job moría a los 60 s con «deemix no registró
+la descarga en su cola».
+
+Pero deemix **sí había descargado el archivo**. Simplemente nadie lo adoptó, así que
+el mp3 se quedaba en la raíz del volumen de descargas, fuera de toda biblioteca y
+sin que Navidrome llegara a verlo nunca. Un error que reporta fallo y a la vez deja
+basura invisible es peor que uno que falla del todo.
+
+La solución es no adivinar: se fotografían las claves de la cola **antes** de
+encolar y se adopta la entrada nueva que aparezca, sea cual sea su uuid. Si no
+aparece ninguna —deemix puede reutilizar una entrada previa en lugar de crearla— se
+busca por el uuid esperado y, en último término, por título.
 
 ## Decisiones y alternativas descartadas
 
@@ -99,6 +122,40 @@ fallidos en vez de quedar colgados para siempre.
 **Un job cada vez.** El servidor de deemix tiene una sola sesión de Deezer: dos
 descargas en paralelo con ARL distintos se pisarían. El worker los serializa.
 
+## Importar playlists de Spotify (sólo web por ahora)
+
+El backend acepta un CSV de Exportify, resuelve cada fila contra Deezer y encola lo
+que falte. **La interfaz existe en la versión web; en móvil está pendiente**, pero
+el backend es compartido y `src/api/deemix.ts` es idéntico en ambos repositorios,
+así que portarlo es cuestión de store y pantalla.
+
+Los CSV de Exportify **no traen ISRC**, que sería el identificador común entre
+Spotify y Deezer. Hay que decidir por título, artista y duración, y la duración es
+lo que sostiene el invento: descarta versiones en vivo, remixes y covers ajenos.
+
+Precisión medida sobre listas reales (muestras de 40):
+
+| Lista | Resueltas | Sin encontrar |
+|-------|-----------|---------------|
+| Secular, 416 temas | 98 % | 2 % |
+| Alabanzas, 516 temas | 85 % | 15 % |
+
+Cero falsos positivos en 80 casos. Ante la duda **no descarga**: la fila sale en el
+informe final para buscarla a mano. El hueco del 15 % en música cristiana en español
+es cobertura del catálogo de Deezer, no fallo del emparejado.
+
+Dos reglas que salieron de los datos y no del diseño:
+
+- Si el título es exacto y la duración cuadra a menos de 2 s, el nombre del artista
+  deja de decidir. Sin esto, «Usted» de **PXNDX** no encontraba la misma grabación
+  publicada en Deezer como **Panda**: la banda se renombró.
+- Exportify escribe la cadena literal `"undefined"` cuando el playlist no son
+  canciones (audiolibros, podcasts). Sin filtrarla, el sistema buscaba en Deezer la
+  palabra «undefined» una vez por fila.
+
+Antes de encolar se comprueba con `search3` si la canción ya está en la biblioteca.
+En una lista propia eso salta la mayoría: de un recorte de 8 filas, 7 ya estaban.
+
 ## Particularidades de la versión móvil
 
 Lo que cambia respecto a la web no es la lógica, sino el entorno:
@@ -121,8 +178,10 @@ Lo que cambia respecto a la web no es la lógica, sino el entorno:
 | `src/store/deemixStore.ts` | Estado, preferencias persistidas y sondeo consciente de `AppState`. |
 | `src/screens/DeemixScreen.tsx` | Interfaz: alta del ARL, destino, calidad, búsqueda y cola. |
 
-El backend vive en el repositorio de servicios, en
-`playlist-cloud/api/src/deemix.js`.
+El backend vive en el repositorio de servicios, **que no está bajo control de
+versiones**: `playlist-cloud/api/src/deemix.js` (módulo y worker) y
+`deemix-match.js` (emparejado del CSV, funciones puras). Conviene tenerlo presente
+antes de tocarlo, porque no hay historial al que volver.
 
 ## Limitaciones conocidas
 
