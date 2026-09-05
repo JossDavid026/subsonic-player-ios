@@ -1,3 +1,4 @@
+import { startDeviceAgent } from './src/services/DeviceAgent';
 import React, { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { StyleSheet, AppState, Platform, PermissionsAndroid, InteractionManager } from 'react-native';
@@ -25,6 +26,7 @@ function shouldRunAutoSyncNow(): boolean {
 }
 
 export default function App() {
+  useEffect(() => startDeviceAgent(), []);
   useEffect(() => {
     useStartupStore.getState().initialize().then(() => {
       return InteractionManager.runAfterInteractions(async () => {

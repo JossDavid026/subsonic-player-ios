@@ -1,3 +1,4 @@
+import { PlaybackDevices } from '../components/PlaybackDevices';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
     View,
@@ -23,6 +24,11 @@ export const DevicesScreen = ({ navigation }: any) => {
     const [manualCode, setManualCode] = useState('');
     const [sessions, setSessions] = useState<DeviceSession[]>([]);
     const [loadingSessions, setLoadingSessions] = useState(true);
+
+    // El token de Jarvis recién emitido, mientras se está enseñando. No se
+    // guarda en ningún sitio: es la única vez que existe fuera de su hash, y
+    // dejarlo en el estado del componente lo borra al salir de la pantalla.
+    const [agentToken, setAgentToken] = useState<string | null>(null);
 
     const token = useAuthStore((state) => state.token);
     const { currentTheme } = useThemeStore();
@@ -105,6 +111,33 @@ export const DevicesScreen = ({ navigation }: any) => {
         void approve(code);
     };
 
+    /**
+     * Emite el token de Jarvis y lo enseña una vez.
+     *
+     * No se pregunta el nombre: el que hace falta ya lo sabemos, y un campo de
+     * texto aquí solo serviría para que alguien escriba «jarbis» y no reconozca
+     * su propia sesión dentro de seis meses.
+     */
+    const connectJarvis = async () => {
+        if (!token) return;
+        setBusy(true);
+        try {
+            const { token: issued } = await authApi.createAgentSession(token, 'Jarvis');
+            setAgentToken(issued);
+            await refreshSessions();
+        } catch (error: any) {
+            const message = String(error?.message || '');
+            Alert.alert(
+                'No se pudo crear el token',
+                message.includes('403')
+                    ? 'Esta sesión no puede emitir tokens. Entra con tu correo y contraseña en este dispositivo.'
+                    : 'No se pudo contactar con el servidor de la cuenta.'
+            );
+        } finally {
+            setBusy(false);
+        }
+    };
+
     const revoke = (session: DeviceSession) => {
         if (!token) return;
         Alert.alert(
@@ -162,6 +195,7 @@ export const DevicesScreen = ({ navigation }: any) => {
     };
 
     const normalizedManualCode = TvPairingService.normalizeCode(manualCode);
+    const hasJarvis = sessions.some((session) => session.deviceKind === 'agent');
 
     return (
         <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -173,6 +207,7 @@ export const DevicesScreen = ({ navigation }: any) => {
             </View>
 
             <ScrollView contentContainerStyle={styles.content}>
+                <PlaybackDevices />
                 {!token && (
                     <View style={[styles.notice, { backgroundColor: colors.surface }]}>
                         <Text style={{ color: colors.text }}>
@@ -229,6 +264,61 @@ export const DevicesScreen = ({ navigation }: any) => {
                 </View>
 
                 <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 28 }]}>
+                    Conectar Jarvis
+                </Text>
+                <Text style={[styles.sectionHint, { color: colors.textSecondary }]}>
+                    Jarvis necesita un token propio para poner música en tus dispositivos y pedir
+                    descargas. Es una sesión con nombre: caduca en un año, se revoca desde la lista
+                    de abajo, y no puede leer tu contraseña de Navidrome ni tocar tu cuenta.
+                </Text>
+
+                {agentToken ? (
+                    <View style={[styles.tokenPanel, { backgroundColor: colors.surface, borderColor: colors.primary }]}>
+                        <Text style={{ color: colors.text, fontWeight: 'bold' }}>Cópialo ahora</Text>
+                        <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 19 }}>
+                            Es la única vez que se muestra: en el servidor solo queda su huella, así que
+                            nadie puede volver a leerlo, nosotros tampoco. Mantén pulsado para copiarlo
+                            y pégalo en el .env de Jarvis como MUSICA_PROPIA_TOKEN. Si lo pierdes,
+                            revoca la sesión y crea otro.
+                        </Text>
+                        <Text
+                            selectable
+                            style={[styles.tokenText, { color: colors.text, backgroundColor: colors.background }]}
+                        >
+                            {agentToken}
+                        </Text>
+                        <TouchableOpacity
+                            onPress={() => setAgentToken(null)}
+                            style={[styles.secondaryButton, { borderColor: colors.primary, alignSelf: 'flex-start' }]}
+                        >
+                            <Text style={{ color: colors.primary, fontWeight: 'bold' }}>Ya lo copié</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : (
+                    <TouchableOpacity
+                        onPress={() => void connectJarvis()}
+                        disabled={!token || busy}
+                        style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: token && !busy ? 1 : 0.4 }]}
+                    >
+                        {busy ? <ActivityIndicator color="#000" /> : (
+                            <>
+                                <Ionicons name="hardware-chip-outline" size={20} color="#000" />
+                                <Text style={styles.primaryButtonText}>
+                                    {hasJarvis ? 'Crear otro token para Jarvis' : 'Crear token para Jarvis'}
+                                </Text>
+                            </>
+                        )}
+                    </TouchableOpacity>
+                )}
+
+                {hasJarvis && !agentToken && (
+                    <Text style={[styles.sectionHint, { color: colors.textSecondary, marginTop: 10 }]}>
+                        Ya hay un token de Jarvis activo. Crear otro no anula el anterior: si lo que
+                        quieres es reemplazarlo, revoca el viejo abajo.
+                    </Text>
+                )}
+
+                <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 28 }]}>
                     Dispositivos con acceso
                 </Text>
 
@@ -242,7 +332,13 @@ export const DevicesScreen = ({ navigation }: any) => {
                     sessions.map((session) => (
                         <View key={session.id} style={[styles.sessionRow, { backgroundColor: colors.surface }]}>
                             <Ionicons
-                                name={session.deviceKind === 'tv' ? 'tv-outline' : 'phone-portrait-outline'}
+                                name={
+                                    session.deviceKind === 'tv'
+                                        ? 'tv-outline'
+                                        : session.deviceKind === 'agent'
+                                            ? 'hardware-chip-outline'
+                                            : 'phone-portrait-outline'
+                                }
                                 size={22}
                                 color={colors.primary}
                             />
@@ -319,6 +415,19 @@ const styles = StyleSheet.create({
         color: '#000',
         fontSize: 16,
         fontWeight: 'bold',
+    },
+    tokenPanel: {
+        borderRadius: 12,
+        borderWidth: 1,
+        padding: 16,
+        gap: 10,
+    },
+    tokenText: {
+        fontFamily: 'monospace',
+        fontSize: 13,
+        padding: 12,
+        borderRadius: 8,
+        lineHeight: 20,
     },
     cameraContainer: {
         height: 280,

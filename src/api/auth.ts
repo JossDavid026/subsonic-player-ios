@@ -183,6 +183,27 @@ export const authApi = {
     await request(`/v1/account/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }, token);
   },
 
+  /**
+   * Emite un token con nombre para un agente —Jarvis— y lo devuelve **una sola
+   * vez**.
+   *
+   * No hay forma de volver a leerlo: el servidor guarda solo su hash. Quien lo
+   * pierda revoca la sesión y emite otra, que cuesta dos toques. A cambio, un
+   * volcado de la base de datos no abre ninguna sesión.
+   *
+   * El token que sale de aquí no puede gestionar la cuenta: el servidor le
+   * niega todo `/v1/account/*`, incluidas las credenciales de Navidrome y la
+   * emisión de más tokens. Puede mandar música y pedir descargas, que es para
+   * lo que se emitió.
+   */
+  async createAgentSession(token: string, name: string): Promise<{ token: string; session: DeviceSession }> {
+    return request(
+      '/v1/account/sessions',
+      { method: 'POST', body: JSON.stringify({ name, kind: 'agent' }) },
+      token
+    );
+  },
+
   async createJamSession(
     token: string,
     input: { cloudFingerprint: string; displayName?: string; mode?: 'cloud' }

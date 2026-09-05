@@ -139,3 +139,17 @@ más rápida de confirmar que no había nada nuevo que compilar.
 La versión sale de `android/app/build.gradle` (`versionCode`, `versionName`) y debe
 coincidir con `app.json`. Ojo: la `version` de `package.json` va por su cuenta y no
 se usa para el APK.
+
+
+## Build del control remoto — 4 de septiembre de 2026
+
+Se compiló `assembleRelease` con JDK 21, incluyendo el agente de dispositivos y
+la pantalla de reproductores. `apksigner verify` correcto; paquete
+`com.subsonic.player`, versión `1.2.0`, código `3`, tamaño aproximado 104 MiB.
+
+SHA-256 del APK generado:
+`c47506ed51bda16a8797e3288d340bd12140e821cdb455e41daa3203b2a88b39`
+
+No se instaló en un aparato durante esta revisión. Para que el control remoto
+funcione es necesario actualizar antes la API. Ver
+[Control remoto de Jarvis](CONTROL-REMOTO-JARVIS.md).

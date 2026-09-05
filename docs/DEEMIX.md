@@ -217,10 +217,9 @@ Lo que cambia respecto a la web no es la lógica, sino el entorno:
 | `src/store/deemixStore.ts` | Estado, preferencias persistidas y sondeo consciente de `AppState`. |
 | `src/screens/DeemixScreen.tsx` | Interfaz: alta del ARL, destino, calidad, búsqueda y cola. |
 
-El backend vive en el repositorio de servicios, **que no está bajo control de
-versiones**: `playlist-cloud/api/src/deemix.js` (módulo y worker) y
-`deemix-match.js` (emparejado del CSV, funciones puras). Conviene tenerlo presente
-antes de tocarlo, porque no hay historial al que volver.
+El backend vive en `/srv/projects/Servicios/subsonic-player`, **bajo control de
+versiones con Git**: `playlist-cloud/api/src/deemix.js` (módulo y worker) y
+`deemix-match.js` (emparejado del CSV, funciones puras). La copia de `Personales/playlist-cloud` no es la API activa.
 
 ## Limitaciones conocidas
 
