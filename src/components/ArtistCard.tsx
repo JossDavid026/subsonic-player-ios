@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { AlbumArt } from './AlbumArt';
 import type { Artist } from '../types';
 import { useThemeStore } from '../store';
+import { getThemeChrome } from '../theme/chrome';
 
 interface ArtistCardProps {
   artist: Artist;
@@ -16,6 +17,7 @@ export const ArtistCard: React.FC<ArtistCardProps> = React.memo(({
   size = 130,
 }) => {
   const currentTheme = useThemeStore(state => state.currentTheme);
+  const chrome = getThemeChrome(currentTheme);
   const handlePress = () => {
     onPress?.(artist);
   };
@@ -25,11 +27,13 @@ export const ArtistCard: React.FC<ArtistCardProps> = React.memo(({
       style={[styles.container, { width: size }]}
       onPress={handlePress}
       activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={`Artista ${artist.name}`}
     >
-      <View style={[styles.artShell, { backgroundColor: currentTheme.colors.surface }]}>
+      <View style={[styles.artShell, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}>
         <AlbumArt
           coverArtId={artist.coverArt}
-          size={size}
+          size={size - 2}
           borderRadius={size / 2}
           iconSize={40}
           placeholderIcon="person"
@@ -55,7 +59,8 @@ const styles = StyleSheet.create({
   },
   artShell: {
     borderRadius: 999,
-    padding: 2,
+    borderWidth: 1,
+    overflow: 'hidden',
     alignSelf: 'center',
   },
   info: {
@@ -69,7 +74,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   albumCount: {
-    fontSize: 11,
+    fontSize: 13,
     marginTop: 4,
     fontWeight: '500',
   },

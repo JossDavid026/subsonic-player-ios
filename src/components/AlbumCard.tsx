@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { AlbumArt } from './AlbumArt';
 import type { Album } from '../types';
 import { useThemeStore } from '../store';
+import { getThemeChrome } from '../theme/chrome';
 
 interface AlbumCardProps {
   album: Album;
@@ -16,6 +17,7 @@ export const AlbumCard: React.FC<AlbumCardProps> = React.memo(({
   size = 130,
 }) => {
   const currentTheme = useThemeStore(state => state.currentTheme);
+  const chrome = getThemeChrome(currentTheme);
   const handlePress = () => {
     onPress?.(album);
   };
@@ -25,11 +27,13 @@ export const AlbumCard: React.FC<AlbumCardProps> = React.memo(({
       style={[styles.container, { width: size }]}
       onPress={handlePress}
       activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={`Álbum ${album.name}, ${album.artist}`}
     >
-      <View style={[styles.artShell, { backgroundColor: currentTheme.colors.surface }]}>
+      <View style={[styles.artShell, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}>
         <AlbumArt
           coverArtId={album.coverArt}
-          size={size}
+          size={size - 2}
           borderRadius={14}
         />
       </View>
@@ -51,7 +55,8 @@ const styles = StyleSheet.create({
   },
   artShell: {
     borderRadius: 16,
-    padding: 2,
+    borderWidth: 1,
+    overflow: 'hidden',
   },
   info: {
     marginTop: 10,
@@ -62,7 +67,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   artist: {
-    fontSize: 11,
+    fontSize: 13,
     marginTop: 4,
     fontWeight: '500',
   },

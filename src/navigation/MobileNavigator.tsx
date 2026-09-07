@@ -3,7 +3,7 @@ import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
-import { View, StyleSheet, Modal, ImageBackground, ActivityIndicator, Text } from 'react-native';
+import { View, StyleSheet, Modal, ImageBackground, ActivityIndicator, Text, useWindowDimensions } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Linking from 'expo-linking';
 
@@ -24,6 +24,7 @@ import {
 } from '../screens';
 import { MiniPlayer, FullPlayer, SongOptionsModal, PlaylistSelectModal, AnimatedBackground, AlarmRingingScreen, LocalMetadataEditModal, ThemedDialogs } from '../components';
 import { usePlayerStore, useThemeStore, useModalStore, useAuthStore, useStartupStore, useConfigStore, useLibraryStore } from '../store';
+import { getThemeChrome } from '../theme/chrome';
 
 // Type definitions
 export type RootStackParamList = {
@@ -102,28 +103,33 @@ const StartupLoadingScreen: React.FC = () => {
 // Main Tab Navigator
 const MainTabNavigator: React.FC = () => {
   const { currentTheme } = useThemeStore();
+  const chrome = getThemeChrome(currentTheme);
+  const hasCurrentSong = usePlayerStore(state => Boolean(state.player.currentSong));
   const insets = useSafeAreaInsets();
-  const bottomPadding = Math.max(insets.bottom, 8);
+  const bottomPadding = hasCurrentSong ? 8 : Math.max(insets.bottom, 8);
+  const { width, height, fontScale } = useWindowDimensions();
+  const isCompact = width > height && height < 500;
 
   return (
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
         tabBarStyle: {
-          backgroundColor: currentTheme.colors.background,
-          borderTopColor: currentTheme.flags?.useGlassmorphism ? 'rgba(255,255,255,0.1)' : currentTheme.colors.surface,
+          backgroundColor: chrome.dock,
+          borderTopColor: chrome.border,
           borderTopWidth: 1,
           paddingBottom: bottomPadding,
           paddingTop: 8,
-          height: 60 + bottomPadding,
-          position: currentTheme.flags?.useGlassmorphism ? 'absolute' : 'relative',
+          height: (isCompact ? 48 : 60) + bottomPadding + Math.max(0, (fontScale - 1) * 16),
+          position: 'relative',
           elevation: 0,
         },
-        tabBarActiveTintColor: currentTheme.colors.primary,
+        tabBarActiveTintColor: currentTheme.colors.text,
         tabBarInactiveTintColor: currentTheme.colors.textSecondary,
+        tabBarLabelPosition: isCompact ? 'beside-icon' : 'below-icon',
         tabBarLabelStyle: {
           fontSize: 12,
-          fontWeight: '500',
+          fontWeight: '700',
         },
       }}
     >
@@ -131,8 +137,10 @@ const MainTabNavigator: React.FC = () => {
         name="Home"
         component={HomeScreen}
         options={{
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="home" size={size} color={color} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <View style={[styles.tabIcon, focused && { backgroundColor: chrome.primarySoft }]}>
+              <Ionicons name={focused ? 'home' : 'home-outline'} size={size} color={color} />
+            </View>
           ),
           tabBarLabel: 'Inicio',
         }}
@@ -141,8 +149,10 @@ const MainTabNavigator: React.FC = () => {
         name="Search"
         component={SearchScreen}
         options={{
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="search" size={size} color={color} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <View style={[styles.tabIcon, focused && { backgroundColor: chrome.primarySoft }]}>
+              <Ionicons name={focused ? 'search' : 'search-outline'} size={size} color={color} />
+            </View>
           ),
           tabBarLabel: 'Buscar',
         }}
@@ -151,8 +161,10 @@ const MainTabNavigator: React.FC = () => {
         name="Library"
         component={LibraryScreen}
         options={{
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="library" size={size} color={color} />
+          tabBarIcon: ({ color, size, focused }) => (
+            <View style={[styles.tabIcon, focused && { backgroundColor: chrome.primarySoft }]}>
+              <Ionicons name={focused ? 'library' : 'library-outline'} size={size} color={color} />
+            </View>
           ),
           tabBarLabel: 'Biblioteca',
         }}
@@ -355,6 +367,7 @@ export const MobileNavigator: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  tabIcon: { width: 56, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   container: {
     flex: 1,
   },

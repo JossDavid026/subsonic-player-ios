@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useThemeStore } from '../store';
+import { getThemeChrome } from '../theme/chrome';
 
 interface EmptyStateCardProps {
   icon: keyof typeof Ionicons.glyphMap;
@@ -21,10 +22,11 @@ export const EmptyStateCard: React.FC<EmptyStateCardProps> = ({
   compact = false,
 }) => {
   const currentTheme = useThemeStore(state => state.currentTheme);
+  const chrome = getThemeChrome(currentTheme);
 
   return (
-    <View style={[styles.card, { backgroundColor: currentTheme.colors.surface }, compact && styles.compactCard]}>
-      <View style={[styles.iconWrap, { backgroundColor: currentTheme.colors.background }]}>
+    <View style={[styles.card, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }, compact && styles.compactCard]}>
+      <View style={[styles.iconWrap, { backgroundColor: chrome.primarySoft }]}>
         <Ionicons name={icon} size={compact ? 22 : 28} color={currentTheme.colors.primary} />
       </View>
       <Text style={[styles.title, { color: currentTheme.colors.text }, compact && styles.compactTitle]}>{title}</Text>
@@ -32,8 +34,8 @@ export const EmptyStateCard: React.FC<EmptyStateCardProps> = ({
         {description}
       </Text>
       {actionLabel && onAction ? (
-        <TouchableOpacity style={[styles.actionButton, { backgroundColor: currentTheme.colors.primary }]} onPress={onAction}>
-          <Text style={[styles.actionLabel, { color: currentTheme.colors.black }]}>{actionLabel}</Text>
+        <TouchableOpacity accessibilityRole="button" style={[styles.actionButton, { backgroundColor: currentTheme.colors.primary }]} onPress={onAction}>
+          <Text style={[styles.actionLabel, { color: chrome.onPrimary }]}>{actionLabel}</Text>
         </TouchableOpacity>
       ) : null}
     </View>
@@ -44,6 +46,7 @@ const styles = StyleSheet.create({
   card: {
     alignItems: 'center',
     borderRadius: 24,
+    borderWidth: 1,
     marginHorizontal: 20,
     paddingHorizontal: 20,
     paddingVertical: 24,
@@ -75,6 +78,8 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   actionButton: {
+    minHeight: 48,
+    justifyContent: 'center',
     borderRadius: 999,
     marginTop: 18,
     paddingHorizontal: 16,

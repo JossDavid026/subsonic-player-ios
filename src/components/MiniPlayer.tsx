@@ -1,13 +1,12 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Dimensions } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePlayerStore, useThemeStore } from '../store';
 import { useSleepTimerStore } from '../store/sleepTimerStore';
 import { AlbumArt } from './AlbumArt';
 import { ThemeIcon } from './ThemeIcon';
 import { Ionicons } from '@expo/vector-icons';
-
-const { width: screenWidth } = Dimensions.get('window');
+import { getThemeChrome } from '../theme/chrome';
 
 interface MiniPlayerProps {
   onPress?: () => void;
@@ -16,8 +15,11 @@ interface MiniPlayerProps {
 export const MiniPlayer: React.FC<MiniPlayerProps> = ({ onPress }) => {
   const { player, togglePlay, playNext } = usePlayerStore();
   const { currentTheme } = useThemeStore();
+  const chrome = getThemeChrome(currentTheme);
   const sleepTimerActive = useSleepTimerStore((s) => s.isActive);
   const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const isCompact = width > height && height < 500;
   const { currentSong, isPlaying } = player;
 
   if (!currentSong) {
@@ -25,101 +27,117 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ onPress }) => {
   }
 
   return (
-    <TouchableOpacity
-      style={[styles.container, { backgroundColor: currentTheme.colors.surface, borderTopColor: currentTheme.colors.background, paddingBottom: insets.bottom }]}
-      onPress={onPress}
-      activeOpacity={0.9}
-    >
-      <View style={styles.content}>
-        <AlbumArt
-          coverArtId={currentSong.coverArt}
-          size={48}
-          borderRadius={4}
-          iconSize={20}
-        />
-
-        <View style={styles.info}>
-          <View style={styles.titleRow}>
-            <Text style={[styles.title, { color: currentTheme.colors.text, flex: 1 }]} numberOfLines={1} ellipsizeMode="tail">
-              {currentSong.title}
-            </Text>
-            {sleepTimerActive && (
-              <Ionicons name="moon" size={14} color={currentTheme.colors.primary} style={{ marginLeft: 6 }} />
-            )}
-          </View>
-          <Text style={[styles.artist, { color: currentTheme.colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
-            {currentSong.artist}
-          </Text>
-        </View>
-
-        <View style={styles.controls}>
+    <View style={{ backgroundColor: chrome.dock, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }}>
+      <View style={[styles.container, { backgroundColor: chrome.elevatedSurface, borderColor: chrome.border }]}>
+        <View style={styles.content}>
           <TouchableOpacity
-            style={styles.controlButton}
-            onPress={(e) => {
-              e.stopPropagation();
-              togglePlay();
-            }}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            style={[styles.songButton, isCompact && styles.compactSongButton]}
+            onPress={onPress}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`Abrir reproductor: ${currentSong.title}, ${currentSong.artist}`}
           >
-            <ThemeIcon
-              name={isPlaying ? 'pause' : 'play'}
-              size={28}
-              color={currentTheme.colors.text}
+            <AlbumArt
+              coverArtId={currentSong.coverArt}
+              size={isCompact ? 40 : 48}
+              borderRadius={10}
+              iconSize={20}
             />
+
+            <View style={styles.info}>
+              <View style={styles.titleRow}>
+                <Text style={[styles.title, { color: currentTheme.colors.text, flex: 1 }]} numberOfLines={1} ellipsizeMode="tail">
+                  {currentSong.title}
+                </Text>
+                {sleepTimerActive && (
+                  <Ionicons name="moon" size={14} color={currentTheme.colors.primary} style={{ marginLeft: 6 }} />
+                )}
+              </View>
+              <Text style={[styles.artist, { color: currentTheme.colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
+                {currentSong.artist}
+              </Text>
+            </View>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.controlButton}
-            onPress={(e) => {
-              e.stopPropagation();
-              playNext();
-            }}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          >
-            <ThemeIcon name="play-skip-forward" size={24} color={currentTheme.colors.text} />
-          </TouchableOpacity>
+          <View style={styles.controls}>
+            <TouchableOpacity
+              style={[styles.controlButton, styles.playButton, { backgroundColor: currentTheme.colors.primary }]}
+              onPress={(e) => {
+                e.stopPropagation();
+                togglePlay();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={isPlaying ? 'Pausar' : 'Reproducir'}
+            >
+              <ThemeIcon
+                name={isPlaying ? 'pause' : 'play'}
+                size={24}
+                color={chrome.onPrimary}
+              />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.controlButton}
+              onPress={(e) => {
+                e.stopPropagation();
+                playNext();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Siguiente canción"
+            >
+              <ThemeIcon name="play-skip-forward" size={24} color={currentTheme.colors.text} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Progress bar */}
+        <View style={[styles.progressBar, { backgroundColor: chrome.mutedSurface }]}>
+          <View
+            style={[
+              styles.progressFill,
+              {
+                backgroundColor: currentTheme.colors.primary,
+                width: player.duration > 0
+                  ? `${Math.min(100, Math.max(0, (player.position / player.duration) * 100))}%`
+                  : '0%',
+              },
+            ]}
+          />
         </View>
       </View>
-
-      {/* Progress bar */}
-      <View style={[styles.progressBar, { backgroundColor: currentTheme.colors.background }]}>
-        <View
-          style={[
-            styles.progressFill,
-            {
-              backgroundColor: currentTheme.colors.primary,
-              width: player.duration > 0
-                ? `${(player.position / player.duration) * 100}%`
-                : '0%',
-            },
-          ]}
-        />
-      </View>
-    </TouchableOpacity>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
-    borderTopWidth: 1,
+    borderWidth: 1,
+    borderRadius: 18,
+    overflow: 'hidden',
+    marginHorizontal: 12,
+    marginTop: 4,
+    marginBottom: 8,
   },
+  songButton: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', paddingVertical: 10 },
+  compactSongButton: { paddingVertical: 6 },
   content: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 10,
   },
   info: {
     flex: 1,
+    minWidth: 0,
     marginLeft: 12,
+    marginRight: 8,
   },
   title: {
-    fontSize: 14,
-    fontWeight: '500',
+    fontSize: 15,
+    fontWeight: '700',
   },
   artist: {
-    fontSize: 12,
-    marginTop: 2,
+    fontSize: 13,
+    marginTop: 4,
   },
   titleRow: {
     flexDirection: 'row',
@@ -130,11 +148,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   controlButton: {
-    marginLeft: 16,
-    padding: 4,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  playButton: { borderRadius: 24 },
   progressBar: {
-    height: 2,
+    height: 3,
   },
   progressFill: {
     height: '100%',

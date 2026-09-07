@@ -35,6 +35,7 @@ import { useLandscape } from '../hooks/useLandscape';
 import { subsonicApi } from '../api/subsonic';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Song } from '../types';
+import { getOnPrimaryColor } from '../theme/chrome';
 
 interface FullPlayerProps {
   onClose?: () => void;
@@ -707,6 +708,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
   const [showMenu, setShowMenu] = useState(false);
   const eqActive = useAudioFxStore((s) => s.eqMode !== 'off');
   const { currentTheme } = useThemeStore();
+  const playControlColor = getOnPrimaryColor(currentTheme.colors.text);
   const sleepTimerActive = useSleepTimerStore((s) => s.isActive);
   const { isTablet, screenWidth } = useIsTablet();
   const { isLandscape, screenWidth: lsWidth, screenHeight: lsHeight } = useLandscape();
@@ -841,7 +843,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
       </View>
 
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
         <TouchableOpacity onPress={onClose} style={styles.closeButton}>
           <Ionicons name="chevron-down" size={32} color={currentTheme.colors.text} />
         </TouchableOpacity>
@@ -916,7 +918,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
               </TouchableOpacity>
               <TouchableOpacity style={styles.playButton} onPress={togglePlay}>
                 <View style={[styles.playButtonBackground, { backgroundColor: currentTheme.colors.text }]}>
-                  <ThemeIcon name={isPlaying ? 'pause' : 'play'} size={40} color={currentTheme.colors.background === 'transparent' ? currentTheme.colors.black : currentTheme.colors.background} style={isPlaying ? {} : { marginLeft: 4 }} />
+                  <ThemeIcon name={isPlaying ? 'pause' : 'play'} size={40} color={playControlColor} style={isPlaying ? {} : { marginLeft: 4 }} />
                 </View>
               </TouchableOpacity>
               <TouchableOpacity style={styles.mainControl} onPress={playNext}>
@@ -992,7 +994,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
             </TouchableOpacity>
             <TouchableOpacity style={styles.playButton} onPress={togglePlay}>
               <View style={[styles.playButtonBackground, { backgroundColor: currentTheme.colors.text }]}>
-                <ThemeIcon name={isPlaying ? 'pause' : 'play'} size={40} color={currentTheme.colors.background === 'transparent' ? currentTheme.colors.black : currentTheme.colors.background} style={isPlaying ? {} : { marginLeft: 4 }} />
+                <ThemeIcon name={isPlaying ? 'pause' : 'play'} size={40} color={playControlColor} style={isPlaying ? {} : { marginLeft: 4 }} />
               </View>
             </TouchableOpacity>
             <TouchableOpacity style={styles.mainControl} onPress={playNext}>

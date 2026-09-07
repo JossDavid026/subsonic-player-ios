@@ -190,7 +190,7 @@ export const starrySkyTheme: Theme = {
         background: 'transparent',
         surface: 'rgba(0, 0, 0, 0.4)',
         text: '#FFFFFF',
-        textSecondary: '#040a18',
+        textSecondary: '#DCEBFF',
         black: '#000000',
         lyricsActive: '#40D9FF',
     },

@@ -14,6 +14,9 @@ import { AlbumArt, AlbumCard, AlbumCardSkeleton, ArtistCard, ArtistCardSkeleton,
 import type { Album, Artist, Song } from '../types';
 import { useIsTablet } from '../hooks/useIsTablet';
 import { CacheManager } from '../services/CacheManager';
+import { ScreenHeader } from '../components/ScreenHeader';
+import { getThemeChrome } from '../theme/chrome';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type LibraryTab = 'albums' | 'artists' | 'songs' | 'playlists' | 'downloads' | 'favorites';
 
@@ -90,7 +93,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   const [songs, setSongs] = useState<Song[]>([]);
   const [isLoadingSongs, setIsLoadingSongs] = useState(false);
   const { currentTheme } = useThemeStore();
-  const { isTablet, screenWidth, getColumns, getSize } = useIsTablet();
+  const chrome = getThemeChrome(currentTheme);
+  const insets = useSafeAreaInsets();
+  const { screenWidth } = useIsTablet();
 
   // Auto-switch tab based on connectivity/mode
   useEffect(() => {
@@ -115,8 +120,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
     }
   }, [appMode, localLibraryPath]);
 
-  const numColumns = getColumns(2, 4);
-  const cardSize = getSize(160, 180);
+  const numColumns = screenWidth - insets.left - insets.right >= 720 ? 4 : 2;
+  const cardSize = Math.floor((screenWidth - insets.left - insets.right - 40 - (numColumns - 1) * 16) / numColumns);
 
   useEffect(() => {
     if (isConfigured && !isLocalMode && appMode === 'cloud') {
@@ -231,18 +236,24 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
 
   const renderTabButton = (tab: LibraryTab, label: string, icon: any) => (
     <TouchableOpacity
-      style={[styles.tabButton, activeTab === tab && { backgroundColor: currentTheme.colors.primary }]}
+      style={[styles.tabButton, {
+        backgroundColor: activeTab === tab ? currentTheme.colors.primary : currentTheme.colors.surface,
+        borderColor: activeTab === tab ? currentTheme.colors.primary : chrome.border,
+      }]}
       onPress={() => setActiveTab(tab)}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: activeTab === tab }}
+      aria-selected={activeTab === tab}
     >
       <Ionicons
         name={icon}
         size={18}
-        color={activeTab === tab ? currentTheme.colors.black : currentTheme.colors.text}
+        color={activeTab === tab ? chrome.onPrimary : currentTheme.colors.textSecondary}
       />
       <Text
         style={[
           styles.tabButtonText,
-          { color: activeTab === tab ? currentTheme.colors.black : currentTheme.colors.text }
+          { color: activeTab === tab ? chrome.onPrimary : currentTheme.colors.text }
         ]}
       >
         {label}
@@ -259,10 +270,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       contentContainerStyle={styles.gridContent}
       columnWrapperStyle={styles.columnWrapper}
       refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#B22222" />
+        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={currentTheme.colors.primary} />
       }
       renderItem={({ item }) => (
-        <View style={[styles.gridItem, { width: `${Math.floor(100 / numColumns) - 2}%` }]}>
+        <View style={[styles.gridItem, { width: cardSize }]}>
           {typeof item === 'number'
             ? <AlbumCardSkeleton size={cardSize} />
             : <AlbumCard album={item} onPress={handleAlbumPress} size={cardSize} />}
@@ -290,10 +301,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       contentContainerStyle={styles.gridContent}
       columnWrapperStyle={styles.columnWrapper}
       refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#B22222" />
+        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={currentTheme.colors.primary} />
       }
       renderItem={({ item }) => (
-        <View style={[styles.gridItem, { width: `${Math.floor(100 / numColumns) - 2}%` }]}>
+        <View style={[styles.gridItem, { width: cardSize }]}>
           {typeof item === 'number'
             ? <ArtistCardSkeleton size={cardSize} />
             : <ArtistCard artist={item} onPress={handleArtistPress} size={cardSize} />}
@@ -335,11 +346,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       initialNumToRender={15}
       maxToRenderPerBatch={10}
       windowSize={5}
-      getItemLayout={(data, index) => ({
-        length: 66,
-        offset: 66 * index,
-        index,
-      })}
       ListEmptyComponent={
         <EmptyStateCard
           icon="musical-notes-outline"
@@ -564,11 +570,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   );
 
   return (
-    <View style={[styles.container, { backgroundColor: currentTheme.colors.background }]}>
+    <View style={[styles.container, { backgroundColor: currentTheme.colors.background, paddingLeft: insets.left, paddingRight: insets.right }]}>
       {/* Header */}
-      <View style={styles.header}>
-        <Text style={[styles.title, { color: currentTheme.colors.text }]}>Tu Biblioteca</Text>
-      </View>
+      <ScreenHeader title="Tu biblioteca" subtitle={appMode === 'local' ? 'La música que llevas contigo.' : 'Tus álbumes, artistas y canciones, a mano.'} />
 
       {/* Offline Banner */}
       {isOffline && (
@@ -581,13 +585,13 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       {/* Local Mode Banner */}
       {!isOffline && appMode === 'local' && (
         <View style={[offlineStyles.offlineBanner, { backgroundColor: currentTheme.colors.primary }]}>
-          <Ionicons name="folder-outline" size={16} color={currentTheme.colors.text} />
-          <Text style={[offlineStyles.offlineBannerText, { color: currentTheme.colors.text }]}>Modo Local Activo</Text>
+          <Ionicons name="folder-outline" size={16} color={chrome.onPrimary} />
+          <Text style={[offlineStyles.offlineBannerText, { color: chrome.onPrimary }]}>Colección local</Text>
         </View>
       )}
 
       {/* Tabs */}
-      <View style={styles.tabsContainer}>
+      <View style={styles.tabsContainer} accessibilityRole="tablist" accessibilityLabel="Secciones de tu biblioteca">
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -664,15 +668,17 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   tabsContent: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 20,
     gap: 8,
   },
   tabButton: {
+    minHeight: 48,
+    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 8,
-    borderRadius: 20,
+    borderRadius: 24,
     gap: 6,
   },
   tabButtonText: {
@@ -686,7 +692,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   gridContent: {
-    padding: 16,
+    paddingHorizontal: 20,
+    paddingTop: 8,
     paddingBottom: 100,
   },
   favoritesSectionTitle: {
@@ -705,7 +712,7 @@ const styles = StyleSheet.create({
   },
   columnWrapper: {
     justifyContent: 'space-between',
-    marginBottom: 16,
+    marginBottom: 24,
   },
   gridItem: {
     width: '48%',

@@ -5,6 +5,7 @@ import { AlbumArt } from './AlbumArt';
 import type { Song } from '../types';
 import { usePlayerStore, useThemeStore, useDownloadStore } from '../store';
 import { useModalStore } from '../store/modalStore';
+import { getThemeChrome } from '../theme/chrome';
 
 interface SongItemProps {
   song: Song;
@@ -30,6 +31,9 @@ export const SongItem: React.FC<SongItemProps> = React.memo(({
   index,
 }) => {
   const currentTheme = useThemeStore(state => state.currentTheme);
+  const chrome = getThemeChrome(currentTheme);
+  const isCurrentSong = usePlayerStore(state => state.player.currentSong?.id === song.id);
+  const isActive = isPlaying || isCurrentSong;
   const songIsDownloaded = useDownloadStore(state => state.isDownloaded(song.id));
   const hasOfflineLyrics = useDownloadStore(state => state.hasOfflineLyrics(song.id));
   const isCurrentlyDownloading = useDownloadStore(state => state.currentDownload?.songId === song.id);
@@ -63,65 +67,72 @@ export const SongItem: React.FC<SongItemProps> = React.memo(({
   };
 
   return (
-    <TouchableOpacity
-      style={[styles.container, isPlaying && styles.playingContainer]}
-      onPress={handlePress}
-      activeOpacity={0.7}
-    >
-      {index !== undefined && (
-        <View style={styles.indexContainer}>
-          {isPlaying ? (
-            <Ionicons name="volume-medium" size={16} color={currentTheme.colors.primary} />
-          ) : (
-            <Text style={[styles.index, { color: currentTheme.colors.textSecondary }]}>{index + 1}</Text>
-          )}
+    <View style={[styles.container, isActive && { backgroundColor: chrome.primarySoft }]}>
+      <TouchableOpacity
+        style={styles.songContent}
+        onPress={handlePress}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityLabel={`${song.title}, ${song.artist}`}
+        accessibilityState={{ selected: isActive }}
+        aria-current={isActive ? 'true' : undefined}
+      >
+        {index !== undefined && (
+          <View style={styles.indexContainer}>
+            {isActive ? (
+              <Ionicons name="volume-medium" size={16} color={currentTheme.colors.primary} />
+            ) : (
+              <Text style={[styles.index, { color: currentTheme.colors.textSecondary }]}>{index + 1}</Text>
+            )}
+          </View>
+        )}
+
+        {showArt && (
+          <AlbumArt
+            coverArtId={song.coverArt}
+            size={50}
+            borderRadius={10}
+            iconSize={24}
+          />
+        )}
+
+        <View style={styles.info}>
+          <View style={styles.titleRow}>
+            <Text
+              style={[styles.title, { color: currentTheme.colors.text }, isActive && { fontWeight: '700' }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {song.title}
+            </Text>
+            {songIsDownloaded && (
+              <Ionicons name="arrow-down-circle" size={14} color="#1DB954" style={styles.downloadedIcon} />
+            )}
+            {isCurrentlyDownloading && (
+              <Ionicons name="cloud-download-outline" size={14} color={currentTheme.colors.textSecondary} style={styles.downloadedIcon} />
+            )}
+          </View>
+          <View style={styles.metaRow}>
+            <Text style={[styles.artist, { color: currentTheme.colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
+              {song.artist}
+            </Text>
+            {hasOfflineLyrics && (
+              <Ionicons name="document-text-outline" size={13} color={currentTheme.colors.textSecondary} accessibilityLabel="Letras disponibles sin conexión" />
+            )}
+            <Text style={[styles.duration, { color: currentTheme.colors.textSecondary }]}>
+              {formatDuration(song.duration)}
+            </Text>
+          </View>
         </View>
-      )}
-
-      {showArt && (
-        <AlbumArt
-          coverArtId={song.coverArt}
-          size={50}
-          borderRadius={4}
-          iconSize={24}
-        />
-      )}
-
-      <View style={styles.info}>
-        <View style={styles.titleRow}>
-          <Text
-            style={[styles.title, { color: currentTheme.colors.text }, isPlaying && { color: currentTheme.colors.primary }]}
-            numberOfLines={1}
-            ellipsizeMode="tail"
-          >
-            {song.title}
-          </Text>
-          {songIsDownloaded && (
-            <Ionicons name="arrow-down-circle" size={14} color="#1DB954" style={styles.downloadedIcon} />
-          )}
-          {hasOfflineLyrics && (
-            <View style={[styles.offlineLyricsBadge, { backgroundColor: currentTheme.colors.primary }]}>
-              <Ionicons name="document-text-outline" size={11} color={currentTheme.colors.black} />
-              <Text style={[styles.offlineLyricsBadgeText, { color: currentTheme.colors.black }]}>Offline</Text>
-            </View>
-          )}
-          {isCurrentlyDownloading && (
-            <Ionicons name="cloud-download-outline" size={14} color={currentTheme.colors.textSecondary} style={styles.downloadedIcon} />
-          )}
-        </View>
-        <Text style={[styles.artist, { color: currentTheme.colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
-          {song.artist}
-        </Text>
-      </View>
-
-      <Text style={[styles.duration, { color: currentTheme.colors.textSecondary }]}>
-        {formatDuration(song.duration)}
-      </Text>
+      </TouchableOpacity>
 
       <TouchableOpacity
         style={styles.starButton}
-        onPress={handleStarPress}
-        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        onPress={(event) => { event.stopPropagation(); handleStarPress(); }}
+        accessibilityRole="button"
+        accessibilityLabel={isStarred ? `Quitar ${song.title} de favoritos` : `Añadir ${song.title} a favoritos`}
+        accessibilityState={{ selected: isStarred }}
+        aria-pressed={isStarred}
       >
         <Ionicons
           name={isStarred ? "heart" : "heart-outline"}
@@ -132,33 +143,27 @@ export const SongItem: React.FC<SongItemProps> = React.memo(({
 
       <TouchableOpacity
         style={styles.optionsButton}
-        onPress={handleOptionsPress}
-        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        onPress={(event) => { event.stopPropagation(); handleOptionsPress(); }}
+        accessibilityRole="button"
+        accessibilityLabel={`Opciones de ${song.title}`}
       >
         <Ionicons name="ellipsis-vertical" size={20} color={currentTheme.colors.textSecondary} />
       </TouchableOpacity>
-    </TouchableOpacity>
+    </View>
   );
-}, (prevProps, nextProps) => {
-  return prevProps.song.id === nextProps.song.id &&
-    prevProps.song.starred === nextProps.song.starred &&
-    prevProps.isPlaying === nextProps.isPlaying &&
-    prevProps.index === nextProps.index &&
-    prevProps.showArt === nextProps.showArt;
 });
 
 const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
+    minHeight: 74,
+    paddingVertical: 12,
     paddingHorizontal: 16,
   },
-  playingContainer: {
-    backgroundColor: 'rgba(29, 185, 84, 0.1)',
-  },
+  songContent: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', minHeight: 50 },
   indexContainer: {
-    width: 32,
+    width: 24,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 8,
@@ -169,6 +174,7 @@ const styles = StyleSheet.create({
   },
   info: {
     flex: 1,
+    minWidth: 0,
     marginLeft: 12,
   },
   titleRow: {
@@ -184,41 +190,34 @@ const styles = StyleSheet.create({
   downloadedIcon: {
     marginLeft: 6,
   },
-  offlineLyricsBadge: {
-    marginLeft: 8,
-    borderRadius: 999,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
+  metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-  },
-  offlineLyricsBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.3,
-  },
-  playingTitle: {
-    color: '#B22222',
+    gap: 8,
+    marginTop: 4,
   },
   artist: {
     color: '#b3b3b3',
-    fontSize: 14,
-    marginTop: 2,
+    fontSize: 13,
+    flex: 1,
   },
   duration: {
     color: '#b3b3b3',
-    fontSize: 14,
-    marginLeft: 8,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
   starButton: {
-    padding: 4,
-    marginLeft: 8,
+    width: 44,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 4,
   },
   optionsButton: {
-    padding: 4,
-    marginLeft: 4,
+    width: 44,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
 

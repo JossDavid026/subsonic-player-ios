@@ -770,11 +770,6 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                 initialNumToRender={15}
                 maxToRenderPerBatch={10}
                 windowSize={5}
-                getItemLayout={(data, index) => ({
-                    length: 66,
-                    offset: 66 * index,
-                    index,
-                })}
                 renderItem={({ item, index, drag }: any) => (
                     <View
                         style={[

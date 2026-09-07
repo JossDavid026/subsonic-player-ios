@@ -16,6 +16,9 @@ import { AlbumArt, AlbumCard, AlbumCardSkeleton, ArtistCard, AlarmModal, EmptySt
 import type { Album, Artist, Playlist, Song } from '../types';
 import { subsonicApi } from '../api/subsonic';
 import { CacheManager } from '../services/CacheManager';
+import { HeaderIconButton, ScreenHeader } from '../components/ScreenHeader';
+import { getThemeChrome } from '../theme/chrome';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 /** Baraja y toma hasta `n` ítems (sin repetir). */
 function pickRandomSubset<T>(arr: T[], n: number): T[] {
@@ -78,6 +81,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const [refreshing, setRefreshing] = React.useState(false);
   const [artistSpotlightAlbums, setArtistSpotlightAlbums] = useState<Album[]>([]);
   const { currentTheme } = useThemeStore();
+  const chrome = getThemeChrome(currentTheme);
+  const insets = useSafeAreaInsets();
   const { getSize } = useIsTablet();
 
   const [showAlarm, setShowAlarm] = useState(false);
@@ -107,10 +112,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   }, [currentHour]);
 
   const homeSubtitle = useMemo(() => {
-    if (isOffline) return 'Tu música disponible sin conexión está lista para seguir sonando.';
-    if (networkQuality !== 'good') return 'Red variable detectada: priorizando contenido local y carga progresiva.';
-    if (appMode === 'local') return 'Tu colección local, descargas y accesos rápidos en un mismo lugar.';
-    return 'Retoma rápido tu biblioteca, mezcla sesiones y mantén tu música bien ordenada.';
+    if (isOffline) return 'Tu música sigue contigo, incluso sin conexión.';
+    if (networkQuality !== 'good') return 'Conexión inestable. Tu música local está lista.';
+    if (appMode === 'local') return 'Dale play a tu colección.';
+    return 'Hoy también hay algo bueno para escuchar.';
   }, [appMode, isOffline, networkQuality]);
 
   const albumCardSize = getSize(150, 200);
@@ -125,6 +130,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     return Object.values(downloadedSongs).map(d => d.song);
   }, [downloadedSongs, appMode, localSongs]);
 
+
+  const canQuickPlay = (appMode !== 'local' && !isOffline) || offlineSongs.length > 0;
 
   const songPlayCounts = useListeningStatsStore((s) => s.songPlayCounts);
 
@@ -172,17 +179,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   }, [downloadedPlaylists, downloadedSongs]);
 
   const heroTitle = useMemo(() => {
-    if (isOffline) return 'Modo offline listo';
-    if (appMode === 'local') return 'Tu biblioteca vive aquí';
-    return frequentAlbums.length > 0 ? 'Vuelve a lo que más suena' : 'Tu nube está conectada';
+    if (isOffline) return 'Tu música, sin conexión';
+    if (appMode === 'local') return 'Tu colección, siempre contigo';
+    return frequentAlbums.length > 0 ? 'Vuelve a lo que más suena' : 'Ponle música a tu día';
   }, [appMode, isOffline, frequentAlbums.length]);
 
   const heroDescription = useMemo(() => {
     if (isOffline) return `${offlineSongs.length} canciones disponibles ahora mismo, incluso sin internet.`;
-    if (appMode === 'local') return `${offlineSongs.length} canciones listas desde tu dispositivo y accesos directos a descargas y carpeta local.`;
+    if (appMode === 'local') return offlineSongs.length > 0
+      ? `${offlineSongs.length} canciones en tu dispositivo. Elige una o deja que el azar decida.`
+      : 'Selecciona tu carpeta de música en Configuración para empezar a escuchar.';
     return playlists.length > 0
-      ? `${playlists.length} playlists, tu biblioteca y Jam en una portada más clara.`
-      : 'Conecta tu servidor y organiza mejor tu biblioteca, playlists y sesiones.';
+      ? `${playlists.length} playlists para volver a tus favoritos o descubrir qué escuchar después.`
+      : 'Explora tus álbumes, encuentra tus favoritos y empieza a escuchar.';
   }, [appMode, isOffline, offlineSongs.length, playlists.length]);
 
   const yieldToUI = useCallback(async () => {
@@ -271,12 +280,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   };
 
   const handleQuickPlay = async () => {
-    const shouldPreferLocal = isOffline || isCellular || isPoorConnection;
+    const shouldPreferLocal = appMode === 'local' || isOffline || isCellular || isPoorConnection;
     if (shouldPreferLocal && offlineSongs.length > 0) {
       const shuffled = [...offlineSongs].sort(() => Math.random() - 0.5);
       playSong(shuffled[0], shuffled);
       return;
     }
+    if (appMode === 'local' || isOffline) return;
     const songs = await subsonicApi.getRandomSongs(20);
     if (songs.length > 0) {
       playSong(songs[0], songs);
@@ -349,8 +359,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               style={[styles.configButton, { backgroundColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
               onPress={() => setAppMode('local')}
             >
-              <Ionicons name="folder-outline" size={24} color={currentTheme.colors.text} style={{ marginRight: 12 }} />
-              <Text style={[styles.configButtonText, { color: currentTheme.colors.text }]}>Modo Local (Descargas)</Text>
+              <Ionicons name="folder-outline" size={24} color={chrome.onPrimary} style={{ marginRight: 12 }} />
+              <Text style={[styles.configButtonText, { color: chrome.onPrimary }]}>Modo Local (Descargas)</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -383,7 +393,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           style={[styles.configButton, { backgroundColor: currentTheme.colors.primary }]}
           onPress={() => navigation?.navigate('ServerConfig')}
         >
-          <Text style={[styles.configButtonText, { color: currentTheme.colors.text }]}>Configurar Servidor</Text>
+          <Text style={[styles.configButtonText, { color: chrome.onPrimary }]}>Configurar Servidor</Text>
         </TouchableOpacity>
       </View>
     );
@@ -393,38 +403,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   if (isOffline || appMode === 'local') {
     return (
       <ScrollView
-        style={[styles.container, { backgroundColor: currentTheme.colors.background }]}
+        style={[styles.container, { backgroundColor: currentTheme.colors.background, paddingLeft: insets.left, paddingRight: insets.right }]}
       >
         {/* Header */}
-        <View style={styles.header}>
-          <View style={styles.headerCopy}>
-            <Text style={[styles.headerEyebrow, { color: currentTheme.colors.textSecondary }]}>Inicio</Text>
-            <Text style={[styles.greeting, { color: currentTheme.colors.text }]}>{greeting}</Text>
-            <Text style={[styles.headerSubtitle, { color: currentTheme.colors.textSecondary }]}>{homeSubtitle}</Text>
-          </View>
-          <View style={styles.headerButtons}>
-            <TouchableOpacity
-              style={[styles.headerButton, { backgroundColor: currentTheme.colors.surface }]}
-              onPress={() => setShowAlarm(true)}
-            >
-              <Ionicons name="alarm-outline" size={24} color={currentTheme.colors.text} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.headerButton, { backgroundColor: currentTheme.colors.surface }]}
-              onPress={() => navigation?.navigate('Themes')}
-            >
-              <Ionicons name="color-palette-outline" size={24} color={currentTheme.colors.text} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.headerButton, { backgroundColor: currentTheme.colors.surface }]}
-              onPress={() => navigation?.navigate('ServerConfig')}
-            >
-              <Ionicons name="settings-outline" size={24} color={currentTheme.colors.text} />
-            </TouchableOpacity>
-          </View>
-        </View>
+        <ScreenHeader
+          eyebrow="Inicio"
+          title={greeting}
+          subtitle={homeSubtitle}
+          actions={
+            <>
+              <HeaderIconButton icon="alarm-outline" label="Alarmas" onPress={() => setShowAlarm(true)} />
+              <HeaderIconButton icon="color-palette-outline" label="Cambiar tema" onPress={() => navigation?.navigate('Themes')} />
+              <HeaderIconButton icon="settings-outline" label="Configuración" onPress={() => navigation?.navigate('ServerConfig')} />
+            </>
+          }
+        />
 
-        <View style={[styles.heroCard, { backgroundColor: currentTheme.colors.surface }]}>
+        <View style={[styles.heroCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}>
           <View style={styles.heroTopRow}>
             <View style={[styles.heroBadge, { backgroundColor: currentTheme.colors.background }]}>
               <Ionicons name={isOffline ? 'cloud-offline-outline' : appMode === 'local' ? 'folder-outline' : 'sparkles-outline'} size={14} color={currentTheme.colors.primary} />
@@ -436,12 +431,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           <Text style={[styles.heroTitle, { color: currentTheme.colors.text }]}>{heroTitle}</Text>
           <Text style={[styles.heroDescription, { color: currentTheme.colors.textSecondary }]}>{heroDescription}</Text>
           <View style={styles.heroActions}>
-            <TouchableOpacity style={[styles.heroPrimaryButton, { backgroundColor: currentTheme.colors.primary }]} onPress={handleQuickPlay}>
-              <Ionicons name="play" size={16} color={currentTheme.colors.black} />
-              <Text style={[styles.heroPrimaryButtonText, { color: currentTheme.colors.black }]}>Reproducir algo</Text>
+            <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: !canQuickPlay }} disabled={!canQuickPlay} style={[styles.heroPrimaryButton, { backgroundColor: currentTheme.colors.primary, opacity: canQuickPlay ? 1 : 0.45 }]} onPress={handleQuickPlay}>
+              <Ionicons name="play" size={16} color={chrome.onPrimary} />
+              <Text style={[styles.heroPrimaryButtonText, { color: chrome.onPrimary }]}>Reproducir algo</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.heroSecondaryButton, { borderColor: currentTheme.colors.textSecondary + '33', backgroundColor: currentTheme.colors.background }]}
+              accessibilityRole="button"
+              style={[styles.heroSecondaryButton, { borderColor: chrome.border, backgroundColor: currentTheme.colors.background }]}
               onPress={() => navigation?.navigate(appMode === 'local' ? 'Library' : 'Downloads')}
             >
               <Ionicons name={appMode === 'local' ? 'library-outline' : 'download-outline'} size={16} color={currentTheme.colors.text} />
@@ -454,7 +450,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
         {continueSong && lastPlaybackSession ? (
           <TouchableOpacity
-            style={[styles.continueCard, { backgroundColor: currentTheme.colors.surface }]}
+            accessibilityRole="button"
+            accessibilityLabel={`${isPlayerPlaying ? 'Pausar' : 'Continuar'} ${continueSong.title}`}
+            style={[styles.continueCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
             onPress={() => togglePlay()}
             activeOpacity={0.8}
           >
@@ -466,14 +464,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               iconSize={26}
             />
             <View style={styles.continueCopy}>
-              <Text style={[styles.continueEyebrow, { color: currentTheme.colors.textSecondary }]}>Continuar donde te quedaste</Text>
+              <Text style={[styles.continueEyebrow, { color: currentTheme.colors.textSecondary }]}>Sigue escuchando</Text>
               <Text style={[styles.continueTitle, { color: currentTheme.colors.text }]} numberOfLines={1}>{continueSong.title}</Text>
               <Text style={[styles.continueMeta, { color: currentTheme.colors.textSecondary }]} numberOfLines={1}>
                 {continueSong.artist} · {formatProgressTime(continuePosition)} / {formatProgressTime(continueDuration)}
               </Text>
             </View>
             <View style={[styles.continueButton, { backgroundColor: currentTheme.colors.primary }]}>
-              <Ionicons name={isPlayerPlaying ? 'pause' : 'play'} size={18} color={currentTheme.colors.black} />
+              <Ionicons name={isPlayerPlaying ? 'pause' : 'play'} size={18} color={chrome.onPrimary} />
             </View>
           </TouchableOpacity>
         ) : null}
@@ -488,9 +486,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
         {/* Local Mode Banner */}
         {!isOffline && appMode === 'local' && (
-          <View style={[styles.offlineBanner, { backgroundColor: currentTheme.colors.primary }]}>
+          <View style={[styles.offlineBanner, { backgroundColor: chrome.primarySoft }]}>
             <Ionicons name="folder-outline" size={18} color={currentTheme.colors.text} />
-            <Text style={[styles.offlineBannerText, { color: currentTheme.colors.text }]}>Modo Local Activo</Text>
+            <Text style={[styles.offlineBannerText, { color: currentTheme.colors.text }]}>Colección local</Text>
           </View>
         )}
 
@@ -498,13 +496,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         {offlineSongs.length > 0 && (
           <View style={styles.quickActionsContainer}>
             <View style={styles.sectionHeader}>
-              <View>
-                <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Acción inmediata</Text>
+              <View style={styles.sectionHeadingCopy}>
+                <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>A un toque</Text>
                 <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Sigue escuchando</Text>
               </View>
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickActionsScroll}>
-              <TouchableOpacity style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface }]} onPress={handleQuickPlay}>
+              <TouchableOpacity style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]} onPress={handleQuickPlay}>
                 <View style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}>
                   <Ionicons name="shuffle" size={24} color={currentTheme.colors.text} />
                 </View>
@@ -515,7 +513,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface }]}
+                style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
                 onPress={() => navigation?.navigate('Library', { tab: 'downloads' })}
               >
                 <View style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}>
@@ -533,7 +531,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         {topSongsOffline.length > 0 && (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
-              <View>
+              <View style={styles.sectionHeadingCopy}>
                 <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Tu actividad</Text>
                 <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Lo que más escuchas</Text>
               </View>
@@ -557,7 +555,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         {offlinePlaylistsWithSongs.length > 0 && (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
-              <View>
+              <View style={styles.sectionHeadingCopy}>
                 <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Tu colección</Text>
                 <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Playlists disponibles</Text>
               </View>
@@ -607,7 +605,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         {/* Downloaded / Local Songs */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <View>
+            <View style={styles.sectionHeadingCopy}>
               <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Tu colección</Text>
               <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>
                 {appMode === 'local' ? 'Tus canciones locales' : 'Canciones descargadas'}
@@ -650,41 +648,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   // ---- ONLINE MODE (original) ----
   return (
     <ScrollView
-      style={[styles.container, { backgroundColor: currentTheme.colors.background }]}
+      style={[styles.container, { backgroundColor: currentTheme.colors.background, paddingLeft: insets.left, paddingRight: insets.right }]}
       refreshControl={
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={currentTheme.colors.primary} />
       }
     >
       {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.headerCopy}>
-          <Text style={[styles.headerEyebrow, { color: currentTheme.colors.textSecondary }]}>Inicio</Text>
-          <Text style={[styles.greeting, { color: currentTheme.colors.text }]}>{greeting}</Text>
-          <Text style={[styles.headerSubtitle, { color: currentTheme.colors.textSecondary }]}>{homeSubtitle}</Text>
-        </View>
-        <View style={styles.headerButtons}>
-          <TouchableOpacity
-            style={[styles.headerButton, { backgroundColor: currentTheme.colors.surface }]}
-            onPress={() => setShowAlarm(true)}
-          >
-            <Ionicons name="alarm-outline" size={24} color={currentTheme.colors.text} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.headerButton, { backgroundColor: currentTheme.colors.surface }]}
-            onPress={() => navigation?.navigate('Themes')}
-          >
-            <Ionicons name="color-palette-outline" size={24} color={currentTheme.colors.text} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.headerButton, { backgroundColor: currentTheme.colors.surface }]}
-            onPress={() => navigation?.navigate('ServerConfig')}
-          >
-            <Ionicons name="settings-outline" size={24} color={currentTheme.colors.text} />
-          </TouchableOpacity>
-        </View>
-      </View>
+      <ScreenHeader
+          eyebrow="Inicio"
+          title={greeting}
+          subtitle={homeSubtitle}
+          actions={
+            <>
+              <HeaderIconButton icon="alarm-outline" label="Alarmas" onPress={() => setShowAlarm(true)} />
+              <HeaderIconButton icon="color-palette-outline" label="Cambiar tema" onPress={() => navigation?.navigate('Themes')} />
+              <HeaderIconButton icon="settings-outline" label="Configuración" onPress={() => navigation?.navigate('ServerConfig')} />
+            </>
+          }
+        />
 
-      <View style={[styles.heroCard, { backgroundColor: currentTheme.colors.surface }]}>
+      <View style={[styles.heroCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}>
         <View style={styles.heroTopRow}>
           <View style={[styles.heroBadge, { backgroundColor: currentTheme.colors.background }]}>
             <Ionicons name="cloud-done-outline" size={14} color={currentTheme.colors.primary} />
@@ -712,14 +695,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           </View>
         </View>
         <View style={styles.heroActions}>
-          <TouchableOpacity style={[styles.heroPrimaryButton, { backgroundColor: currentTheme.colors.primary }]} onPress={handleQuickPlay}>
-            <Ionicons name="play" size={16} color={currentTheme.colors.black} />
-            <Text style={[styles.heroPrimaryButtonText, { color: currentTheme.colors.black }]}>
+          <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: !canQuickPlay }} disabled={!canQuickPlay} style={[styles.heroPrimaryButton, { backgroundColor: currentTheme.colors.primary, opacity: canQuickPlay ? 1 : 0.45 }]} onPress={handleQuickPlay}>
+            <Ionicons name="play" size={16} color={chrome.onPrimary} />
+            <Text style={[styles.heroPrimaryButtonText, { color: chrome.onPrimary }]}>
               Reproducir
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.heroSecondaryButton, { borderColor: currentTheme.colors.textSecondary + '33', backgroundColor: currentTheme.colors.background }]}
+            accessibilityRole="button"
+              style={[styles.heroSecondaryButton, { borderColor: chrome.border, backgroundColor: currentTheme.colors.background }]}
             onPress={() => navigation?.navigate('Library')}
           >
             <Ionicons name="library-outline" size={16} color={currentTheme.colors.text} />
@@ -739,7 +723,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
       {continueSong && lastPlaybackSession ? (
         <TouchableOpacity
-          style={[styles.continueCard, { backgroundColor: currentTheme.colors.surface }]}
+          accessibilityRole="button"
+            accessibilityLabel={`${isPlayerPlaying ? 'Pausar' : 'Continuar'} ${continueSong.title}`}
+            style={[styles.continueCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
           onPress={() => togglePlay()}
           activeOpacity={0.8}
         >
@@ -751,14 +737,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             iconSize={26}
           />
           <View style={styles.continueCopy}>
-            <Text style={[styles.continueEyebrow, { color: currentTheme.colors.textSecondary }]}>Continuar donde te quedaste</Text>
+            <Text style={[styles.continueEyebrow, { color: currentTheme.colors.textSecondary }]}>Sigue escuchando</Text>
             <Text style={[styles.continueTitle, { color: currentTheme.colors.text }]} numberOfLines={1}>{continueSong.title}</Text>
             <Text style={[styles.continueMeta, { color: currentTheme.colors.textSecondary }]} numberOfLines={1}>
               {continueSong.artist} · {formatProgressTime(continuePosition)} / {formatProgressTime(continueDuration)}
             </Text>
           </View>
           <View style={[styles.continueButton, { backgroundColor: currentTheme.colors.primary }]}>
-            <Ionicons name={isPlayerPlaying ? 'pause' : 'play'} size={18} color={currentTheme.colors.black} />
+            <Ionicons name={isPlayerPlaying ? 'pause' : 'play'} size={18} color={chrome.onPrimary} />
           </View>
         </TouchableOpacity>
       ) : null}
@@ -766,13 +752,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       {/* Quick Actions */}
       <View style={styles.quickActionsContainer}>
         <View style={styles.sectionHeader}>
-          <View>
-            <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Acción inmediata</Text>
+          <View style={styles.sectionHeadingCopy}>
+            <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>A un toque</Text>
             <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Accesos rápidos</Text>
           </View>
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickActionsScroll}>
-          <TouchableOpacity style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface }]} onPress={handleQuickPlay}>
+          <TouchableOpacity style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]} onPress={handleQuickPlay}>
             <View style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}>
               <Ionicons name="shuffle" size={24} color={currentTheme.colors.text} />
             </View>
@@ -781,13 +767,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                 Aleatorio
               </Text>
               <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>
-                Inicia sin pensar
+                Mezcla tu música
               </Text>
             </View>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface }]}
+            style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
             onPress={() => navigation?.navigate('Library')}
           >
             <View
@@ -802,7 +788,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface }]}
+            style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
             onPress={() => navigation?.navigate('Search')}
           >
             <View
@@ -818,7 +804,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
           {appMode === 'cloud' && deemixAllowed && (
             <TouchableOpacity
-              style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface }]}
+              style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
               onPress={() => navigation?.navigate('Deemix')}
             >
               <View
@@ -835,7 +821,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
           {appMode === 'cloud' && (
             <TouchableOpacity
-              style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface }]}
+              style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
               onPress={() => navigation?.navigate('Jam')}
             >
               <View
@@ -855,11 +841,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       {playlists.length > 0 && (
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <View>
+            <View style={styles.sectionHeadingCopy}>
               <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Tu colección</Text>
               <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Tus playlists</Text>
             </View>
-            <TouchableOpacity onPress={() => navigation?.navigate('Library', { tab: 'playlists' })}>
+            <TouchableOpacity accessibilityRole="button" style={styles.seeAllButton} onPress={() => navigation?.navigate('Library', { tab: 'playlists' })}>
               <Text style={[styles.seeAll, { color: currentTheme.colors.textSecondary }]}>Ver todo</Text>
             </TouchableOpacity>
           </View>
@@ -910,7 +896,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       {topSongsForHome.length > 0 && (
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <View>
+            <View style={styles.sectionHeadingCopy}>
               <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Tu actividad</Text>
               <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Lo que más escuchas</Text>
             </View>
@@ -933,7 +919,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       {topSongsForHome.length === 0 && refreshing && (
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <View>
+            <View style={styles.sectionHeadingCopy}>
               <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Tu actividad</Text>
               <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Preparando tu actividad</Text>
             </View>
@@ -949,11 +935,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       {/* Recent Albums */}
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
-          <View>
+          <View style={styles.sectionHeadingCopy}>
             <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Descubrimiento</Text>
             <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Álbumes recientes</Text>
           </View>
-          <TouchableOpacity onPress={() => navigation?.navigate('Library', { tab: 'albums' })}>
+          <TouchableOpacity accessibilityRole="button" style={styles.seeAllButton} onPress={() => navigation?.navigate('Library', { tab: 'albums' })}>
             <Text style={[styles.seeAll, { color: currentTheme.colors.textSecondary }]}>Ver todo</Text>
           </TouchableOpacity>
         </View>
@@ -996,7 +982,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         frequentAlbums.length > 0 && (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
-              <View>
+              <View style={styles.sectionHeadingCopy}>
                 <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Descubrimiento</Text>
                 <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>
                   Más reproducidos
@@ -1060,50 +1046,12 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    paddingHorizontal: 20,
-    paddingTop: 60,
-    paddingBottom: 8,
-  },
-  headerCopy: {
-    flex: 1,
-    paddingRight: 12,
-  },
-  headerEyebrow: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-    marginBottom: 8,
-  },
-  greeting: {
-    fontSize: 31,
-    fontWeight: '800',
-  },
-  headerSubtitle: {
-    fontSize: 14,
-    lineHeight: 21,
-    marginTop: 8,
-  },
-  headerButtons: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  headerButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   heroCard: {
     marginHorizontal: 20,
-    marginTop: 10,
+    marginTop: 0,
     marginBottom: 24,
-    borderRadius: 28,
+    borderRadius: 24,
+    borderWidth: 1,
     padding: 20,
   },
   heroTopRow: {
@@ -1125,9 +1073,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   heroTitle: {
-    fontSize: 28,
+    fontSize: 25,
     fontWeight: '800',
-    marginTop: 18,
+    letterSpacing: -0.5,
+    marginTop: 16,
   },
   heroDescription: {
     marginTop: 10,
@@ -1160,6 +1109,7 @@ const styles = StyleSheet.create({
     marginTop: 18,
   },
   heroPrimaryButton: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -1172,6 +1122,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   heroSecondaryButton: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -1187,8 +1138,9 @@ const styles = StyleSheet.create({
 
   continueCard: {
     marginHorizontal: 20,
-    marginBottom: 22,
-    borderRadius: 24,
+    marginBottom: 24,
+    borderRadius: 20,
+    borderWidth: 1,
     padding: 14,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1214,9 +1166,9 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   continueButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1247,7 +1199,8 @@ const styles = StyleSheet.create({
   quickAction: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 22,
+    borderRadius: 20,
+    borderWidth: 1,
     minWidth: 180,
     paddingVertical: 14,
     paddingRight: 16,
@@ -1275,11 +1228,13 @@ const styles = StyleSheet.create({
   },
   sectionHeader: {
     flexDirection: 'row',
+    gap: 12,
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 20,
     marginBottom: 14,
   },
+  sectionHeadingCopy: { flex: 1, minWidth: 0 },
   sectionEyebrow: {
     fontSize: 12,
     fontWeight: '700',
@@ -1288,9 +1243,10 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   sectionTitle: {
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: '800',
   },
+  seeAllButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
   seeAll: {
     fontSize: 14,
     fontWeight: '600',

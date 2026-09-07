@@ -13,6 +13,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { usePlayerStore, useLibraryStore, useConfigStore, useThemeStore, useNetworkStore } from '../store';
 import { AlbumArt, AlbumCard, ArtistCard, EmptyStateCard, SongItem, SongItemSkeleton } from '../components';
 import type { Album, Artist, Song, GlobalSearchSnapshot, Playlist } from '../types';
+import { ScreenHeader } from '../components/ScreenHeader';
+import { getThemeChrome } from '../theme/chrome';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const SEARCH_HISTORY_KEY = 'search_history_v1';
 const MAX_SEARCH_HISTORY = 12;
@@ -41,6 +44,9 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
   const playbackHistory = usePlayerStore(state => state.playbackHistory);
   const { isConfigured, appMode } = useConfigStore();
   const { currentTheme } = useThemeStore();
+  const chrome = getThemeChrome(currentTheme);
+  const insets = useSafeAreaInsets();
+  const [searchFocused, setSearchFocused] = useState(false);
   const { isOffline, isPoorConnection } = useNetworkStore();
   
   // If we are offline but in cloud mode, then we truly cannot search Subsonic
@@ -193,8 +199,8 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
         <ScrollView contentContainerStyle={styles.resultsContent} showsVerticalScrollIndicator={false}>
           <EmptyStateCard
             icon="search-outline"
-            title="Busca dentro del modo actual"
-            description={`Verás recientes y resultados de ${appMode === 'local' ? 'tu biblioteca local' : 'tu servidor Navidrome'} sin mezclar catálogos.`}
+            title="¿Qué quieres escuchar?"
+            description={`Busca tus favoritos en ${appMode === 'local' ? 'la música de tu dispositivo' : 'tu biblioteca de Navidrome'}.`}
           />
           {searchSections.map((section, index) => {
             if (section.type === 'history') {
@@ -360,8 +366,8 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
               style={[styles.configButton, { backgroundColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
               onPress={() => useConfigStore.getState().setAppMode('local')}
             >
-              <Ionicons name="folder-outline" size={24} color={currentTheme.colors.text} style={{ marginRight: 12 }} />
-              <Text style={[styles.configButtonText, { color: currentTheme.colors.text }]}>Modo Local (Descargas)</Text>
+              <Ionicons name="folder-outline" size={24} color={chrome.onPrimary} style={{ marginRight: 12 }} />
+              <Text style={[styles.configButtonText, { color: chrome.onPrimary }]}>Modo Local (Descargas)</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -386,21 +392,16 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
           style={[styles.configButton, { backgroundColor: currentTheme.colors.primary }]}
           onPress={() => navigation?.navigate('ServerConfig')}
         >
-          <Text style={[styles.configButtonText, { color: currentTheme.colors.text }]}>Configurar Servidor</Text>
+          <Text style={[styles.configButtonText, { color: chrome.onPrimary }]}>Configurar Servidor</Text>
         </TouchableOpacity>
       </View>
     );
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: currentTheme.colors.background }]}>
+    <View style={[styles.container, { backgroundColor: currentTheme.colors.background, paddingLeft: insets.left, paddingRight: insets.right }]}>
       {/* Header */}
-      <View style={styles.header}>
-        <Text style={[styles.title, { color: currentTheme.colors.text }]}>Buscar</Text>
-        <Text style={[styles.subtitle, { color: currentTheme.colors.textSecondary }]}>
-          Recientes y resultados de {appMode === 'cloud' ? 'tu servidor' : 'tu dispositivo'} en una sola búsqueda.
-        </Text>
-      </View>
+      <ScreenHeader title="Buscar" subtitle="Encuentra esa canción, álbum o artista." />
 
       {/* Offline/Local Mode Banner */}
       {isCloudOffline && (
@@ -422,14 +423,17 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
 
       {/* Search Bar */}
       <View style={styles.searchContainer}>
-        <View style={[styles.searchBar, { backgroundColor: currentTheme.colors.surface }, isCloudOffline && { opacity: 0.5 }]}>
+        <View style={[styles.searchBar, { backgroundColor: currentTheme.colors.surface, borderColor: searchFocused ? currentTheme.colors.primary : chrome.border }, isCloudOffline && { opacity: 0.5 }]}>
           <Ionicons name="search" size={20} color={currentTheme.colors.textSecondary} />
           <TextInput
             style={[styles.searchInput, { color: currentTheme.colors.text }]}
             value={query}
             onChangeText={setQuery}
-            placeholder={appMode === 'local' ? "¿Qué buscaremos en tus canciones?" : "¿Qué quieres escuchar?"}
+            placeholder="Canciones, álbumes, artistas"
             placeholderTextColor={currentTheme.colors.textSecondary}
+            accessibilityLabel="Buscar en tu música"
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
             returnKeyType="search"
             onSubmitEditing={isCloudOffline ? undefined : handleSearch}
             autoCapitalize="none"
@@ -437,7 +441,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
             editable={!isCloudOffline}
           />
           {query.length > 0 && (
-            <TouchableOpacity onPress={handleClear}>
+            <TouchableOpacity style={styles.clearButton} onPress={handleClear} accessibilityRole="button" accessibilityLabel="Borrar búsqueda">
               <Ionicons name="close-circle" size={20} color={currentTheme.colors.textSecondary} />
             </TouchableOpacity>
           )}
@@ -450,8 +454,11 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
           ]}
           onPress={handleSearch}
           disabled={!query.trim() || isSearching || isCloudOffline}
+          accessibilityRole="button"
+          accessibilityLabel="Buscar"
+          accessibilityState={{ disabled: !query.trim() || isSearching || isCloudOffline, busy: isSearching }}
         >
-          <Text style={[styles.searchButtonText, { color: currentTheme.colors.black }]}>Buscar</Text>
+          <Ionicons name="arrow-forward" size={22} color={chrome.onPrimary} />
         </TouchableOpacity>
       </View>
 
@@ -522,28 +529,33 @@ const styles = StyleSheet.create({
   },
   searchContainer: {
     flexDirection: 'row',
-    paddingHorizontal: 16,
+    paddingHorizontal: 20,
     marginBottom: 16,
-    gap: 12,
+    gap: 8,
   },
   searchBar: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 8,
+    borderRadius: 16,
+    borderWidth: 1,
     paddingHorizontal: 12,
-    height: 48,
+    minHeight: 54,
     gap: 8,
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
     fontSize: 16,
+    paddingVertical: 12,
   },
+  clearButton: { minWidth: 44, minHeight: 48, alignItems: 'center', justifyContent: 'center', marginRight: -8 },
   searchButton: {
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    borderRadius: 8,
+    width: 54,
+    minHeight: 54,
+    borderRadius: 16,
   },
   searchButtonText: {
     fontSize: 14,
@@ -577,6 +589,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   historyChip: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,

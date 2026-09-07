@@ -25,3 +25,13 @@ La corrección añade `contentContainerStyle={{ paddingBottom: bottomPadding + 1
 ## Alcance deliberado
 
 No se hizo una separación completa de `playerStore` porque es una refactorización de alto riesgo que necesita pruebas de reproducción nativa. El orden recomendado es extraer primero adaptadores sin cambiar conducta, cubrirlos con pruebas y después adelgazar el store.
+
+## Interfaz y conservación de temas
+
+`src/theme/chrome.ts` deriva bordes, superficies de navegación y el color de texto de los botones a partir del tema activo. El contraste sobre el acento se calcula por luminancia: el rojo necesita controles blancos y los acentos claros de StarryNight necesitan controles negros. Los fondos, efectos y recursos de cada diseño siguen definidos en `themeStore`; el texto secundario de Sky se aclara para que se lea sobre sus superficies oscuras.
+
+`ScreenHeader` unifica la jerarquía y respeta el margen superior del sistema. En horizontal reduce su altura para dejar espacio a la biblioteca. Las cuadrículas calculan el tamaño de las portadas con el ancho útil; las listas de canciones conservan la virtualización y miden sus filas, en lugar de asumir alturas fijas que fallan al aumentar el texto.
+
+La barra de pestañas reserva su espacio también en los temas transparentes. Cuando aparece el minirreproductor, este se encarga del margen inferior del sistema para evitar reservarlo dos veces. Los controles de reproducción y favoritos son áreas independientes, de modo que pulsarlos no abre otra vista.
+
+El selector muestra primero los temas y después los ajustes del widget. Sus vistas previas usan los fondos existentes y estrellas estáticas para evitar ejecutar una animación por cada tema instalado.
