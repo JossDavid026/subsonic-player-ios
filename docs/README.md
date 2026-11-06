@@ -73,3 +73,7 @@ pruebas de restauración y contraste se ejecutan con
 Los assets están en `assets/identity/{dvg,somnia}`: fondos vertical/horizontal WebP, emblemas originales, 28 controles SVG y dos indicadores del deslizador. El fondo DVG viene de DVG OS; Somnia conserva su emblema y usa dos fondos nuevos creados con ImageGen integrado. Los originales y los prompts completos se conservan en `sources/`; `manifest.json` registra procedencia y SHA-256. Sólo 36 archivos de ejecución se empaquetan, aproximadamente 0.5 MB por cliente. `node --test test/identity-assets.test.cjs` verifica referencias, orientación y controles contrastantes.
 
 La versión Android 1.6.4 (código 14) conserva la firma dvguzman y permite actualizar encima. El acceso Deemix queda visible con una cuenta guardada; si falta la sesión, abre el inicio de sesión existente.
+
+### Corrección del fondo DVG (2026-11-06)
+
+DVG usa el **castillo medieval original de DVG OS**, con luna, antorchas y estandartes, de `marca/assets/login/castillo-2560x1440.png` (SHA256 `fc4a1b7cb8a412907e5096acf2b5fbe7a5ba8cea66013289272291c8bd25ee7e`). Sustituye la selección equivocada del fondo abstracto. La obra se conserva intacta en `assets/identity/dvg/sources/dvgos-castillo.png` y se convierte a WebP para ambas orientaciones. Android1.6.5/code15 conserva la firma de actualización.
