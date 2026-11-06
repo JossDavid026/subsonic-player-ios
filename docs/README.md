@@ -77,3 +77,5 @@ La versión Android 1.6.4 (código 14) conserva la firma dvguzman y permite actu
 ### Corrección del fondo DVG (2026-11-06)
 
 DVG usa el **castillo medieval original de DVG OS**, con luna, antorchas y estandartes, de `marca/assets/login/castillo-2560x1440.png` (SHA256 `fc4a1b7cb8a412907e5096acf2b5fbe7a5ba8cea66013289272291c8bd25ee7e`). Sustituye la selección equivocada del fondo abstracto. La obra se conserva intacta en `assets/identity/dvg/sources/dvgos-castillo.png` y se convierte a WebP para ambas orientaciones. Android1.6.5/code15 conserva la firma de actualización.
+
+La tarea Android de bundle declara los WebP/SVG como entradas: Gradle antes consideraba el bundle actualizado al cambiar sólo imágenes y empaquetaba el fondo antiguo. La verificación final compara hashes de los assets reales dentro de la APK.

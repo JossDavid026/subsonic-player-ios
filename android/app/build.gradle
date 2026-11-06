@@ -180,3 +180,15 @@ dependencies {
         implementation jscFlavor
     }
 }
+
+// React Native sigue los archivos JS/TS; estos recursos también deben invalidar el bundle.
+tasks.configureEach { task ->
+    if (task.name == "createBundleReleaseJsAndAssets") {
+        task.inputs.files(fileTree(
+            dir: new File(rootDir.parentFile, "assets"),
+            includes: ["**/*.webp", "**/*.svg"],
+            excludes: ["**/sources/**"]
+        )).withPropertyName("visualAssets")
+          .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+    }
+}
