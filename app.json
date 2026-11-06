@@ -3,7 +3,7 @@
     "name": "Subsonic Player",
     "slug": "subsonic-player",
     "scheme": "subsonic-player",
-    "version": "1.2.0",
+    "version": "1.6.3",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -40,7 +40,7 @@
         "POST_NOTIFICATIONS",
         "WAKE_LOCK"
       ],
-      "versionCode": 3
+      "versionCode": 13
     },
     "web": {
       "favicon": "./assets/favicon.png"

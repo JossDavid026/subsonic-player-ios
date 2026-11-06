@@ -1,6 +1,6 @@
 {
   "name": "subsonic-player",
-  "version": "1.0.0",
+  "version": "1.6.3",
   "main": "index.js",
   "scripts": {
     "test:remote": "node --test test/device-agent.test.cjs",

@@ -153,3 +153,17 @@ SHA-256 del APK generado:
 No se instaló en un aparato durante esta revisión. Para que el control remoto
 funcione es necesario actualizar antes la API. Ver
 [Control remoto de Jarvis](CONTROL-REMOTO-JARVIS.md).
+
+### Corrección de Deemix 1.6.3 (2026-11-06)
+
+APK ARM64, `versionCode=13`, firmado con el mismo certificado dvguzman de 1.6.2:
+
+`android/app/build/outputs/apk/signed/Subsonic-Player-1.6.3-arm64-dvguzman.apk`
+
+SHA-256: `e35b675b83184295f71a6c0683adddfc5170edee808232871dcd4f46ab537e10`.
+
+Recupera el acceso a Deezer tras fallos de conexión y vuelve a comprobar el permiso
+al recuperar red, entrar en primer plano o refrescar Inicio. Nueve pruebas de acceso
+y TypeScript móvil correctos; compilación release y firma verificadas. Se instala
+encima de la versión anterior. El APK incluye también los cambios locales previos
+de la copia de completa, conservados sin incorporarlos a los commits de esta corrección.
