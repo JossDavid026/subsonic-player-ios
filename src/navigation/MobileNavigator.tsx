@@ -1,3 +1,4 @@
+import { useDeemixAccess } from '../hooks/useDeemixAccess';
 import React, { useEffect, useState } from 'react';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -175,6 +176,7 @@ const MainTabNavigator: React.FC = () => {
 
 // Root Navigator with Stack
 export const MobileNavigator: React.FC = () => {
+  useDeemixAccess();
   const linking = {
     prefixes: [Linking.createURL('/'), 'subsonic-player://'],
     config: {

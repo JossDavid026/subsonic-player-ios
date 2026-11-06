@@ -116,6 +116,9 @@ let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let appStateSubscription: { remove: () => void } | null = null;
 let pollingRequested = false;
 
+const pendingStatusRequests = new Map<string, Promise<void>>();
+let statusToken: string | null = null;
+
 export const useDeemixStore = create<DeemixState>((set, get) => ({
   status: null,
   isCheckingStatus: false,
@@ -170,26 +173,39 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
     AsyncStorage.setItem(PREFS_KEY, JSON.stringify({ libraryId: get().libraryId, bitrate: value })).catch(() => {});
   },
 
-  checkStatus: async () => {
+  checkStatus: () => {
     const token = useAuthStore.getState().token;
     if (!token) {
-      set({ status: { allowed: false, reason: 'session_required' }, isCheckingStatus: false });
-      return;
+      statusToken = null;
+      set({ status: { allowed: false, reason: 'session_required' }, statusError: null, isCheckingStatus: false });
+      return Promise.resolve();
     }
-    set({ isCheckingStatus: true, statusError: null });
-    try {
-      const status = await deemixApi.status(token);
-      const libraries: DeemixLibrary[] = status.libraries || [];
-      const current = get().libraryId;
-      const libraryId = current && libraries.some((l) => l.id === current) ? current : libraries[0]?.id ?? null;
-      // El servidor devuelve las calidades de mejor a peor según el plan de la
-      // cuenta; si la guardada ya no está disponible se cae a la mejor posible.
-      const bitrates: DeemixBitrate[] = status.bitrates || [];
-      const bitrate = bitrates.some((b) => b.value === get().bitrate) ? get().bitrate : bitrates[0]?.value ?? 1;
-      set({ status, libraryId, bitrate, isCheckingStatus: false });
-    } catch (e: any) {
-      set({ isCheckingStatus: false, statusError: describeDeemixError(e?.code), status: { allowed: false } });
-    }
+    const pending = pendingStatusRequests.get(token);
+    if (pending) return pending;
+    const previousStatus = statusToken === token ? get().status : null;
+    statusToken = token;
+    set({ isCheckingStatus: true, statusError: null, status: previousStatus });
+    const request = (async () => {
+      try {
+        const status = await deemixApi.status(token);
+        // Una respuesta anterior no debe sobrescribir la cuenta que acaba de entrar.
+        if (useAuthStore.getState().token !== token) return;
+        const libraries: DeemixLibrary[] = status.libraries || [];
+        const current = get().libraryId;
+        const libraryId = current && libraries.some(library => library.id === current) ? current : libraries[0]?.id ?? null;
+        const bitrates: DeemixBitrate[] = status.bitrates || [];
+        const bitrate = bitrates.some(option => option.value === get().bitrate) ? get().bitrate : bitrates[0]?.value ?? 1;
+        set({ status, libraryId, bitrate, isCheckingStatus: false });
+      } catch (error: any) {
+        if (useAuthStore.getState().token !== token) return;
+        // La red no puede revocar un permiso. Cada operación sigue validándose en el servidor.
+        set({ isCheckingStatus: false, statusError: describeDeemixError(error?.code || error?.message) });
+      } finally {
+        pendingStatusRequests.delete(token);
+      }
+    })();
+    pendingStatusRequests.set(token, request);
+    return request;
   },
 
   saveArl: async (arl: string) => {

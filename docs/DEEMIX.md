@@ -232,3 +232,19 @@ versiones con Git**: `playlist-cloud/api/src/deemix.js` (módulo y worker) y
   locales al dispositivo, no para jobs del servidor.
 - **Los archivos existentes no se sobrescriben** (`overwriteFile: 'n'` en deemix):
   volver a pedir algo ya descargado termina sin mover nada y el job lo indica.
+
+## Recuperación del acceso (2026-11-06)
+
+La comprobación de permisos se ejecuta desde el navegador raíz tanto en teléfono
+como en web. Antes dependía de Inicio o de la barra lateral de escritorio: en la
+web móvil podía no ejecutarse, y un error temporal se guardaba como una denegación
+durante toda la sesión.
+
+Los errores de red y los fallos transitorios de Navidrome se reintentan a los
+15 segundos con la app visible. Volver al primer plano, recuperar la conexión y
+refrescar Inicio también vuelven a comprobar el acceso. Una respuesta antigua no
+puede sobrescribir la sesión de otra cuenta y las solicitudes simultáneas se
+comparten. El servidor sigue exigiendo el permiso de administrador en cada operación.
+
+La regresión se verifica con `node --test test/deemix-access.test.cjs`: recuperación
+tras timeout, permiso denegado, cambio de cuenta, deduplicación, modo local y red.

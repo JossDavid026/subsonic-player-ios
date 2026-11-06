@@ -150,15 +150,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     networkQuality !== 'good' ||
     Boolean(startupHealth?.shouldUseLightStartup);
 
-  // El acceso a deemix lo decide el servidor comprobando adminRole en Navidrome;
-  // el rol local de la app no basta. Se consulta una sola vez por sesión.
+  // El permiso lo confirma el servidor y se revalida desde el navegador raíz.
   const deemixAllowed = useDeemixStore(state => state.status?.allowed === true);
-  const deemixStatusLoaded = useDeemixStore(state => state.status !== null);
   const checkDeemixStatus = useDeemixStore(state => state.checkStatus);
-  const authToken = useAuthStore(state => state.token);
-  useEffect(() => {
-    if (authToken && !deemixStatusLoaded) checkDeemixStatus();
-  }, [authToken, deemixStatusLoaded, checkDeemixStatus]);
 
 
 
@@ -263,9 +257,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const onRefresh = useCallback(async () => {
     if (isOffline) return;
     setRefreshing(true);
-    await loadData(true);
+    await Promise.all([loadData(true), ...(appMode === 'cloud' ? [checkDeemixStatus()] : [])]);
     setRefreshing(false);
-  }, [isOffline, appMode, loadData]);
+  }, [isOffline, appMode, loadData, checkDeemixStatus]);
 
   const handleAlbumPress = (album: Album) => {
     navigation?.navigate('AlbumDetail', { albumId: album.id, albumName: album.name });
