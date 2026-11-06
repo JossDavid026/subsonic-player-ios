@@ -16,7 +16,8 @@ export function useDeemixAccess(): void {
   const statusError = useDeemixStore(state => state.statusError);
   const checkStatus = useDeemixStore(state => state.checkStatus);
   const canCheck = Boolean(token) && appMode === 'cloud' && !isOffline;
-  const needsRetry = Boolean(statusError) || Boolean(status?.reason?.startsWith('navidrome_unreachable'));
+  const accessDenied = status?.reason === 'session_required' || status?.reason === 'not_admin';
+  const needsRetry = (!accessDenied && Boolean(statusError)) || Boolean(status?.reason?.startsWith('navidrome_unreachable'));
 
   useEffect(() => {
     if (!token || canCheck) void checkStatus();

@@ -150,3 +150,17 @@ test('sin red o en modo local no hay consultas ni reintentos', () => {
     h.cleanup();
   }
 });
+
+// Una respuesta HTTP concluyente sí debe revocar el permiso anterior.
+test('una sesión caducada revoca el acceso y no activa reintentos de red', async () => {
+  const f = fixture();
+  f.reply(async () => allowed);
+  await f.store.getState().checkStatus();
+  f.reply(async () => { throw Object.assign(new Error('session_required'), { code: 'session_required', status: 401 }); });
+  await f.store.getState().checkStatus();
+  assert.equal(f.store.getState().status.allowed, false);
+  assert.equal(f.store.getState().status.reason, 'session_required');
+  const h = accessHook({ status: f.store.getState().status, statusError: f.store.getState().statusError });
+  assert.equal(h.scheduled.length, 0);
+  h.cleanup();
+});

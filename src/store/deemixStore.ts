@@ -199,7 +199,12 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
       } catch (error: any) {
         if (useAuthStore.getState().token !== token) return;
         // La red no puede revocar un permiso. Cada operación sigue validándose en el servidor.
-        set({ isCheckingStatus: false, statusError: describeDeemixError(error?.code || error?.message) });
+        const denied = error?.status === 401 || error?.status === 403;
+        set({
+          isCheckingStatus: false,
+          statusError: describeDeemixError(error?.code || error?.message),
+          ...(denied ? { status: { allowed: false, reason: error.status === 401 ? 'session_required' : 'not_admin' } } : {}),
+        });
       } finally {
         pendingStatusRequests.delete(token);
       }
