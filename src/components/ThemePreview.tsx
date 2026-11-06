@@ -1,5 +1,7 @@
+import { getIdentityAssets } from '../utils/identityAssets';
+import { getThemeBackgroundImageSource } from '../utils/themeBackgroundSource';
 import React from 'react';
-import { ImageBackground, StyleSheet, View } from 'react-native';
+import { Image, ImageBackground, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import type { Theme } from '../store/themeStore';
@@ -8,6 +10,7 @@ import { getThemeChrome, withOpacity } from '../theme/chrome';
 /** Static previews keep the theme picker light, even with animated themes. */
 export const ThemePreview: React.FC<{ theme: Theme }> = ({ theme }) => {
   const chrome = getThemeChrome(theme);
+  const identityAssets = getIdentityAssets(theme.flags?.assetPack);
   const background = theme.flags?.animatedBackground;
   const content = (
     <>
@@ -17,7 +20,7 @@ export const ThemePreview: React.FC<{ theme: Theme }> = ({ theme }) => {
         <View style={[styles.star, { bottom: 20, left: 8, backgroundColor: background.starColor }]} />
       </>}
       <View style={[styles.disc, { borderColor: withOpacity(theme.colors.text, 0.3), backgroundColor: chrome.elevatedSurface }]}>
-        <Ionicons name={theme.flags?.useSpicetifyIcons ? 'paw' : 'musical-note'} size={21} color={theme.colors.primary} />
+        {identityAssets ? <Image source={identityAssets.mark} style={{ width: 35, height: 35 }} resizeMode="contain" /> : <Ionicons name={theme.flags?.useSpicetifyIcons ? 'paw' : 'musical-note'} size={21} color={theme.colors.primary} />}
       </View>
       <View style={[styles.track, { backgroundColor: withOpacity(theme.colors.text, 0.2) }]}>
         <View style={[styles.progress, { backgroundColor: theme.colors.primary }]} />
@@ -26,7 +29,7 @@ export const ThemePreview: React.FC<{ theme: Theme }> = ({ theme }) => {
   );
 
   if (theme.flags?.useBackgroundImage) {
-    return <ImageBackground accessible={false} source={require('../../assets/fondo.jpg')} style={styles.preview} imageStyle={styles.image} resizeMode="cover">{content}</ImageBackground>;
+    return <ImageBackground accessible={false} source={getThemeBackgroundImageSource(theme.flags, false)} style={styles.preview} imageStyle={styles.image} resizeMode="cover">{content}</ImageBackground>;
   }
 
   return (

@@ -1,0 +1,14 @@
+{
+  "method": "built-in image_gen",
+  "date": "2026-11-06",
+  "prompts": [
+    {
+      "key": "somniaPortrait",
+      "prompt": "Use case: stylized-concept. Asset type: production wallpaper background for a mobile music player, vertical portrait 1024x1536. Create an ORIGINAL Somnia celestial night illustration, inspired by the user's established identity: nearly black midnight #02010E, dark violet #27086B, lavender light #C188FC, very fine antique rose-gold #C69875 and tiny cyan #00DAF8 highlights. A distant moonlit gothic castle silhouette and a slender crescent moon occupy the upper-right edge, dim violet nebula haze at the lower edge, restrained celestial star filaments and small astrolabe arcs along the OUTER corners. Preserve the central 70 percent as very dark, quiet negative space so white text and album artwork can sit above it. Luxurious, fine engraved gold linework and deep purple glow, subtle rather than busy. No text, letters, logos, interface elements, buttons, frames dividing content, people or watermarks. Full-bleed backdrop, no border. This is a wallpaper, not an app mockup."
+    },
+    {
+      "key": "somniaLandscape",
+      "prompt": "Use case: stylized-concept. Asset type: production desktop wallpaper for a music player, broad landscape 16:9 composition, 2560x1440 style. Create an ORIGINAL Somnia celestial night backdrop: nearly black midnight #02010E, deep violet #27086B nebulae, lavender #C188FC starlight, antique rose-gold #C69875 hairline astrolabe orbits and tiny cyan #00DAF8 highlights. A small distant gothic castle silhouette and slender crescent moon sit on the far RIGHT edge; the LEFT half and center are almost black and very calm, for readable application navigation and music content. Sparse constellations and engraved orbital lines appear near the upper-right and lower corners. A refined mystical nocturnal identity, high craft, subtle light, no generic neon gradient. No text, letters, logos, UI, buttons, people, watermarks, or poster layout. Full-bleed atmospheric wallpaper rather than an app mockup."
+    }
+  ]
+}

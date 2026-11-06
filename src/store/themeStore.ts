@@ -1,3 +1,4 @@
+import { dvgTheme, somniaTheme } from './identityThemes';
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -12,6 +13,13 @@ export interface Theme {
         text: string; // Main text color
         textSecondary: string; // Subtitle, less important text
         black: string; // Pure black or very dark equivalent
+        surfaceElevated?: string;
+        surfacePressed?: string;
+        borderSubtle?: string;
+        success?: string;
+        warning?: string;
+        danger?: string;
+        scrim?: string;
         /** Letras sincronizadas: línea actual (p. ej. Starry con primary muy pálido) */
         lyricsActive?: string;
     };
@@ -27,6 +35,8 @@ export interface Theme {
             starColor: string;
         };
         backgroundImageName?: string;
+        assetPack?: 'dvg' | 'somnia';
+        wallpaperOverlay?: string;
     };
 }
 
@@ -292,6 +302,8 @@ export const useThemeStore = create<ThemeState>()(
             currentTheme: defaultTheme,
             installedThemes: [
                 defaultTheme,
+                dvgTheme,
+                somniaTheme,
                 spicetifyCatTheme,
                 starryBaseTheme,
                 starryCottonCandyTheme,
@@ -349,6 +361,8 @@ export const useThemeStore = create<ThemeState>()(
                 // All themes defined in code — always present
                 const builtInThemes: Theme[] = [
                     defaultTheme,
+                    dvgTheme,
+                    somniaTheme,
                     spicetifyCatTheme,
                     starryBaseTheme,
                     starryCottonCandyTheme,

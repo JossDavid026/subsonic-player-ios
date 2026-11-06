@@ -56,3 +56,20 @@ Más detalle sobre decisiones SOLID y seguridad: [ARQUITECTURA.md](./ARQUITECTUR
 La segunda revisión de vulnerabilidades (vinculación con la TV, autenticación Subsonic, escritura en disco y endurecimiento Android) está en [VULNERABILIDADES.md](./VULNERABILIDADES.md).
 
 El diseño y los casos de prueba manual de alarmas están en [ALARMAS.md](./ALARMAS.md).
+
+## Temas DVG y Somnia (2026-11-06)
+
+Disponibles en Apariencia → Temas, con los mismos identificadores `dvg` y
+`somnia` en web y Android. Se incorporan al restaurar preferencias sin cambiar
+el tema elegido ni borrar temas importados.
+
+- **DVG:** paleta oficial de `/srv/projects/Personales/dvguzman-brand/SKILL.md`: carbón `#0C0B0A`, vino `#18090A`, carmín `#A61B24`, oro `#E7C66A` y crema `#FFF7E6`. Los controles usan oro para conservar el contraste con los textos oscuros de los controles existentes; el carmín se mantiene en los bordes y la familia de superficies.
+- **Somnia:** paleta original de `/root/somnia/web/public/arte/somnia/paleta.css`: fondo `#02010E`, superficie `#040322`, violeta `#C188FC`, lavanda `#CCA3FB`, oro `#C69875` y cian `#00DAF8`. El cian distingue las letras activas. El proyecto Somnia sólo se consultó como referencia.
+
+Las definiciones están en `src/store/identityThemes.ts` de cada cliente. Las
+pruebas de restauración y contraste se ejecutan con
+`node --test test/identity-themes.test.cjs`.
+
+Los assets están en `assets/identity/{dvg,somnia}`: fondos vertical/horizontal WebP, emblemas originales, 28 controles SVG y dos indicadores del deslizador. El fondo DVG viene de DVG OS; Somnia conserva su emblema y usa dos fondos nuevos creados con ImageGen integrado. Los originales y los prompts completos se conservan en `sources/`; `manifest.json` registra procedencia y SHA-256. Sólo 36 archivos de ejecución se empaquetan, aproximadamente 0.5 MB por cliente. `node --test test/identity-assets.test.cjs` verifica referencias, orientación y controles contrastantes.
+
+La versión Android 1.6.4 (código 14) conserva la firma dvguzman y permite actualizar encima. El acceso Deemix queda visible con una cuenta guardada; si falta la sesión, abre el inicio de sesión existente.

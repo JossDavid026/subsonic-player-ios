@@ -1,3 +1,4 @@
+import { getIdentityAssets } from '../utils/identityAssets';
 import React, { useCallback, useRef, useState } from 'react';
 import {
     View,
@@ -38,6 +39,7 @@ export const CustomSlider: React.FC<CustomSliderProps> = ({
     const widthRef = useRef(0);
     const { currentTheme } = useThemeStore();
     const useNyanCat = currentTheme.flags?.useNyanCatSlider ?? false;
+    const identityAssets = getIdentityAssets(currentTheme.flags?.assetPack);
 
     // Track dragging state internally to prevent store updates from overwriting drag position
     const [isDragging, setIsDragging] = useState(false);
@@ -191,6 +193,8 @@ export const CustomSlider: React.FC<CustomSliderProps> = ({
                             contentFit="contain"
                         />
                     </View>
+                ) : identityAssets ? (
+                    <Image accessible={false} source={identityAssets.thumb} style={[styles.identityThumb, { left: `${progress * 100}%` }]} contentFit="contain" />
                 ) : (
                     <View
                         style={[
@@ -225,6 +229,13 @@ const styles = StyleSheet.create({
     filledTrack: {
         height: '100%',
         borderRadius: 2,
+    },
+    identityThumb: {
+        position: 'absolute',
+        width: 24,
+        height: 24,
+        marginLeft: -12,
+        top: 8,
     },
     thumb: {
         position: 'absolute',

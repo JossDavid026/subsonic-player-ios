@@ -1,3 +1,6 @@
+import { getThemeBackgroundImageSource } from '../utils/themeBackgroundSource';
+import { useWindowDimensions as useWallpaperDimensions } from 'react-native';
+import { ThemeIcon } from '../components/ThemeIcon';
 import { useDeemixAccess } from '../hooks/useDeemixAccess';
 import React, { useEffect, useState } from 'react';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
@@ -140,7 +143,7 @@ const MainTabNavigator: React.FC = () => {
         options={{
           tabBarIcon: ({ color, size, focused }) => (
             <View style={[styles.tabIcon, focused && { backgroundColor: chrome.primarySoft }]}>
-              <Ionicons name={focused ? 'home' : 'home-outline'} size={size} color={color} />
+              <ThemeIcon name={focused ? 'home' : 'home-outline'} size={size} color={color} />
             </View>
           ),
           tabBarLabel: 'Inicio',
@@ -152,7 +155,7 @@ const MainTabNavigator: React.FC = () => {
         options={{
           tabBarIcon: ({ color, size, focused }) => (
             <View style={[styles.tabIcon, focused && { backgroundColor: chrome.primarySoft }]}>
-              <Ionicons name={focused ? 'search' : 'search-outline'} size={size} color={color} />
+              <ThemeIcon name={focused ? 'search' : 'search-outline'} size={size} color={color} />
             </View>
           ),
           tabBarLabel: 'Buscar',
@@ -164,7 +167,7 @@ const MainTabNavigator: React.FC = () => {
         options={{
           tabBarIcon: ({ color, size, focused }) => (
             <View style={[styles.tabIcon, focused && { backgroundColor: chrome.primarySoft }]}>
-              <Ionicons name={focused ? 'library' : 'library-outline'} size={size} color={color} />
+              <ThemeIcon name={focused ? 'library' : 'library-outline'} size={size} color={color} />
             </View>
           ),
           tabBarLabel: 'Biblioteca',
@@ -176,6 +179,7 @@ const MainTabNavigator: React.FC = () => {
 
 // Root Navigator with Stack
 export const MobileNavigator: React.FC = () => {
+  const { width: wallpaperWidth, height: wallpaperHeight } = useWallpaperDimensions();
   useDeemixAccess();
   const linking = {
     prefixes: [Linking.createURL('/'), 'subsonic-player://'],
@@ -345,24 +349,17 @@ export const MobileNavigator: React.FC = () => {
   return (
     <SafeAreaProvider>
       <NavigationContainer theme={navTheme} linking={linking}>
-        {shouldUseAnimatedBackground ? (
-          <View style={styles.container}>
-            <AnimatedBackground {...currentTheme.flags!.animatedBackground!} />
-            {NavigatorContent}
+        <View style={styles.container}>
+          <View style={StyleSheet.absoluteFill} pointerEvents="none">
+            {shouldUseAnimatedBackground ? (
+              <AnimatedBackground {...currentTheme.flags!.animatedBackground!} />
+            ) : currentTheme.flags?.useBackgroundImage ? (
+              <ImageBackground source={getThemeBackgroundImageSource(currentTheme.flags, wallpaperWidth > wallpaperHeight)} style={StyleSheet.absoluteFill} resizeMode="cover" />
+            ) : null}
+            {currentTheme.flags?.wallpaperOverlay ? <View style={[StyleSheet.absoluteFill, { backgroundColor: currentTheme.flags.wallpaperOverlay }]} /> : null}
           </View>
-        ) : currentTheme.flags?.useBackgroundImage ? (
-          <ImageBackground
-            source={require('../../assets/fondo.jpg')}
-            style={styles.container}
-            resizeMode="cover"
-          >
-            {NavigatorContent}
-          </ImageBackground>
-        ) : (
-          <View style={styles.container}>
-            {NavigatorContent}
-          </View>
-        )}
+          {NavigatorContent}
+        </View>
       </NavigationContainer>
     </SafeAreaProvider>
   );

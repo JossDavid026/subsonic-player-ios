@@ -1,3 +1,5 @@
+import { AuthScreen } from './AuthScreen';
+import { useAuthStore } from '../store/authStore';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
@@ -60,6 +62,7 @@ function describeAccessDenial(reason: string | null | undefined): string {
 }
 
 export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
+  const authToken = useAuthStore(state => state.token);
   const { currentTheme } = useThemeStore();
   const colors = currentTheme.colors;
   const insets = useSafeAreaInsets();
@@ -296,6 +299,11 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
       )}
     </View>
   );
+
+  // Una sesión perdida debe ofrecer inicio de sesión, sin ocultar la herramienta.
+  if (!authToken || status?.reason === 'session_required') {
+    return <AuthScreen />;
+  }
 
   if (isCheckingStatus && !status) {
     return (

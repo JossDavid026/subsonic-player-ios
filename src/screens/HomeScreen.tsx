@@ -1,3 +1,4 @@
+import { ThemeIcon } from '../components/ThemeIcon';
 import React, { useEffect, useCallback, useState, useMemo } from 'react';
 import {
   View,
@@ -10,7 +11,6 @@ import {
 } from 'react-native';
 
 import { useIsTablet } from '../hooks/useIsTablet';
-import { Ionicons } from '@expo/vector-icons';
 import { usePlayerStore, useLibraryStore, useConfigStore, useThemeStore, useDownloadStore, useNetworkStore, useListeningStatsStore, useAuthStore, useStartupStore, useDeemixStore } from '../store';
 import { AlbumArt, AlbumCard, AlbumCardSkeleton, ArtistCard, AlarmModal, EmptyStateCard, SongItem, SongItemSkeleton } from '../components';
 import type { Album, Artist, Playlist, Song } from '../types';
@@ -151,7 +151,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     Boolean(startupHealth?.shouldUseLightStartup);
 
   // El permiso lo confirma el servidor y se revalida desde el navegador raíz.
-  const deemixAllowed = useDeemixStore(state => state.status?.allowed === true);
+  const showDeemix = useAuthStore(state => Boolean(state.token || state.user));
   const checkDeemixStatus = useDeemixStore(state => state.checkStatus);
 
 
@@ -321,7 +321,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
     return (
       <View style={[styles.playlistStatusBadge, { backgroundColor: currentTheme.colors.background }]}>
-        <Ionicons
+        <ThemeIcon
           name={fullyDownloaded ? 'download-outline' : partiallyDownloaded ? 'cloud-download-outline' : 'sync-outline'}
           size={12}
           color={currentTheme.colors.primary}
@@ -344,7 +344,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     if (appMode === null) {
       return (
         <View style={[styles.emptyContainer, { backgroundColor: currentTheme.colors.surface }]}>
-          <Ionicons name="musical-notes-outline" size={80} color={currentTheme.colors.primary} />
+          <ThemeIcon name="musical-notes-outline" size={80} color={currentTheme.colors.primary} />
           <Text style={[styles.emptyTitle, { color: currentTheme.colors.text, fontSize: 26, marginTop: 16 }]}>Bienvenido</Text>
           <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary, marginBottom: 40 }]}>¿Cómo te gustaría usar la aplicación?</Text>
 
@@ -353,7 +353,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               style={[styles.configButton, { backgroundColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
               onPress={() => setAppMode('local')}
             >
-              <Ionicons name="folder-outline" size={24} color={chrome.onPrimary} style={{ marginRight: 12 }} />
+              <ThemeIcon name="folder-outline" size={24} color={chrome.onPrimary} style={{ marginRight: 12 }} />
               <Text style={[styles.configButtonText, { color: chrome.onPrimary }]}>Modo Local (Descargas)</Text>
             </TouchableOpacity>
 
@@ -361,7 +361,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               style={[styles.configButton, { backgroundColor: 'transparent', borderWidth: 2, borderColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
               onPress={() => setAppMode('cloud')}
             >
-              <Ionicons name="cloud-outline" size={24} color={currentTheme.colors.primary} style={{ marginRight: 12 }} />
+              <ThemeIcon name="cloud-outline" size={24} color={currentTheme.colors.primary} style={{ marginRight: 12 }} />
               <Text style={[styles.configButtonText, { color: currentTheme.colors.primary }]}>Servidor Nube (Subsonic)</Text>
             </TouchableOpacity>
           </View>
@@ -375,10 +375,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           style={{ position: 'absolute', top: 60, left: 20, zIndex: 10, padding: 10 }}
           onPress={() => setAppMode(null)}
         >
-          <Ionicons name="arrow-back" size={28} color={currentTheme.colors.text} />
+          <ThemeIcon name="arrow-back" size={28} color={currentTheme.colors.text} />
         </TouchableOpacity>
 
-        <Ionicons name="albums" size={64} color={currentTheme.colors.textSecondary} />
+        <ThemeIcon name="albums" size={64} color={currentTheme.colors.textSecondary} />
         <Text style={[styles.emptyTitle, { color: currentTheme.colors.text }]}>Configuración de Nube</Text>
         <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary }]}>
           Conecta tu servidor Subsonic o Navidrome para acceder a tu música
@@ -416,7 +416,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         <View style={[styles.heroCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}>
           <View style={styles.heroTopRow}>
             <View style={[styles.heroBadge, { backgroundColor: currentTheme.colors.background }]}>
-              <Ionicons name={isOffline ? 'cloud-offline-outline' : appMode === 'local' ? 'folder-outline' : 'sparkles-outline'} size={14} color={currentTheme.colors.primary} />
+              <ThemeIcon name={isOffline ? 'cloud-offline-outline' : appMode === 'local' ? 'folder-outline' : 'sparkles-outline'} size={14} color={currentTheme.colors.primary} />
               <Text style={[styles.heroBadgeText, { color: currentTheme.colors.textSecondary }]}>
                 {isOffline ? 'Sin conexión' : appMode === 'local' ? 'Colección local' : 'Escucha offline'}
               </Text>
@@ -426,7 +426,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           <Text style={[styles.heroDescription, { color: currentTheme.colors.textSecondary }]}>{heroDescription}</Text>
           <View style={styles.heroActions}>
             <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: !canQuickPlay }} disabled={!canQuickPlay} style={[styles.heroPrimaryButton, { backgroundColor: currentTheme.colors.primary, opacity: canQuickPlay ? 1 : 0.45 }]} onPress={handleQuickPlay}>
-              <Ionicons name="play" size={16} color={chrome.onPrimary} />
+              <ThemeIcon name="play" size={16} color={chrome.onPrimary} />
               <Text style={[styles.heroPrimaryButtonText, { color: chrome.onPrimary }]}>Reproducir algo</Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -434,7 +434,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               style={[styles.heroSecondaryButton, { borderColor: chrome.border, backgroundColor: currentTheme.colors.background }]}
               onPress={() => navigation?.navigate(appMode === 'local' ? 'Library' : 'Downloads')}
             >
-              <Ionicons name={appMode === 'local' ? 'library-outline' : 'download-outline'} size={16} color={currentTheme.colors.text} />
+              <ThemeIcon name={appMode === 'local' ? 'library-outline' : 'download-outline'} size={16} color={currentTheme.colors.text} />
               <Text style={[styles.heroSecondaryButtonText, { color: currentTheme.colors.text }]}>
                 {appMode === 'local' ? 'Ver biblioteca' : 'Ver descargas'}
               </Text>
@@ -465,7 +465,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               </Text>
             </View>
             <View style={[styles.continueButton, { backgroundColor: currentTheme.colors.primary }]}>
-              <Ionicons name={isPlayerPlaying ? 'pause' : 'play'} size={18} color={chrome.onPrimary} />
+              <ThemeIcon name={isPlayerPlaying ? 'pause' : 'play'} size={18} color={chrome.onPrimary} />
             </View>
           </TouchableOpacity>
         ) : null}
@@ -473,7 +473,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         {/* Offline Banner - Only show if actually offline, not just in local mode */}
         {isOffline && (
           <View style={styles.offlineBanner}>
-            <Ionicons name="cloud-offline-outline" size={18} color="#fff" />
+            <ThemeIcon name="cloud-offline-outline" size={18} color="#fff" />
             <Text style={styles.offlineBannerText}>Sin conexión a internet</Text>
           </View>
         )}
@@ -481,7 +481,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         {/* Local Mode Banner */}
         {!isOffline && appMode === 'local' && (
           <View style={[styles.offlineBanner, { backgroundColor: chrome.primarySoft }]}>
-            <Ionicons name="folder-outline" size={18} color={currentTheme.colors.text} />
+            <ThemeIcon name="folder-outline" size={18} color={currentTheme.colors.text} />
             <Text style={[styles.offlineBannerText, { color: currentTheme.colors.text }]}>Colección local</Text>
           </View>
         )}
@@ -498,7 +498,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickActionsScroll}>
               <TouchableOpacity style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]} onPress={handleQuickPlay}>
                 <View style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}>
-                  <Ionicons name="shuffle" size={24} color={currentTheme.colors.text} />
+                  <ThemeIcon name="shuffle" size={24} color={currentTheme.colors.text} />
                 </View>
                 <View style={styles.quickActionCopy}>
                   <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Aleatorio</Text>
@@ -511,7 +511,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                 onPress={() => navigation?.navigate('Library', { tab: 'downloads' })}
               >
                 <View style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}>
-                  <Ionicons name="download" size={24} color={currentTheme.colors.text} />
+                  <ThemeIcon name="download" size={24} color={currentTheme.colors.text} />
                 </View>
                 <View style={styles.quickActionCopy}>
                   <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Descargas</Text>
@@ -664,7 +664,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       <View style={[styles.heroCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}>
         <View style={styles.heroTopRow}>
           <View style={[styles.heroBadge, { backgroundColor: currentTheme.colors.background }]}>
-            <Ionicons name="cloud-done-outline" size={14} color={currentTheme.colors.primary} />
+            <ThemeIcon name="cloud-done-outline" size={14} color={currentTheme.colors.primary} />
             <Text style={[styles.heroBadgeText, { color: currentTheme.colors.textSecondary }]}>
               Servidor activo
             </Text>
@@ -690,7 +690,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         </View>
         <View style={styles.heroActions}>
           <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: !canQuickPlay }} disabled={!canQuickPlay} style={[styles.heroPrimaryButton, { backgroundColor: currentTheme.colors.primary, opacity: canQuickPlay ? 1 : 0.45 }]} onPress={handleQuickPlay}>
-            <Ionicons name="play" size={16} color={chrome.onPrimary} />
+            <ThemeIcon name="play" size={16} color={chrome.onPrimary} />
             <Text style={[styles.heroPrimaryButtonText, { color: chrome.onPrimary }]}>
               Reproducir
             </Text>
@@ -700,7 +700,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               style={[styles.heroSecondaryButton, { borderColor: chrome.border, backgroundColor: currentTheme.colors.background }]}
             onPress={() => navigation?.navigate('Library')}
           >
-            <Ionicons name="library-outline" size={16} color={currentTheme.colors.text} />
+            <ThemeIcon name="library-outline" size={16} color={currentTheme.colors.text} />
             <Text style={[styles.heroSecondaryButtonText, { color: currentTheme.colors.text }]}>Ir a biblioteca</Text>
           </TouchableOpacity>
         </View>
@@ -708,7 +708,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
       {(networkQuality !== 'good' || isCellular) && (
         <View style={[styles.networkHintCard, { backgroundColor: currentTheme.colors.surface }]}>
-          <Ionicons name="speedometer-outline" size={16} color={currentTheme.colors.primary} />
+          <ThemeIcon name="speedometer-outline" size={16} color={currentTheme.colors.primary} />
           <Text style={[styles.networkHintText, { color: currentTheme.colors.textSecondary }]}>
             Red {networkQuality === 'poor' ? 'lenta' : 'inestable'}: mostrando primero contenido local ({offlineSongs.length} disponibles) y cargando nube en segundo plano.
           </Text>
@@ -738,7 +738,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             </Text>
           </View>
           <View style={[styles.continueButton, { backgroundColor: currentTheme.colors.primary }]}>
-            <Ionicons name={isPlayerPlaying ? 'pause' : 'play'} size={18} color={chrome.onPrimary} />
+            <ThemeIcon name={isPlayerPlaying ? 'pause' : 'play'} size={18} color={chrome.onPrimary} />
           </View>
         </TouchableOpacity>
       ) : null}
@@ -754,7 +754,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickActionsScroll}>
           <TouchableOpacity style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]} onPress={handleQuickPlay}>
             <View style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}>
-              <Ionicons name="shuffle" size={24} color={currentTheme.colors.text} />
+              <ThemeIcon name="shuffle" size={24} color={currentTheme.colors.text} />
             </View>
             <View style={styles.quickActionCopy}>
               <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>
@@ -773,7 +773,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             <View
               style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}
             >
-              <Ionicons name="library" size={24} color={currentTheme.colors.text} />
+              <ThemeIcon name="library" size={24} color={currentTheme.colors.text} />
             </View>
             <View style={styles.quickActionCopy}>
               <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Mi biblioteca</Text>
@@ -788,7 +788,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             <View
               style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}
             >
-              <Ionicons name="search" size={24} color={currentTheme.colors.text} />
+              <ThemeIcon name="search" size={24} color={currentTheme.colors.text} />
             </View>
             <View style={styles.quickActionCopy}>
               <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Buscar</Text>
@@ -796,7 +796,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
             </View>
           </TouchableOpacity>
 
-          {appMode === 'cloud' && deemixAllowed && (
+          {showDeemix && (
             <TouchableOpacity
               style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
               onPress={() => navigation?.navigate('Deemix')}
@@ -804,10 +804,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               <View
                 style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}
               >
-                <Ionicons name="cloud-download-outline" size={24} color={currentTheme.colors.text} />
+                <ThemeIcon name="cloud-download-outline" size={24} color={currentTheme.colors.text} />
               </View>
               <View style={styles.quickActionCopy}>
-                <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Deezer</Text>
+                <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Deemix</Text>
                 <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>Añadir a la biblioteca</Text>
               </View>
             </TouchableOpacity>
@@ -821,7 +821,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               <View
                 style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}
               >
-                <Ionicons name="people" size={24} color={currentTheme.colors.text} />
+                <ThemeIcon name="people" size={24} color={currentTheme.colors.text} />
               </View>
               <View style={styles.quickActionCopy}>
                 <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Jam</Text>

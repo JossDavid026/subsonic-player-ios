@@ -1,3 +1,4 @@
+import { getIdentityAssets } from '../utils/identityAssets';
 import React from 'react';
 import { View, Image, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -39,6 +40,7 @@ export const AlbumArt: React.FC<AlbumArtProps> = ({
   placeholderIcon = 'musical-note',
 }) => {
   const currentTheme = useThemeStore(state => state.currentTheme);
+  const identityAssets = getIdentityAssets(currentTheme.flags?.assetPack);
   // Explicit localUri prop takes highest priority
   if (localUri) {
     return (
@@ -78,7 +80,11 @@ export const AlbumArt: React.FC<AlbumArtProps> = ({
           },
         ]}
       >
-        <Ionicons name={placeholderIcon as any} size={iconSize} color={currentTheme.colors.textSecondary} />
+        {identityAssets ? (
+          <Image source={identityAssets.mark} style={{ width: Math.min(size * 0.76, iconSize * 1.8), height: Math.min(size * 0.76, iconSize * 1.8) }} resizeMode="contain" />
+        ) : (
+          <Ionicons name={placeholderIcon as any} size={iconSize} color={currentTheme.colors.textSecondary} />
+        )}
       </View>
     );
   }

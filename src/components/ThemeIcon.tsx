@@ -1,3 +1,4 @@
+import { getIdentityIconSource } from '../utils/identityAssets';
 import React from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
@@ -15,6 +16,12 @@ interface ThemeIconProps {
 export const ThemeIcon: React.FC<ThemeIconProps> = ({ name, size, color, style }) => {
     const { currentTheme } = useThemeStore();
     const useSpicetify = currentTheme.flags?.useSpicetifyIcons;
+    const darkInk = [(currentTheme.colors.black ?? '#000000').toLowerCase(), '#000000', '#000'].includes(color.toLowerCase());
+    const identitySource = getIdentityIconSource(currentTheme.flags?.assetPack, name, darkInk);
+    if (identitySource) {
+        return <Image accessible={false} source={identitySource} style={[{ width: size, height: size, opacity: color === currentTheme.colors.textSecondary ? 0.72 : 1 }, style]} contentFit="contain" />;
+    }
+
 
     if (useSpicetify) {
         if (name === 'play' || name === 'pause') {

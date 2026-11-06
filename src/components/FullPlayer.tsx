@@ -1,3 +1,4 @@
+import { getThemeBackgroundImageSource } from '../utils/themeBackgroundSource';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import {
   View,
@@ -235,11 +236,11 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
     if (currentTheme.flags?.useBackgroundImage) {
       return (
         <ImageBackground
-          source={require('../../assets/fondo.jpg')}
+          source={getThemeBackgroundImageSource(currentTheme.flags, isLandscapeMode)}
           style={StyleSheet.absoluteFill}
           resizeMode="cover"
         >
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.55)' }]} />
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: currentTheme.flags?.wallpaperOverlay ?? 'rgba(0,0,0,0.55)' }]} />
         </ImageBackground>
       );
     }
@@ -830,12 +831,12 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
           <AnimatedBackground {...currentTheme.flags.animatedBackground} />
         ) : currentTheme.flags?.useBackgroundImage ? (
           <ImageBackground
-            source={require('../../assets/fondo.jpg')}
+            source={getThemeBackgroundImageSource(currentTheme.flags, isLandscape)}
             style={StyleSheet.absoluteFill}
             resizeMode="cover"
           >
             {/* Dark overlay for readability */}
-            <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.5)' }]} />
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: currentTheme.flags?.wallpaperOverlay ?? 'rgba(0,0,0,0.5)' }]} />
           </ImageBackground>
         ) : (
           <View style={[styles.gradient, { backgroundColor: currentTheme.colors.background }]} />
