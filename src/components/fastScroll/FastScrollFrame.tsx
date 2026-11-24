@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Platform, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import { SafeAreaListener } from 'react-native-safe-area-context';
 import { useThemeStore } from '../../store/themeStore';
 import { EDGE_INSET, fraction, HANDLE_HEIGHT, handleTravel, isLongList } from './geometry';
 
@@ -15,7 +16,7 @@ interface Props {
 
 export function FastScrollFrame({ children, scrollTo, disabled = false }: Props) {
   const colors = useThemeStore(state => state.currentTheme.colors);
-  const geometry = useRef({ viewport: 0, content: 0, offset: 0 });
+  const geometry = useRef({ viewport: 0, content: 0, offset: 0, obscured: 0 });
   const drag = useRef<{ pageY: number; initial: number; progress: number } | null>(null);
   const focused = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -23,6 +24,7 @@ export function FastScrollFrame({ children, scrollTo, disabled = false }: Props)
   const opacity = useRef(new Animated.Value(0)).current;
   const [long, setLong] = useState(false);
   const [visible, setVisible] = useState(false);
+  const [edge, setEdge] = useState({ top: EDGE_INSET, right: 0 });
   const enabled = long && !disabled && !Platform.isTV;
 
   const reveal = useCallback(() => {
@@ -49,8 +51,8 @@ export function FastScrollFrame({ children, scrollTo, disabled = false }: Props)
   }, [enabled, opacity, reveal]);
 
   const updatePosition = () => {
-    const { offset, content, viewport } = geometry.current;
-    position.setValue(fraction(offset, content - viewport) * handleTravel(viewport));
+    const { offset, content, viewport, obscured } = geometry.current;
+    position.setValue(fraction(offset, content - viewport) * handleTravel(viewport, obscured));
   };
   const measure = () => {
     const { content, viewport } = geometry.current;
@@ -67,13 +69,17 @@ export function FastScrollFrame({ children, scrollTo, disabled = false }: Props)
 
   const moveHandle = (event: GestureResponderEvent) => {
     const start = drag.current;
-    const travel = handleTravel(geometry.current.viewport);
+    const travel = handleTravel(geometry.current.viewport, geometry.current.obscured);
     if (!start || travel <= 0) return;
     start.progress = fraction(start.initial + (event.nativeEvent.pageY - start.pageY) / travel, 1);
     seek(start.progress);
   };
 
-  return <View style={styles.frame} onLayout={event => {
+  return <SafeAreaListener style={styles.frame} onChange={({ insets }) => {
+    geometry.current.obscured = insets.top + insets.bottom;
+    setEdge({ top: EDGE_INSET + insets.top, right: insets.right });
+    updatePosition();
+  }} onLayout={event => {
     geometry.current.viewport = event.nativeEvent.layout.height;
     measure();
   }}>
@@ -92,7 +98,7 @@ export function FastScrollFrame({ children, scrollTo, disabled = false }: Props)
     })}
     {enabled && <Animated.View
       testID="fast-scroll-handle"
-      style={[styles.handle, { opacity, transform: [{ translateY: position }] }]}
+      style={[styles.handle, edge, { opacity, transform: [{ translateY: position }] }]}
       pointerEvents={visible ? 'auto' : 'none'}
       accessible accessibilityRole="adjustable" accessibilityLabel="Desplazamiento rápido"
       accessibilityActions={[{ name: 'increment', label: 'Bajar una página' }, { name: 'decrement', label: 'Subir una página' }]}
@@ -117,11 +123,11 @@ export function FastScrollFrame({ children, scrollTo, disabled = false }: Props)
       onResponderTerminate={() => { drag.current = null; reveal(); }}>
       <View pointerEvents="none" style={[styles.thumb, { backgroundColor: colors.textSecondary, borderColor: colors.surface }]} />
     </Animated.View>}
-  </View>;
+  </SafeAreaListener>;
 }
 
 const styles = StyleSheet.create({
   frame: { flex: 1, minHeight: 0 },
-  handle: { position: 'absolute', right: 0, top: EDGE_INSET, width: 24, height: HANDLE_HEIGHT, justifyContent: 'center', alignItems: 'flex-end', paddingRight: 3 },
+  handle: { position: 'absolute', width: 24, height: HANDLE_HEIGHT, justifyContent: 'center', alignItems: 'flex-end', paddingRight: 3 },
   thumb: { width: 5, height: 38, borderRadius: 3, borderWidth: StyleSheet.hairlineWidth },
 });

@@ -8,6 +8,8 @@ test('la barra se muestra a partir de tres pantallas y llega a ambos extremos', 
   assert.equal(isLongList(2400, 800), true);
   assert.equal(isLongList(1000, 0), false);
   assert.equal(handleTravel(800), 740);
+  assert.equal(handleTravel(800, 64), 676);
+  assert.equal(handleTravel(100, 64), 0);
   assert.equal(fraction(-5, 740), 0);
   assert.equal(fraction(370, 740), 0.5);
   assert.equal(fraction(750, 740), 1);

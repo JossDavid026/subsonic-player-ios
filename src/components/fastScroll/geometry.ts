@@ -9,8 +9,8 @@ export function fraction(value: number, range: number) {
   return range > 0 ? Math.max(0, Math.min(1, value / range)) : 0;
 }
 
-export function handleTravel(viewport: number) {
-  return Math.max(0, viewport - HANDLE_HEIGHT - 2 * EDGE_INSET);
+export function handleTravel(viewport: number, obscured = 0) {
+  return Math.max(0, viewport - obscured - HANDLE_HEIGHT - 2 * EDGE_INSET);
 }
 
 /** VirtualizedList caps its tail at the last measured cell without getItemLayout.
