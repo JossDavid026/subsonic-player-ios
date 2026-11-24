@@ -3,7 +3,7 @@
     "name": "Subsonic Player",
     "slug": "subsonic-player",
     "scheme": "subsonic-player",
-    "version": "1.6.5",
+    "version": "1.6.6",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -38,9 +38,15 @@
         "FOREGROUND_SERVICE_DATA_SYNC",
         "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "POST_NOTIFICATIONS",
+        "RECEIVE_BOOT_COMPLETED",
+        "SCHEDULE_EXACT_ALARM",
+        "USE_EXACT_ALARM",
+        "USE_FULL_SCREEN_INTENT",
+        "VIBRATE",
+        "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
         "WAKE_LOCK"
       ],
-      "versionCode": 15
+      "versionCode": 16
     },
     "web": {
       "favicon": "./assets/favicon.png"

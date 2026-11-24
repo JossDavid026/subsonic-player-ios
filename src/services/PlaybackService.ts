@@ -1,6 +1,9 @@
 import TrackPlayer, { Event } from 'react-native-track-player';
 import { checkSleepTimerExpiry } from '../store/sleepTimerStore';
 import { usePlayerStore } from '../store/playerStore';
+import { startListeningRecorder } from './ListeningRecorder';
+
+let attached = false;
 
 /**
  * Playback service registered with TrackPlayer.
@@ -11,23 +14,25 @@ import { usePlayerStore } from '../store/playerStore';
  * are handled here and forwarded to TrackPlayer's internal queue.
  */
 export async function PlaybackService() {
+    if (attached) return;
+    attached = true;
+    void startListeningRecorder();
     TrackPlayer.addEventListener(Event.RemotePlay, () => {
-        TrackPlayer.play();
+        void usePlayerStore.getState().playFromPlaybackService().catch(console.warn);
     });
 
     TrackPlayer.addEventListener(Event.RemotePause, () => {
-        TrackPlayer.pause();
-        // User explicitly paused from notification / headset — safe to idle-stop later.
-        usePlayerStore.getState().scheduleBackgroundStop();
+        void usePlayerStore.getState().pauseFromPlaybackService().catch(console.warn);
     });
 
     TrackPlayer.addEventListener(Event.RemoteStop, () => {
-        TrackPlayer.stop();
-        usePlayerStore.getState().scheduleBackgroundStop();
+        void usePlayerStore.getState().stopFromPlaybackService().catch(console.warn);
     });
 
     TrackPlayer.addEventListener(Event.RemoteNext, () => {
-        TrackPlayer.skipToNext();
+        const store = usePlayerStore.getState();
+        const skip = store.player.radioPrivate ? store.playNext() : TrackPlayer.skipToNext();
+        void skip.catch(console.warn);
     });
 
     TrackPlayer.addEventListener(Event.RemotePrevious, () => {
@@ -35,11 +40,13 @@ export async function PlaybackService() {
         // - First press: restart current song from beginning
         // - Second consecutive press (within 1 second): go to previous song
         // - If within first 10 seconds: go to previous song
-        usePlayerStore.getState().playPrevious();
+        void usePlayerStore.getState().playPrevious().catch(console.warn);
     });
 
     TrackPlayer.addEventListener(Event.RemoteSeek, (event) => {
-        TrackPlayer.seekTo(event.position);
+        const store = usePlayerStore.getState();
+        const seek = store.player.radioPrivate ? store.seekTo(event.position * 1000) : TrackPlayer.seekTo(event.position);
+        void seek.catch(console.warn);
     });
 
     // ── Sleep timer: check expiry on every progress tick (~1 s) ──

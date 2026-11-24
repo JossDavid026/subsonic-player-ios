@@ -10,6 +10,8 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
+import { useLibrarySelection } from '../hooks/usePersonalLibrary';
 import { usePlayerStore, useThemeStore, useModalStore, useLibraryStore, useConfigStore, useDialogStore } from '../store';
 import { AlbumArt, AlbumCard, AlbumCardSkeleton, SkeletonBlock } from '../components';
 import type { Album, Artist, Song } from '../types';
@@ -32,6 +34,8 @@ export const ArtistDetailScreen: React.FC<ArtistDetailScreenProps> = ({ navigati
   const [albums, setAlbums] = useState<Album[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showOptionsMenu, setShowOptionsMenu] = useState(false);
+  const focused = useIsFocused();
+  const selection = useLibrarySelection('artists', focused ? artist?.id : null);
   const [isLoadingAllSongs, setIsLoadingAllSongs] = useState(false);
 
   const { playSong, addToQueue } = usePlayerStore();
@@ -45,9 +49,6 @@ export const ArtistDetailScreen: React.FC<ArtistDetailScreenProps> = ({ navigati
   const cardSize = getSize(160, 200);
 
   const showMessage = useDialogStore((s) => s.showMessage);
-
-  // Favoritos en la nube desactivados
-  const showCloudFollow = false;
 
   useEffect(() => {
     loadArtistDetails();
@@ -211,6 +212,12 @@ export const ArtistDetailScreen: React.FC<ArtistDetailScreenProps> = ({ navigati
 
             {showOptionsMenu && (
               <View style={[styles.optionsMenu, { backgroundColor: currentTheme.colors.surface }]}>
+                  {selection.available && (
+                    <TouchableOpacity style={styles.menuItem} accessibilityRole="button" disabled={selection.pending} onPress={selection.run}>
+                      <Ionicons name={selection.saved ? 'checkmark-circle-outline' : 'add-circle-outline'} size={20} color={currentTheme.colors.text} />
+                      <Text style={[styles.menuItemText, { color: currentTheme.colors.text }]}>{selection.label}</Text>
+                    </TouchableOpacity>
+                  )}
                 <TouchableOpacity style={styles.menuItem} onPress={handleAddArtistToQueue}>
                   <Ionicons name="list" size={20} color={currentTheme.colors.text} />
                   <Text style={[styles.menuItemText, { color: currentTheme.colors.text }]}>Añadir a la cola</Text>

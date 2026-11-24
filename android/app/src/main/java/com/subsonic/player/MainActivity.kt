@@ -7,7 +7,13 @@ import android.view.WindowManager
 import android.content.pm.PackageManager
 import android.app.UiModeManager
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.res.Configuration
+import androidx.core.content.ContextCompat
+import com.subsonic.player.alarm.AlarmEvents
+import com.subsonic.player.alarm.AlarmRepository
+import com.subsonic.player.stems.PreparationService
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -17,6 +23,20 @@ import com.facebook.react.defaults.DefaultReactActivityDelegate
 import expo.modules.ReactActivityDelegateWrapper
 
 class MainActivity : ReactActivity() {
+  private var alarmOverlayEnabled = false
+  private var tvPlaybackActive = false
+
+  private val alarmStateReceiver = object : BroadcastReceiver() {
+      override fun onReceive(context: Context, intent: Intent) {
+          if (intent.getBooleanExtra("CLEAR_OVERLAY", false)) disableLockScreenOverlay()
+          else syncAlarmOverlay()
+      }
+  }
+
+  private fun syncAlarmOverlay() {
+      if (AlarmRepository(this).active() != null) enableLockScreenOverlay()
+      else disableLockScreenOverlay()
+  }
   private fun isTvDevice(): Boolean {
     val pm = packageManager
     if (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return true
@@ -31,7 +51,7 @@ class MainActivity : ReactActivity() {
     setTheme(R.style.AppTheme);
 
     // If launched by our alarm, show over lockscreen without dismissing it
-    if (intent?.getBooleanExtra("ALARM_TRIGGERED", false) == true) {
+    if (AlarmRepository(this).active() != null) {
         enableLockScreenOverlay()
     } else {
         // Not an alarm — ensure lock screen flags are cleared (cleanup from previous alarm)
@@ -39,14 +59,51 @@ class MainActivity : ReactActivity() {
     }
 
     super.onCreate(null)
+    ContextCompat.registerReceiver(this, alarmStateReceiver, IntentFilter(AlarmEvents.ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    if (intent.getBooleanExtra("ALARM_TRIGGERED", false) == true) {
-        enableLockScreenOverlay()
-    }
+    syncAlarmOverlay()
+    AlarmRepository(this).active()?.let { AlarmEvents.publish(this, it.getString("sessionId"), "opened") }
+  }
+
+  override fun onStart() {
+      super.onStart()
+      PreparationService.activityVisible = true
+  }
+
+  override fun onStop() {
+      PreparationService.activityVisible = false
+      super.onStop()
+  }
+
+  override fun onResume() {
+      super.onResume()
+      PreparationService.resume(this)
+      syncAlarmOverlay()
+  }
+
+  override fun onDestroy() {
+      unregisterReceiver(alarmStateReceiver)
+      tvPlaybackActive = false
+      disableLockScreenOverlay()
+      super.onDestroy()
+  }
+
+  fun setTvPlaybackActive(playing: Boolean) {
+      if (isDestroyed || tvPlaybackActive == playing) return
+      tvPlaybackActive = playing
+      updateKeepScreenOn()
+  }
+
+  private fun updateKeepScreenOn() {
+      if (alarmOverlayEnabled || tvPlaybackActive) {
+          window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      } else {
+          window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      }
   }
 
   /**
@@ -65,7 +122,8 @@ class MainActivity : ReactActivity() {
               WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
           )
       }
-      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      alarmOverlayEnabled = true
+      updateKeepScreenOn()
   }
 
   /**
@@ -83,7 +141,8 @@ class MainActivity : ReactActivity() {
               WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
           )
       }
-      window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      alarmOverlayEnabled = false
+      updateKeepScreenOn()
   }
 
   /**

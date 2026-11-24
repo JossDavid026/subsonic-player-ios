@@ -4,6 +4,23 @@ apply plugin: "com.facebook.react"
 
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 
+// La ruta es configuración de la máquina; las credenciales nunca entran al repo.
+def releaseKeystorePath = findProperty('releaseKeystoreProperties') ?: System.getenv('DVGUZMAN_KEYSTORE_PROPERTIES')
+def releaseKeystore = null
+def releaseStoreFile = null
+if (releaseKeystorePath) {
+    def propertiesFile = file(releaseKeystorePath)
+    if (!propertiesFile.isFile()) throw new GradleException('No existe el archivo de propiedades de firma solicitado.')
+    releaseKeystore = new Properties()
+    propertiesFile.withInputStream { releaseKeystore.load(it) }
+    ['storeFile', 'storePassword', 'keyAlias'].each { key ->
+        if (!releaseKeystore.getProperty(key)) throw new GradleException("Falta ${key} en la configuración de firma.")
+    }
+    releaseStoreFile = new File(releaseKeystore.getProperty('storeFile'))
+    if (!releaseStoreFile.isAbsolute()) releaseStoreFile = new File(propertiesFile.parentFile, releaseStoreFile.path)
+    if (!releaseStoreFile.isFile()) throw new GradleException('No existe el keystore de firma solicitado.')
+}
+
 /**
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
@@ -88,14 +105,40 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace 'com.subsonic.player'
+    if (!project.hasProperty('tvRelease')) {
+        sourceSets.main.java.srcDir('src/mobile/java')
+    }
     defaultConfig {
         applicationId 'com.subsonic.player'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 15
-        versionName "1.6.5"
+        def tvRelease = project.hasProperty('tvRelease')
+        versionCode tvRelease ? 33 : 35
+        versionName tvRelease ? "1.9.1.1" : "1.9.0"
+        testInstrumentationRunner(project.hasProperty('verifyAutoMix')
+            ? "com.subsonic.player.automix.AutoMixInstrumentation"
+            : "com.subsonic.player.widget.WidgetRenderInstrumentation")
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
+    }
+    /**
+     * APK por arquitectura, sólo bajo demanda: `./gradlew assembleRelease -PapkPorAbi`.
+     *
+     * El APK universal ronda los 100 MB porque lleva las cuatro ABIs, y las dos de
+     * x86 sólo sirven para emuladores. Con el corte, el de `arm64-v8a` —cualquier
+     * teléfono desde 2015— baja a un tercio y cabe donde el universal no cabe
+     * (Telegram no deja a los bots pasar de 50 MB).
+     *
+     * Va detrás de una propiedad y no activado siempre porque cambia el nombre y
+     * el número de los artefactos, y hay que elegir el correcto al instalar.
+     */
+    splits {
+        abi {
+            enable project.hasProperty('apkPorAbi')
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a'
+            universalApk false
+        }
     }
     signingConfigs {
         debug {
@@ -104,15 +147,21 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (releaseKeystore != null) {
+            release {
+                storeFile releaseStoreFile
+                storePassword releaseKeystore.getProperty('storePassword')
+                keyAlias releaseKeystore.getProperty('keyAlias')
+                keyPassword releaseKeystore.getProperty('keyPassword', releaseKeystore.getProperty('storePassword'))
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig releaseKeystore != null ? signingConfigs.release : signingConfigs.debug
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds
@@ -153,6 +202,8 @@ android {
 }
 
 dependencies {
+    // RNTP supplies ExoPlayer at runtime. The transport regression uses its sink interface.
+    androidTestCompileOnly("com.google.android.exoplayer:exoplayer-core:2.19.0")
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
@@ -192,3 +243,5 @@ tasks.configureEach { task ->
           .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
     }
 }
+
+apply from: rootProject.file('../rust/android/automix.gradle')

@@ -1,3 +1,4 @@
+import { useFocusEffect } from '@react-navigation/native';
 import { AuthScreen } from './AuthScreen';
 import { useAuthStore } from '../store/authStore';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -13,11 +14,12 @@ import {
   KeyboardAvoidingView,
   Platform,
   RefreshControl,
+  ScrollView,
   Keyboard,
   BackHandler,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as DocumentPicker from 'expo-document-picker';
+import { CsvPlaylistImport } from '../components/CsvPlaylistImport';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThemeStore, useDialogStore, useDeemixStore } from '../store';
 import {
@@ -51,14 +53,14 @@ function formatDuration(seconds: number): string {
 }
 
 function describeAccessDenial(reason: string | null | undefined): string {
-  if (reason === 'not_admin') return 'Esta sección es sólo para administradores de Navidrome.';
+  if (reason === 'not_admin') return 'Las descargas requieren permiso de Navidrome.';
   if (reason === 'navidrome_credentials_missing') {
     return 'Guarda primero tus credenciales de Navidrome en Configuración del servidor.';
   }
   if (reason?.startsWith('navidrome_unreachable')) {
     return 'No se pudo verificar tu cuenta contra Navidrome. Revisa la conexión con el servidor.';
   }
-  return 'No tienes acceso a esta sección.';
+  return 'Tu cuenta no tiene permiso de descarga.';
 }
 
 export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
@@ -72,15 +74,7 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
   const {
     status,
     isCheckingStatus,
-    imports,
-    isImporting,
-    unresolvedRows,
-    unresolvedForImport,
-    importCsv,
-    makePlaylist,
     loadImports,
-    loadUnresolved,
-    clearUnresolved,
     statusError,
     searchTerm,
     searchType,
@@ -109,6 +103,7 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
     setBitrate,
     checkStatus,
     saveArl,
+    removeArl,
     setSearchType,
     search,
     enqueue,
@@ -122,22 +117,20 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
   const [query, setQuery] = useState(searchTerm);
   const [arlInput, setArlInput] = useState('');
   const [savingArl, setSavingArl] = useState(false);
+  const [editingArl, setEditingArl] = useState(false);
+  const [removingArl, setRemovingArl] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [csvBusy, setCsvBusy] = useState(false);
 
   useEffect(() => {
     loadPrefs().then(() => checkStatus());
   }, [loadPrefs, checkStatus]);
 
-  useEffect(() => {
-    if (!status?.allowed) return;
+  useFocusEffect(useCallback(() => {
+    if (!authToken) return;
+    loadImports();
     startPolling();
     return () => stopPolling();
-  }, [status?.allowed, startPolling, stopPolling]);
-
-  useEffect(() => {
-    if (status?.allowed) loadImports();
-  }, [status?.allowed, loadImports]);
+  }, [authToken, loadImports, startPolling, stopPolling]));
 
   // El botón físico de Android debe subir un nivel del catálogo antes de
   // abandonar la pantalla; si no, salir de un álbum cierra toda la sección.
@@ -163,9 +156,9 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
-    await Promise.all([checkStatus(), loadJobs()]);
+    await Promise.all([checkStatus(), loadJobs(), loadImports()]);
     setRefreshing(false);
-  }, [checkStatus, loadJobs]);
+  }, [checkStatus, loadJobs, loadImports]);
 
   const handleSaveArl = useCallback(async () => {
     const value = arlInput.trim();
@@ -179,11 +172,35 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
         return;
       }
       setArlInput('');
+      setEditingArl(false);
       showMessage('ARL guardado', outcome.deezerUser ? `Sesión de Deezer: ${outcome.deezerUser}` : undefined);
     } finally {
       setSavingArl(false);
     }
   }, [arlInput, saveArl, showMessage]);
+
+  const handleRemoveArl = useCallback(() => {
+    showConfirm({
+      title: 'Quitar el ARL',
+      message: 'Se borra del servidor y las descargas dejan de funcionar hasta que guardes otro.',
+      actions: [
+        { label: 'Cancelar', variant: 'cancel' },
+        {
+          label: 'Quitar',
+          variant: 'danger',
+          onPress: async () => {
+            setRemovingArl(true);
+            try {
+              const outcome = await removeArl();
+              if (!outcome.ok) showMessage('No se pudo quitar', outcome.error);
+            } finally {
+              setRemovingArl(false);
+            }
+          },
+        },
+      ],
+    });
+  }, [removeArl, showConfirm, showMessage]);
 
   const handleDownloadLink = useCallback(async (link: string, title: string, artist: string) => {
     const outcome = await enqueueLink({ link, title, artist });
@@ -195,63 +212,9 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
     if (!outcome.ok) showMessage('No se pudo encolar', outcome.error);
   }, [enqueue, showMessage]);
 
-  /** Lee el CSV elegido. En web el picker entrega un File; en nativo hay que leer la URI. */
-  const pickCsvText = useCallback(async (): Promise<{ name: string; csv: string } | null> => {
-    const picked = await DocumentPicker.getDocumentAsync({
-      type: ['text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel', 'text/plain', '*/*'],
-      copyToCacheDirectory: true,
-    });
-    if (picked.canceled || !picked.assets?.length) return null;
-    const asset = picked.assets[0];
-    try {
-      const csv = asset.file ? await asset.file.text() : await (await fetch(asset.uri)).text();
-      return { name: (asset.name || 'Importación').replace(/\.csv$/i, ''), csv };
-    } catch {
-      showMessage('No se pudo leer el archivo', 'Vuelve a intentarlo o prueba con otro CSV.');
-      return null;
-    }
-  }, [showMessage]);
-
-  const handleImportCsv = useCallback(async () => {
-    setCsvBusy(true);
-    try {
-      const picked = await pickCsvText();
-      if (!picked) return;
-      const outcome = await importCsv(picked.name, picked.csv);
-      if (!outcome.ok) {
-        showMessage('No se pudo importar', outcome.error);
-        return;
-      }
-      showMessage(
-        'Importación en marcha',
-        outcome.discarded
-          ? `Se descartaron ${outcome.discarded} filas sin datos utilizables. El resto se está resolviendo contra Deezer.`
-          : 'Resolviendo cada canción contra Deezer. Puedes salir de esta pantalla.'
-      );
-    } finally {
-      setCsvBusy(false);
-    }
-  }, [pickCsvText, importCsv, showMessage]);
-
-  const handleMakePlaylist = useCallback(async () => {
-    setCsvBusy(true);
-    try {
-      const picked = await pickCsvText();
-      if (!picked) return;
-      const outcome = await makePlaylist(picked.name, picked.csv);
-      if (!outcome.ok) {
-        showMessage('No se pudo crear', outcome.error);
-        return;
-      }
-      showMessage(
-        `Playlist "${picked.name}" creada`,
-        `${outcome.added} de ${outcome.total} canciones.` +
-          (outcome.missing ? ` ${outcome.missing} no están en la biblioteca todavía.` : '')
-      );
-    } finally {
-      setCsvBusy(false);
-    }
-  }, [pickCsvText, makePlaylist, showMessage]);
+  const openImportedPlaylist = useCallback((playlistId: string, playlistName: string) => {
+    navigation?.navigate('PlaylistDetail', { playlistId, playlistName });
+  }, [navigation]);
 
   const handleCancel = useCallback((job: DeemixJob) => {
     showConfirm({
@@ -317,21 +280,23 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
         {header}
-        <View style={[styles.centered, styles.deniedBody]}>
-          <Ionicons name="lock-closed-outline" size={48} color={colors.textSecondary} />
+        <ScrollView contentContainerStyle={styles.deniedBody}>
           <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
             {describeAccessDenial(status.reason || statusError)}
           </Text>
-        </View>
+          <CsvPlaylistImport onOpenPlaylist={openImportedPlaylist} />
+        </ScrollView>
       </View>
     );
   }
 
   const listHeader = (
     <View>
-      {!status?.hasArl && (
+      {!status?.hasArl || editingArl ? (
         <View style={[styles.card, { backgroundColor: colors.surface }]}>
-          <Text style={[styles.cardTitle, { color: colors.text }]}>Conecta tu cuenta de Deezer</Text>
+          <Text style={[styles.cardTitle, { color: colors.text }]}>
+            {status?.hasArl ? 'Cambiar el ARL de Deezer' : 'Conecta tu cuenta de Deezer'}
+          </Text>
           <Text style={[styles.cardHint, { color: colors.textSecondary }]}>
             Pega el valor de la cookie <Text style={styles.bold}>arl</Text> de deezer.com. Se guarda cifrado en
             el servidor y nunca vuelve al teléfono.
@@ -346,15 +311,61 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
             autoCorrect={false}
             secureTextEntry
           />
-          <TouchableOpacity
-            style={[styles.primaryButton, { backgroundColor: colors.primary }, (!arlInput.trim() || savingArl) && styles.disabled]}
-            onPress={handleSaveArl}
-            disabled={!arlInput.trim() || savingArl}
-          >
-            {savingArl
-              ? <ActivityIndicator size="small" color="#fff" />
-              : <Text style={styles.primaryButtonText}>Guardar ARL</Text>}
-          </TouchableOpacity>
+          <View style={styles.buttonRow}>
+            <TouchableOpacity
+              style={[styles.primaryButton, styles.rowButton, { backgroundColor: colors.primary }, (!arlInput.trim() || savingArl) && styles.disabled]}
+              onPress={handleSaveArl}
+              disabled={!arlInput.trim() || savingArl}
+            >
+              {savingArl
+                ? <ActivityIndicator size="small" color="#fff" />
+                : <Text style={styles.primaryButtonText}>Guardar ARL</Text>}
+            </TouchableOpacity>
+            {status?.hasArl && (
+              <TouchableOpacity
+                style={[styles.primaryButton, styles.rowButton, styles.outlineButton, { borderColor: colors.primary }]}
+                onPress={() => {
+                  setArlInput('');
+                  setEditingArl(false);
+                }}
+              >
+                <Text style={[styles.primaryButtonText, { color: colors.primary }]}>Cancelar</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      ) : (
+        // El ARL caduca sin que el estado deje de decir que existe, así que la
+        // tarjeta sigue visible con un ARL guardado: si no, la única salida a
+        // «deemix no tiene sesión de Deezer» era reinstalar o entrar por la web.
+        <View style={[styles.card, { backgroundColor: colors.surface }]}>
+          <Text style={[styles.cardTitle, { color: colors.text }]}>Cuenta de Deezer</Text>
+          <Text style={[styles.cardHint, { color: colors.textSecondary }]}>
+            {status?.arlSource === 'shared'
+              ? 'Estás usando el ARL compartido del servidor. '
+              : `Hay un ARL guardado${status?.deezerUser ? ` (${status.deezerUser})` : ''}. `}
+            El ARL caduca cada cierto tiempo; si las descargas fallan porque deemix no tiene sesión de
+            Deezer, pega uno nuevo.
+          </Text>
+          <View style={styles.buttonRow}>
+            <TouchableOpacity
+              style={[styles.primaryButton, styles.rowButton, { backgroundColor: colors.primary }]}
+              onPress={() => setEditingArl(true)}
+            >
+              <Text style={styles.primaryButtonText}>Cambiar ARL</Text>
+            </TouchableOpacity>
+            {status?.arlSource !== 'shared' && (
+              <TouchableOpacity
+                style={[styles.primaryButton, styles.rowButton, styles.outlineButton, { borderColor: colors.primary }, removingArl && styles.disabled]}
+                onPress={handleRemoveArl}
+                disabled={removingArl}
+              >
+                {removingArl
+                  ? <ActivityIndicator size="small" color={colors.primary} />
+                  : <Text style={[styles.primaryButtonText, { color: colors.primary }]}>Quitar</Text>}
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
       )}
 
@@ -395,75 +406,7 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
         </Text>
       )}
 
-      <View style={[styles.card, { backgroundColor: colors.surface }]}>
-        <Text style={[styles.cardTitle, { color: colors.text }]}>Playlist de Spotify (CSV)</Text>
-        <Text style={[styles.cardHint, { color: colors.textSecondary }]}>
-          Exportado con Exportify. Descargar busca cada canción en Deezer y encola lo que falte;
-          crear playlist arma la lista en Navidrome con lo que ya tienes.
-        </Text>
-        <View style={styles.csvButtons}>
-          <TouchableOpacity
-            style={[styles.primaryButton, styles.csvButton, { backgroundColor: colors.primary }, (csvBusy || isImporting) && styles.disabled]}
-            onPress={handleImportCsv}
-            disabled={csvBusy || isImporting}
-          >
-            {csvBusy || isImporting
-              ? <ActivityIndicator size="small" color="#fff" />
-              : <Text style={styles.primaryButtonText}>Descargar faltantes</Text>}
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.primaryButton, styles.csvButton, styles.csvButtonAlt, { borderColor: colors.primary }, csvBusy && styles.disabled]}
-            onPress={handleMakePlaylist}
-            disabled={csvBusy}
-          >
-            <Text style={[styles.primaryButtonText, { color: colors.primary }]}>Crear playlist</Text>
-          </TouchableOpacity>
-        </View>
-
-        {imports.map(item => {
-          const pct = item.total ? Math.round((item.processed / item.total) * 100) : 0;
-          return (
-            <View key={item.id} style={[styles.importRow, { borderTopColor: colors.background }]}>
-              <View style={styles.jobCopy}>
-                <Text style={[styles.jobTitle, { color: colors.text }]} numberOfLines={1}>{item.name}</Text>
-                <Text style={[styles.jobMeta, { color: colors.textSecondary }]}>
-                  {item.status === 'resolving'
-                    ? `Resolviendo ${item.processed} de ${item.total} (${pct}%)`
-                    : item.status === 'failed'
-                      ? `Falló: ${item.error || 'error desconocido'}`
-                      : `${item.queued} encoladas · ${item.skipped} ya las tenías · ${item.unresolved} sin encontrar`}
-                </Text>
-                {item.status === 'resolving' && (
-                  <View style={[styles.progressTrack, { backgroundColor: colors.background }]}>
-                    <View style={[styles.progressFill, { backgroundColor: colors.primary, width: `${Math.max(2, pct)}%` }]} />
-                  </View>
-                )}
-              </View>
-              {item.status === 'done' && item.unresolved > 0 && (
-                <TouchableOpacity
-                  onPress={() => (unresolvedForImport === item.id ? clearUnresolved() : loadUnresolved(item.id))}
-                  hitSlop={10}
-                >
-                  <Text style={[styles.linkText, { color: colors.primary }]}>
-                    {unresolvedForImport === item.id ? 'ocultar' : 'faltantes'}
-                  </Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          );
-        })}
-
-        {unresolvedForImport && unresolvedRows.length > 0 && (
-          <View style={[styles.unresolvedBox, { backgroundColor: colors.background }]}>
-            {unresolvedRows.map((row, i) => (
-              <Text key={i} style={[styles.unresolvedLine, { color: colors.textSecondary }]}>
-                <Text style={{ color: colors.text }}>{row.title}</Text>
-                {row.artist ? ` — ${row.artist}` : ''}{`\n   ${row.reason}`}
-              </Text>
-            ))}
-          </View>
-        )}
-      </View>
+      <CsvPlaylistImport onOpenPlaylist={openImportedPlaylist} />
 
       <View style={styles.searchRow}>
         <View style={[styles.searchBar, { backgroundColor: colors.surface }]}>
@@ -758,7 +701,7 @@ export const DeemixScreen: React.FC<DeemixScreenProps> = ({ navigation }) => {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   centered: { justifyContent: 'center', alignItems: 'center' },
-  deniedBody: { flex: 1, paddingHorizontal: 32 },
+  deniedBody: { paddingHorizontal: 20, paddingVertical: 12 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -853,12 +796,9 @@ const styles = StyleSheet.create({
   resultTitle: { fontSize: 15, fontWeight: '600' },
   resultSubtitle: { fontSize: 12, marginTop: 2 },
   downloadButton: { padding: 8 },
-  csvButtons: { flexDirection: 'row', gap: 10 },
-  csvButton: { flex: 1, paddingHorizontal: 12 },
-  csvButtonAlt: { backgroundColor: 'transparent', borderWidth: 1 },
-  importRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderTopWidth: 1, paddingTop: 10, marginTop: 12 },
-  unresolvedBox: { marginTop: 12, borderRadius: 8, padding: 12, gap: 8 },
-  unresolvedLine: { fontSize: 12, lineHeight: 17 },
+  buttonRow: { flexDirection: 'row', gap: 10 },
+  rowButton: { flex: 1, paddingHorizontal: 12 },
+  outlineButton: { backgroundColor: 'transparent', borderWidth: 1 },
   jobsSection: { marginTop: 28 },
   jobsHeader: {
     flexDirection: 'row',

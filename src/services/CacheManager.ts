@@ -1,43 +1,125 @@
 import { File, Directory, Paths } from 'expo-file-system';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accountStorage as AsyncStorage, tvAccountDirectory } from './tvAccountStorage';
 import { Song } from '../types';
 import { sanitizeExtension, sanitizePathToken } from '../utils/pathSafety';
+import { judgeTransfer, MIN_AUDIO_BYTES, startTransfer, type Transfer } from './audioDownload';
+import { cacheIndex, type CacheEntry } from './cacheIndex';
+import { downloadAudioNative } from './downloadAudioNative';
+import { parseDownloadQuality, type DownloadQuality } from './downloadQuality';
+
+/**
+ * Caché de audio y carátulas.
+ *
+ * Reglas que sostienen todo lo demás:
+ *
+ * 1. **Un archivo en `music_cache/` está completo.** Las descargas se escriben
+ *    en `music_cache/.tmp/` y solo se mueven a su nombre definitivo después de
+ *    validarlas (estado HTTP, tamaño anunciado, que no sea texto). Si la app
+ *    muere a media descarga queda un temporal, que se borra al arrancar.
+ * 2. **Una sola cola de descargas** con límite global. Lo que pide el usuario
+ *    va antes que la precarga automática y no lo cancela un salto de pista.
+ * 3. **El índice vive en memoria** (`cacheIndex`) con un único escritor.
+ * 4. **La cuota solo cuenta la caché automática.** Las descargas del usuario
+ *    están protegidas y no entran en la suma.
+ */
 
 const CACHE_DIR_NAME = 'music_cache';
-const CACHE_INDEX_KEY = '@music_cache_index_v2';
-const MAX_CACHE_SIZE_BYTES = 1 * 1024 * 1024 * 1024; // 1 GB
+const TEMP_DIR_NAME = '.tmp';
 
-// Minimum valid file size in bytes — anything smaller is considered invalid.
-// 64 KB prevents manifests/HTML error pages from being treated as songs.
-const MIN_VALID_FILE_SIZE = 64 * 1024; // 64 KB
+/** Marca de que el contenido de `music_cache/` ya pasó la verificación única. */
+const LAYOUT_KEY = '@music_cache_layout';
+const LAYOUT_VERSION = '3';
+const LEGACY_DOWNLOADS_PREFIX = '@downloaded_songs';
 
-// Maximum number of retry attempts for a download
-const MAX_DOWNLOAD_RETRIES = 2;
+export const DEFAULT_AUTO_CACHE_LIMIT_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
 
-// --- Index types ---
-interface CacheEntry {
-    songId: string;
-    extension: string; // e.g. 'mp3', 'flac', 'ogg', '' (no extension)
-    fileSize: number; // bytes
-    lastAccessed: number; // epoch ms
+/**
+ * Umbral del formato anterior, que escribía directo al destino. Solo se usa si
+ * la verificación única no pudo ejecutarse y hay que seguir fiándose del tamaño.
+ */
+const LEGACY_MIN_VALID_FILE_SIZE = 64 * 1024;
+
+// Reintentos ante cortes de red: 1 intento + 2 reintentos con espera creciente.
+const RETRY_DELAYS_MS = [1500, 5000];
+
+// Límite global de transferencias y de trabajo especulativo en espera.
+const MAX_ACTIVE_DOWNLOADS = 3;
+const MAX_ACTIVE_AUTO_DOWNLOADS = 2;
+const MAX_QUEUED_AUTO_DOWNLOADS = 6;
+
+export type DownloadPriority = 'user' | 'auto';
+
+export interface DownloadOptions {
+    /**
+     * `user`: lo pidió una persona (descarga, precarga del gusanito). No lo
+     * cancela un salto de pista. `auto`: caché especulativa del reproductor.
+     */
+    priority?: DownloadPriority;
+    quality?: DownloadQuality;
+    /** Replace one already verified cache entry without removing the original first. */
+    replacement?: {
+        uri: string;
+        publish: (temporary: string, destination: string, size: number) => Promise<void>;
+        checking?: () => void;
+    };
 }
 
-// --- Active downloads tracking for race-condition prevention ---
-const activeDownloads = new Map<string, AbortController>();
-// Track download promises so concurrent callers can await the same download
-const activeDownloadPromises = new Map<string, Promise<number>>();
+export type DownloadProgressListener = (songId: string, bytesWritten: number, bytesExpected: number) => void;
 
-// --- Protected song IDs (downloaded songs that must NEVER be evicted by LRU) ---
-const protectedSongIds = new Set<string>();
+interface DownloadJob {
+    song: Song;
+    url: string;
+    priority: DownloadPriority;
+    replacement?: DownloadOptions['replacement'];
+    quality?: DownloadQuality;
+    state: 'queued' | 'running' | 'cancelling';
+    cancelled: boolean;
+    transfer: Transfer | null;
+    wakeBackoff: (() => void) | null;
+    promise: Promise<number>;
+    resolve: (size: number) => void;
+}
 
-// Lazily resolved cache directory
+/** Trabajos en cola o en curso, por id de canción. El orden de inserción es el de llegada. */
+const jobs = new Map<string, DownloadJob>();
+const conversions = new Map<string, Promise<number>>();
+const progressListeners = new Set<DownloadProgressListener>();
+const lastDownloadErrors = new Map<string, string>();
+let tempCounter = 0;
+
+// --- Protección de descargas del usuario frente al desalojo ---
+// Se guardan los ids ya normalizados: un archivo adoptado desde el disco solo
+// conoce su nombre, no el id original.
+const protectedTokens = new Set<string>();
+let protectionLoaded = false;
+
+let autoCacheLimitBytes = DEFAULT_AUTO_CACHE_LIMIT_BYTES;
+
+// --- Estado del directorio ---
 let cacheDir: Directory | null = null;
+let tempDir: Directory | null = null;
+let initPromise: Promise<void> | null = null;
+let initSettled = false;
+/**
+ * Nombre de archivo → tamaño, de todo lo que hay en `music_cache/`. Existe
+ * solo cuando el contenido está verificado; entonces saber si una canción está
+ * en local es una consulta en memoria, sin tocar el disco.
+ */
+let knownFiles: Map<string, number> | null = null;
+let legacyFilesRemoved = 0;
 
 function getCacheDir(): Directory {
     if (!cacheDir) {
-        cacheDir = new Directory(Paths.document, CACHE_DIR_NAME);
+        cacheDir = new Directory(Paths.document, tvAccountDirectory(CACHE_DIR_NAME));
     }
     return cacheDir;
+}
+
+function getTempDir(): Directory {
+    if (!tempDir) {
+        tempDir = new Directory(getCacheDir(), TEMP_DIR_NAME);
+    }
+    return tempDir;
 }
 
 /**
@@ -79,15 +161,18 @@ function buildExtensionList(knownSuffix?: string): string[] {
     return [knownSuffix, ...COMMON_EXTENSIONS.filter(e => e !== knownSuffix)];
 }
 
-/**
- * Validate that a file exists and has a valid size (not empty / corrupt).
- */
-function isFileValid(file: File): boolean {
-    try {
-        return file.exists && file.size >= MIN_VALID_FILE_SIZE;
-    } catch {
-        return false;
-    }
+function baseName(uri: string): string {
+    const trimmed = String(uri || '').replace(/\/+$/, '');
+    return trimmed.slice(trimmed.lastIndexOf('/') + 1);
+}
+
+function splitFileName(name: string): { token: string; extension: string } {
+    const dot = name.lastIndexOf('.');
+    return dot > 0 ? { token: name.slice(0, dot), extension: name.slice(dot + 1) } : { token: name, extension: '' };
+}
+
+function yieldToEventLoop(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 function formatSizeForLog(bytes: number): string {
@@ -97,24 +182,427 @@ function formatSizeForLog(bytes: number): string {
     return `${(kb / 1024).toFixed(2)} MB`;
 }
 
-function looksLikeNonAudioSmallPayload(file: File): boolean {
+function safeDelete(file: File): boolean {
     try {
-        if (!file.exists || file.size > 8192) return false;
-        const payload = (file.textSync() || '').toLowerCase();
-        if (!payload) return false;
-        return (
-            payload.includes('#extm3u') ||
-            payload.includes('<mpd') ||
-            payload.includes('accessdenied') ||
-            payload.includes('forbidden') ||
-            payload.includes('unauthorized') ||
-            payload.includes('signaturedoesnotmatch') ||
-            payload.includes('<html') ||
-            payload.includes('"error"')
-        );
+        if (file.exists) file.delete();
+        return true;
+    } catch (error) {
+        console.warn('[Cache] No se pudo borrar', file.uri, error);
+        return false;
+    }
+}
+
+/** Comprobación del formato anterior: existe y pesa lo bastante. */
+function isLegacyFileValid(file: File): boolean {
+    try {
+        return file.exists && file.size >= LEGACY_MIN_VALID_FILE_SIZE;
     } catch {
         return false;
     }
+}
+
+interface LocalFile {
+    name: string;
+    uri: string;
+    size: number;
+}
+
+/**
+ * Busca la copia local de una canción. Con el contenido verificado es una
+ * consulta en memoria; si no, cae a la comprobación en disco de siempre.
+ */
+function findLocalFile(songId: string, suffix?: string): LocalFile | null {
+    if (!initSettled) return null;
+    for (const ext of buildExtensionList(suffix)) {
+        const name = getFileName(songId, ext);
+        if (knownFiles) {
+            const size = knownFiles.get(name);
+            if (size !== undefined) return { name, size, uri: new File(getCacheDir(), name).uri };
+            continue;
+        }
+        const file = new File(getCacheDir(), name);
+        if (isLegacyFileValid(file)) return { name, size: file.size, uri: file.uri };
+    }
+    return null;
+}
+
+function forgetFile(name: string) {
+    knownFiles?.delete(name);
+}
+
+function isProtected(songId: string): boolean {
+    return protectedTokens.has(sanitizePathToken(songId));
+}
+
+function readHead(file: File, length: number = 64): Uint8Array {
+    try {
+        const handle = file.open();
+        try {
+            return handle.readBytes(length);
+        } finally {
+            handle.close();
+        }
+    } catch {
+        return new Uint8Array(0);
+    }
+}
+
+// ---- Arranque: temporales, verificación única y reconciliación ----
+
+function ensureDirectory(dir: Directory) {
+    if (!dir.exists) dir.create({ intermediates: true });
+}
+
+function resetTempDir() {
+    const dir = getTempDir();
+    // Nada puede estar descargando todavía: cualquier temporal es de un proceso
+    // anterior que murió a medias.
+    if (dir.exists) {
+        try { dir.delete(); } catch (error) { console.warn('[Cache] No se pudo limpiar temporales:', error); }
+    }
+    ensureDirectory(dir);
+}
+
+function listAudioFiles(): File[] {
+    const result: File[] = [];
+    for (const item of getCacheDir().list()) {
+        if (!(item instanceof File)) continue;
+        if (baseName(item.uri).startsWith('.')) continue;
+        result.push(item);
+    }
+    return result;
+}
+
+/**
+ * Tamaños que las versiones anteriores dejaron registrados para cada archivo:
+ * el índice de caché y los registros de descargas de todas las cuentas. Un
+ * archivo cuyo tamaño coincide con uno registrado se descargó entero.
+ *
+ * Devuelve `null` si alguna fuente no se puede leer: sin esa información no se
+ * borra nada.
+ */
+async function collectLegacyTrustedSizes(): Promise<Map<string, { songId: string; extension: string; sizes: Set<number> }> | null> {
+    if (cacheIndex.wasUnreadable()) return null;
+    const trusted = new Map<string, { songId: string; extension: string; sizes: Set<number> }>();
+    const add = (songId: string, extension: string, size: number) => {
+        if (!songId || !(size > 0)) return;
+        const name = getFileName(songId, extension);
+        const current = trusted.get(name) || { songId, extension: sanitizeExtension(extension), sizes: new Set<number>() };
+        current.sizes.add(size);
+        trusted.set(name, current);
+    };
+
+    for (const entry of await cacheIndex.all()) add(entry.songId, entry.extension, entry.fileSize);
+
+    try {
+        const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(LEGACY_DOWNLOADS_PREFIX));
+        for (const key of keys) {
+            const raw = await AsyncStorage.getItem(key);
+            if (!raw) continue;
+            const records = JSON.parse(raw) as Record<string, { song?: Song; fileSize?: number }>;
+            for (const [songId, record] of Object.entries(records)) {
+                add(songId, record?.song?.suffix || '', Number(record?.fileSize) || 0);
+            }
+        }
+    } catch (error) {
+        console.warn('[Cache] No se pudieron leer los registros de descargas anteriores:', error);
+        return null;
+    }
+    return trusted;
+}
+
+/**
+ * Verificación única del contenido heredado.
+ *
+ * Las versiones anteriores escribían directo al nombre definitivo, así que un
+ * archivo podía ser una descarga cortada. Se conserva lo que coincide con un
+ * tamaño registrado al terminar su descarga y se borra el resto, que es caché
+ * que se puede volver a bajar. Devuelve `false` si no pudo decidir.
+ */
+async function verifyLegacyLayout(files: File[]): Promise<boolean> {
+    let marker: string | null;
+    try {
+        marker = await AsyncStorage.getItem(LAYOUT_KEY);
+    } catch {
+        return false;
+    }
+    if (marker === LAYOUT_VERSION) return true;
+
+    const trusted = await collectLegacyTrustedSizes();
+    if (!trusted) return false;
+
+    let removed = 0;
+    for (let i = 0; i < files.length; i++) {
+        if (i > 0 && i % 200 === 0) await yieldToEventLoop();
+        const file = files[i];
+        const name = baseName(file.uri);
+        const known = trusted.get(name);
+        let size = 0;
+        try { size = file.size; } catch { size = 0; }
+
+        if (known && known.sizes.has(size)) {
+            if (!(await cacheIndex.get(known.songId))) {
+                await cacheIndex.put({ songId: known.songId, extension: known.extension, fileSize: size, lastAccessed: Date.now() });
+            }
+            continue;
+        }
+
+        if (safeDelete(file)) {
+            removed++;
+            if (known) await cacheIndex.remove(known.songId);
+        }
+    }
+
+    legacyFilesRemoved = removed;
+    if (removed > 0) console.warn(`[Cache] Verificación: ${removed} archivo(s) sin confirmar eliminados`);
+    await cacheIndex.flush();
+    await AsyncStorage.setItem(LAYOUT_KEY, LAYOUT_VERSION);
+    return true;
+}
+
+/**
+ * Deja el índice y el mapa en memoria de acuerdo con el disco: quita entradas
+ * cuyo archivo ya no está y adopta archivos completos que no se llegaron a
+ * anotar (por ejemplo, si la app murió justo después de publicarlos).
+ */
+async function rebuildKnownFiles(): Promise<void> {
+    const files = listAudioFiles();
+    const onDisk = new Map<string, File>();
+    for (const file of files) onDisk.set(baseName(file.uri), file);
+
+    const known = new Map<string, number>();
+    const stale: string[] = [];
+    for (const entry of await cacheIndex.all()) {
+        const name = getFileName(entry.songId, entry.extension);
+        const file = onDisk.get(name);
+        if (file) {
+            const size = file.size;
+            known.set(name, size);
+            if (size !== entry.fileSize) await cacheIndex.put({ ...entry, fileSize: size });
+        } else stale.push(entry.songId);
+    }
+    await cacheIndex.removeMany(stale);
+
+    let adopted = 0;
+    for (const [name, file] of onDisk) {
+        if (known.has(name)) continue;
+        if (adopted > 0 && adopted % 100 === 0) await yieldToEventLoop();
+        let size = 0;
+        try { size = file.size; } catch { size = 0; }
+        if (size < MIN_AUDIO_BYTES) {
+            safeDelete(file);
+            continue;
+        }
+        const { token, extension } = splitFileName(name);
+        await cacheIndex.put({ songId: token, extension, fileSize: size, lastAccessed: Date.now() });
+        known.set(name, size);
+        adopted++;
+    }
+
+    knownFiles = known;
+    if (stale.length > 0 || adopted > 0) {
+        console.log(`[Cache] Reconciliación: ${stale.length} entrada(s) sin archivo, ${adopted} archivo(s) adoptados`);
+    }
+}
+
+async function runInit(): Promise<void> {
+    try {
+        ensureDirectory(getCacheDir());
+        ensureDirectory(getCoverArtDir());
+        ensureDirectory(getPlaylistCoverDir());
+        resetTempDir();
+        await cacheIndex.load();
+
+        const verified = await verifyLegacyLayout(listAudioFiles());
+        if (verified) {
+            await rebuildKnownFiles();
+        } else {
+            // Sin verificación se mantiene el comportamiento anterior (comprobar
+            // en disco, fiarse del tamaño) y se reintenta en el próximo arranque.
+            knownFiles = null;
+            console.warn('[Cache] No se pudo verificar el contenido heredado; se reintentará');
+        }
+        console.log('[Cache] Initialized at:', getCacheDir().uri);
+    } catch (error) {
+        knownFiles = null;
+        console.error('[Cache] Init failed:', error);
+    } finally {
+        initSettled = true;
+    }
+}
+
+// ---- Cola de descargas ----
+
+function countJobs(predicate: (job: DownloadJob) => boolean): number {
+    let count = 0;
+    for (const job of jobs.values()) if (predicate(job)) count++;
+    return count;
+}
+
+function pumpDownloads() {
+    while (true) {
+        const active = countJobs((job) => job.state !== 'queued');
+        if (active >= MAX_ACTIVE_DOWNLOADS) return;
+        const activeAuto = countJobs((job) => job.state !== 'queued' && job.priority === 'auto');
+
+        let next: DownloadJob | null = null;
+        for (const job of jobs.values()) {
+            if (job.state !== 'queued') continue;
+            if (job.priority === 'user') { next = job; break; }
+            if (!next && activeAuto < MAX_ACTIVE_AUTO_DOWNLOADS) next = job;
+        }
+        if (!next) return;
+        void runJob(next);
+    }
+}
+
+async function runJob(job: DownloadJob): Promise<void> {
+    job.state = 'running';
+    let size = 0;
+    try {
+        size = await executeDownload(job);
+    } catch (error) {
+        console.error('[Cache Error] Download failed:', error);
+        size = 0;
+    } finally {
+        // El trabajo sigue registrado hasta aquí: mientras la transferencia
+        // nativa no termina de verdad, nadie puede arrancar otra para la misma
+        // canción ni darla por cancelada.
+        if (jobs.get(job.song.id) === job) jobs.delete(job.song.id);
+        job.resolve(size);
+        pumpDownloads();
+    }
+}
+
+/** Espera cancelable entre reintentos. */
+function backoff(job: DownloadJob, delayMs: number): Promise<void> {
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+            job.wakeBackoff = null;
+            resolve();
+        }, delayMs);
+        job.wakeBackoff = () => {
+            clearTimeout(timer);
+            job.wakeBackoff = null;
+            resolve();
+        };
+    });
+}
+
+async function executeDownload(job: DownloadJob): Promise<number> {
+    const { song, url, replacement, quality } = job;
+    await CacheManager.init();
+    if (job.cancelled) return 0;
+
+    const existing = findLocalFile(song.id, song.suffix);
+    if (replacement && existing?.uri !== replacement.uri) return 0;
+    const extension = existing ? splitFileName(existing.name).extension : getExtension(song);
+    const fileName = existing?.name ?? getFileName(song.id, extension);
+
+    // Puede haberse cacheado entre la petición y el arranque del trabajo.
+    if (existing && !replacement && !quality) {
+        CacheManager._touchEntry(song.id).catch(() => { });
+        return existing.size;
+    }
+
+    lastDownloadErrors.delete(song.id);
+    const destination = new File(getCacheDir(), fileName);
+    ensureDirectory(getTempDir());
+
+    for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+        if (attempt > 0) {
+            console.log(`[Cache] Retry attempt ${attempt}/${RETRY_DELAYS_MS.length} for: ${song.title}`);
+            await backoff(job, RETRY_DELAYS_MS[attempt - 1]);
+        }
+        if (job.cancelled) return 0;
+
+        // Nombre único por intento: un temporal anterior nunca se confunde con este.
+        const temp = new File(getTempDir(), `${fileName}.${Date.now().toString(36)}${(tempCounter++).toString(36)}.part`);
+        safeDelete(temp);
+
+        let outcome;
+        try {
+            job.transfer = startTransfer(url, temp.uri, ({ bytesWritten, bytesExpected }) => {
+                for (const listener of progressListeners) {
+                    try { listener(song.id, bytesWritten, bytesExpected); } catch { }
+                }
+            });
+            outcome = await job.transfer.outcome;
+        } catch (error: any) {
+            job.transfer = null;
+            safeDelete(temp);
+            lastDownloadErrors.set(song.id, 'Se cortó la conexión durante la descarga.');
+            console.error(`[Cache Error] Download attempt ${attempt + 1} failed for ${song.title}:`, error);
+            continue;
+        }
+        job.transfer = null;
+
+        if (outcome.kind === 'cancelled' || job.cancelled) {
+            safeDelete(temp);
+            console.log(`[Cache] Download cancelled: ${song.title}`);
+            return 0;
+        }
+
+        replacement?.checking?.();
+        let fileSize = 0;
+        try { fileSize = temp.exists ? temp.size : 0; } catch { fileSize = 0; }
+        const verdict = judgeTransfer({
+            status: outcome.status,
+            headers: outcome.headers,
+            fileSize,
+            head: readHead(temp),
+        });
+        if (!verdict.ok) {
+            safeDelete(temp);
+            lastDownloadErrors.set(song.id, verdict.reason);
+            console.error(`[Cache] Descarga rechazada (${verdict.reason}): ${song.title}`);
+            if (!verdict.retryable) break;
+            continue;
+        }
+
+        let staged = temp;
+        try {
+            if (quality && quality !== 'flac') {
+                if (!downloadAudioNative) throw new Error('El codificador Opus no está disponible.');
+                staged = new File(getTempDir(), `${baseName(temp.uri)}.opus`);
+                await downloadAudioNative.transcode(temp.uri, staged.uri, quality);
+                fileSize = staged.size;
+                if (fileSize < MIN_AUDIO_BYTES) throw new Error('El codificador devolvió audio incompleto.');
+            }
+            if (job.cancelled) return 0;
+            if (replacement) {
+                await replacement.publish(staged.uri, destination.uri, fileSize);
+            } else if (quality && downloadAudioNative) {
+                await downloadAudioNative.publish(staged.uri, destination.uri, false);
+            } else {
+                if (!quality) safeDelete(destination);
+                temp.move(destination);
+            }
+        } catch (error) {
+            lastDownloadErrors.set(song.id, replacement
+                ? 'La verificación falló. Se conservó la descarga original.'
+                : 'No se pudo guardar el archivo en el teléfono.');
+            if (replacement || quality) return 0;
+            console.error(`[Cache Error] No se pudo publicar ${song.title}:`, error);
+            continue;
+        } finally {
+            if (staged !== temp) safeDelete(staged);
+            // Expo mutates temp.uri after File.move.
+            if (temp.uri !== destination.uri) safeDelete(temp);
+        }
+
+        knownFiles?.set(fileName, fileSize);
+        await CacheManager._addToIndex(song.id, extension, fileSize);
+        // El índice es contabilidad: si no se puede guardar ahora, el archivo
+        // sigue siendo válido y la reconciliación lo vuelve a anotar.
+        await cacheIndex.flush().catch(() => { });
+        console.log(`[Cache] Downloaded: ${song.title} (${formatSizeForLog(fileSize)})`);
+        await CacheManager._enforceLimit().catch(() => { });
+        return fileSize;
+    }
+
+    console.error(`[Cache] All download attempts failed for: ${song.title}`);
+    return 0;
 }
 
 // --- Cover art cache ---
@@ -122,24 +610,89 @@ const COVER_ART_DIR_NAME = 'cover_art_cache';
 let coverArtDir: Directory | null = null;
 const PLAYLIST_COVER_DIR_NAME = 'playlist_cover_cache';
 let playlistCoverDir: Directory | null = null;
-const activePlaylistCoverDownloads = new Map<string, Promise<void>>();
+const activeImageDownloads = new Map<string, Promise<void>>();
 
 function getCoverArtDir(): Directory {
     if (!coverArtDir) {
-        coverArtDir = new Directory(Paths.document, COVER_ART_DIR_NAME);
+        coverArtDir = new Directory(Paths.document, tvAccountDirectory(COVER_ART_DIR_NAME));
     }
     return coverArtDir;
 }
 
 function getPlaylistCoverDir(): Directory {
     if (!playlistCoverDir) {
-        playlistCoverDir = new Directory(Paths.document, PLAYLIST_COVER_DIR_NAME);
+        playlistCoverDir = new Directory(Paths.document, tvAccountDirectory(PLAYLIST_COVER_DIR_NAME));
     }
     return playlistCoverDir;
 }
 
 function sanitizePlaylistCoverId(playlistId: string): string {
     return sanitizePathToken(playlistId);
+}
+
+/**
+ * Descarga una imagen a un temporal y la publica al terminar, para que una
+ * carátula cortada nunca se muestre. Las peticiones repetidas comparten trabajo.
+ */
+function downloadImage(remoteUrl: string, destination: File, label: string): Promise<void> {
+    const key = destination.uri;
+    const existing = activeImageDownloads.get(key);
+    if (existing) return existing;
+
+    const task = (async () => {
+        const temp = new File(getTempDir(), `img-${Date.now().toString(36)}${(tempCounter++).toString(36)}.part`);
+        try {
+            ensureDirectory(getTempDir());
+            await File.downloadFileAsync(remoteUrl, temp, { idempotent: true });
+            if (temp.exists && temp.size > 100) {
+                safeDelete(destination);
+                temp.move(destination);
+            } else {
+                safeDelete(temp);
+            }
+        } catch (error) {
+            console.warn(`[Cache] ${label}:`, error);
+            safeDelete(temp);
+        } finally {
+            activeImageDownloads.delete(key);
+        }
+    })();
+
+    activeImageDownloads.set(key, task);
+    return task;
+}
+
+async function directorySize(dir: Directory): Promise<{ bytes: number; count: number }> {
+    let bytes = 0;
+    let count = 0;
+    try {
+        if (!dir.exists) return { bytes, count };
+        const items = dir.list();
+        for (let i = 0; i < items.length; i++) {
+            if (i > 0 && i % 200 === 0) await yieldToEventLoop();
+            const item = items[i];
+            if (!(item instanceof File)) continue;
+            try {
+                bytes += item.size;
+                count++;
+            } catch { }
+        }
+    } catch (error) {
+        console.warn('[Cache] No se pudo medir', dir.uri, error);
+    }
+    return { bytes, count };
+}
+
+export interface CacheStorageStats {
+    /** Audio protegido (descargas del usuario). */
+    downloadsBytes: number;
+    downloadsCount: number;
+    /** Audio guardado al reproducir; es lo que limita la cuota. */
+    autoCacheBytes: number;
+    autoCacheCount: number;
+    autoCacheLimitBytes: number;
+    coverArtBytes: number;
+    coverArtCount: number;
 }
 
 export const CacheManager = {
@@ -155,403 +708,302 @@ export const CacheManager = {
         if (lower.includes('format=m3u8') || lower.includes('format=mpd')) return false;
         return true;
     },
+
     /**
-     * Initialize the cache folder on the device.
-     * Must be called once at app startup before any cache operations.
+     * Prepara la caché: directorios, limpieza de temporales, verificación única
+     * del contenido heredado y reconciliación del índice con el disco.
+     * Se ejecuta una sola vez; las llamadas siguientes esperan a la primera.
      */
-    init: async () => {
-        const dir = getCacheDir();
-        if (!dir.exists) {
-            dir.create();
-        }
-        const artDir = getCoverArtDir();
-        if (!artDir.exists) {
-            artDir.create();
-        }
-        const playlistArtDir = getPlaylistCoverDir();
-        if (!playlistArtDir.exists) {
-            playlistArtDir.create();
-        }
-        console.log('[Cache] Initialized at:', dir.uri);
+    init: (): Promise<void> => {
+        if (!initPromise) initPromise = runInit();
+        return initPromise;
     },
 
     /**
      * Get the playback URI for a song.
-     * 
+     *
      * PRIORITY ORDER:
-     * 1. Local cached file (if it exists AND is valid — not 0 bytes)
+     * 1. Local cached file (complete by construction)
      * 2. Remote URL (streamed), with optional background download
-     * 
-     * If a cached file exists but is invalid (0 bytes or too small),
-     * it is deleted and a fresh download is triggered.
      */
     getPlaybackUri: async (song: Song, remoteUrl: string, startDownload: boolean = true): Promise<string> => {
-        const ext = getExtension(song);
-        const fileName = getFileName(song.id, ext);
-        const file = new File(getCacheDir(), fileName);
+        await CacheManager.init();
 
-        if (file.exists) {
-            if (isFileValid(file)) {
-                console.log(`[Cache] Serving local (${formatSizeForLog(file.size)}): ${song.title}`);
-                // Update lastAccessed in the LRU index
-                CacheManager._touchEntry(song.id).catch(() => { });
-                return file.uri;
-            } else {
-                // File exists but is corrupt/empty — delete it and re-download
-                console.warn(`[Cache] Corrupt file detected (${file.size} bytes), deleting: ${song.title}`);
-                try {
-                    file.delete();
-                } catch (e) {
-                    console.error('[Cache] Error deleting corrupt file:', e);
-                }
-                // Remove from index too
-                CacheManager._removeFromIndex(song.id).catch(() => { });
-            }
+        const local = findLocalFile(song.id, song.suffix);
+        if (local) {
+            console.log(`[Cache] Serving local (${formatSizeForLog(local.size)}): ${song.title}`);
+            CacheManager._touchEntry(song.id).catch(() => { });
+            return local.uri;
         }
 
-        let finalRemoteUrl = remoteUrl;
-
-        // File not cached or was corrupt — stream remotely
-        if (startDownload && finalRemoteUrl) {
-            // If a download is already in progress for this song, don't start another
-            if (activeDownloadPromises.has(song.id)) {
+        if (startDownload && remoteUrl) {
+            if (jobs.has(song.id)) {
                 console.log(`[Cache] Download already in progress, streaming remote: ${song.title}`);
             } else {
                 console.log(`[Cache] Streaming remote and caching: ${song.title}`);
-                CacheManager.downloadSong(song, finalRemoteUrl);
+                CacheManager.downloadSong(song, remoteUrl, { priority: 'auto' }).catch(() => { });
             }
         } else {
             console.log(`[Cache] Streaming remote without caching: ${song.title}`);
         }
-        return finalRemoteUrl;
+        return remoteUrl;
     },
 
     /**
-     * Download a song to the local cache folder using expo-file-system's
-     * native download mechanism. Runs silently in the background.
+     * Descarga una canción a la caché. Devuelve su tamaño en bytes, o 0 si falló
+     * o se canceló.
      *
-     * Race-condition safe: if a download for the same song is already in
-     * progress, the existing promise is returned instead of starting a
-     * duplicate download.
-     * 
-     * Returns the file size in bytes if successful, 0 on failure.
-     * The file size is captured at the moment of validation (before LRU
-     * eviction), so it's always accurate.
+     * Las peticiones de la misma canción comparten trabajo. La descarga entra en
+     * una cola con límite global; `priority: 'user'` (por defecto) pasa delante
+     * de la precarga automática y no se cancela con `cancelDownload(id)`.
      */
-    downloadSong: async (song: Song, remoteUrlArg: string): Promise<number> => {
-        // If a download for this song is already in progress, reuse it
-        const existingPromise = activeDownloadPromises.get(song.id);
-        if (existingPromise) {
-            console.log(`[Cache] Reusing existing download for: ${song.title}`);
-            return existingPromise;
-        }
+    downloadSong: (song: Song, remoteUrl: string, options: DownloadOptions = {}): Promise<number> => {
+        const priority: DownloadPriority = options.priority ?? 'user';
+        const conversion = conversions.get(song.id);
+        if (conversion) return conversion.catch(() => 0).then(() => CacheManager.downloadSong(song, remoteUrl, options));
 
-        let remoteUrl = remoteUrlArg;
+        const existing = jobs.get(song.id);
+        if (existing) {
+            if (existing.state === 'cancelling' || (options.replacement && !existing.replacement) || (options.quality && options.quality !== existing.quality)) {
+                // La transferencia anterior aún no terminó de cortarse: se espera
+                // a que suelte el archivo antes de empezar otra.
+                return existing.promise.then(() => CacheManager.downloadSong(song, remoteUrl, options));
+            }
+            if (priority === 'user' && existing.priority !== 'user') {
+                existing.priority = 'user';
+                pumpDownloads();
+            }
+            return existing.promise;
+        }
 
         if (!CacheManager.isOfflineDownloadSupportedUrl(remoteUrl)) {
             console.warn(`[Cache] Stream-only URL is not offline-downloadable, skipping: ${song.title}`);
-            return 0;
+            return Promise.resolve(0);
         }
 
-        const controller = new AbortController();
-        activeDownloads.set(song.id, controller);
+        if (priority === 'auto') {
+            const queuedAuto = countJobs((job) => job.state === 'queued' && job.priority === 'auto');
+            if (queuedAuto >= MAX_QUEUED_AUTO_DOWNLOADS) return Promise.resolve(0);
+        }
 
-        const ext = getExtension(song);
-        const fileName = getFileName(song.id, ext);
-        const destination = new File(getCacheDir(), fileName);
+        let resolve!: (size: number) => void;
+        const promise = new Promise<number>((res) => { resolve = res; });
+        const job: DownloadJob = {
+            song,
+            url: remoteUrl,
+            priority,
+            replacement: options.replacement,
+            quality: options.quality,
+            state: 'queued',
+            cancelled: false,
+            transfer: null,
+            wakeBackoff: null,
+            promise,
+            resolve,
+        };
+        jobs.set(song.id, job);
+        pumpDownloads();
+        return promise;
+    },
 
-        const downloadPromise = (async (): Promise<number> => {
+    convertDownload: (song: Song, quality: DownloadQuality, current: () => boolean): Promise<number> => {
+        if (jobs.has(song.id) || conversions.has(song.id)) {
+            return Promise.reject(new Error('Ya hay trabajo en curso para esta canción.'));
+        }
+        const conversion = (async () => {
+            await CacheManager.init();
+            const bridge = downloadAudioNative;
+            if (!bridge) throw new Error('La conversión local no está disponible.');
+            const source = findLocalFile(song.id, song.suffix);
+            if (!source || !current()) throw new Error('La descarga ya no está disponible.');
+            const temporary = new File(getTempDir(), `convert-${Date.now()}-${tempCounter++}.part`);
             try {
-                // Check if aborted before starting
-                if (controller.signal.aborted) return 0;
-
-                // Double-check: file might have been cached between the caller's
-                // check and the actual start of this download
-                if (destination.exists) {
-                    if (isFileValid(destination)) {
-                        console.log(`[Cache] File already exists and valid, skipping download: ${song.title}`);
-                        CacheManager._touchEntry(song.id).catch(() => { });
-                        return destination.size;
-                    } else {
-                        // Delete corrupt existing file before re-downloading
-                        console.warn(`[Cache] Existing file is corrupt (${destination.size} bytes), re-downloading: ${song.title}`);
-                        try {
-                            destination.delete();
-                        } catch (e) {
-                            console.error('[Cache] Error deleting corrupt file before re-download:', e);
-                        }
-                    }
-                }
-
-                // Download with retries
-                let validFileSize = 0;
-                for (let attempt = 0; attempt <= MAX_DOWNLOAD_RETRIES; attempt++) {
-                    if (controller.signal.aborted) return 0;
-
-                    try {
-                        if (attempt > 0) {
-                            console.log(`[Cache] Retry attempt ${attempt}/${MAX_DOWNLOAD_RETRIES} for: ${song.title}`);
-                            // Clean up failed attempt
-                            if (destination.exists) {
-                                try { destination.delete(); } catch { }
-                            }
-                        }
-
-                        await File.downloadFileAsync(remoteUrl, destination, { idempotent: true });
-
-                        // Check if aborted during download
-                        if (controller.signal.aborted) {
-                            if (destination.exists) {
-                                try { destination.delete(); } catch { }
-                            }
-                            return 0;
-                        }
-
-                        // **CRITICAL**: Validate the downloaded file
-                        if (!destination.exists) {
-                            console.error(`[Cache] Download completed but file doesn't exist: ${song.title}`);
-                            continue; // retry
-                        }
-
-                        const fileSize = destination.size;
-                        if (fileSize < MIN_VALID_FILE_SIZE) {
-                            console.error(
-                                `[Cache] Download completed but file is too small (${fileSize} bytes, min ${MIN_VALID_FILE_SIZE}): ${song.title}`
-                            );
-                            const nonRecoverable = looksLikeNonAudioSmallPayload(destination);
-                            try { destination.delete(); } catch { }
-                            if (nonRecoverable) {
-                                console.warn(`[Cache] Non-audio payload detected, skipping retries: ${song.title}`);
-                                break;
-                            }
-                            continue; // retry
-                        }
-
-                        // Download is valid! Capture the size NOW before any eviction
-                        validFileSize = fileSize;
-                        await CacheManager._addToIndex(song.id, ext, fileSize);
-                        console.log(`[Cache] Downloaded: ${song.title} (${formatSizeForLog(fileSize)})`);
-                        break;
-                    } catch (innerError: any) {
-                        if (innerError?.name === 'AbortError' || controller.signal.aborted) {
-                            console.log(`[Cache] Download cancelled: ${song.title}`);
-                            if (destination.exists) {
-                                try { destination.delete(); } catch { }
-                            }
-                            return 0;
-                        }
-                        console.error(`[Cache Error] Download attempt ${attempt + 1} failed for ${song.title}:`, innerError);
-                        // Clean up on failure
-                        if (destination.exists) {
-                            try { destination.delete(); } catch { }
-                        }
-                    }
-                }
-
-                if (validFileSize > 0) {
-                    // Enforce cache size limit after each download
-                    await CacheManager._enforceLimit();
-                } else {
-                    console.error(`[Cache] All download attempts failed for: ${song.title}`);
-                }
-
-                return validFileSize;
-            } catch (error: any) {
-                if (error?.name === 'AbortError' || controller.signal.aborted) {
-                    console.log(`[Cache] Download cancelled: ${song.title}`);
-                    if (destination.exists) {
-                        try { destination.delete(); } catch { }
-                    }
-                } else {
-                    console.error('[Cache Error] Download failed:', error);
-                    // Clean up on error
-                    if (destination.exists) {
-                        try { destination.delete(); } catch { }
-                    }
-                }
-                return 0;
+                await bridge.transcode(source.uri, temporary.uri, quality);
+                const size = temporary.size;
+                if (size < MIN_AUDIO_BYTES || !current()) throw new Error('No se pudo verificar la conversión.');
+                // Keep the path stable for tracks already in the native queue.
+                await bridge.publish(temporary.uri, source.uri, true);
+                knownFiles?.set(source.name, size);
+                await CacheManager._addToIndex(song.id, splitFileName(source.name).extension, size);
+                return size;
             } finally {
-                activeDownloads.delete(song.id);
-                activeDownloadPromises.delete(song.id);
+                safeDelete(temporary);
             }
-        })();
-
-        activeDownloadPromises.set(song.id, downloadPromise);
-        return downloadPromise;
+        })().finally(() => conversions.delete(song.id));
+        conversions.set(song.id, conversion);
+        return conversion;
     },
 
-    /**
-     * Cancel an active download for a specific song.
-     * Useful when the user skips a song before the download completes.
-     */
-    cancelDownload: (songId: string) => {
-        const controller = activeDownloads.get(songId);
-        if (controller) {
-            controller.abort();
-            activeDownloads.delete(songId);
-            activeDownloadPromises.delete(songId);
-            console.log(`[Cache] Cancelled download for: ${songId}`);
+    getEncodedAudio: (song: Song): { quality?: DownloadQuality; format?: string } => {
+        const source = findLocalFile(song.id, song.suffix);
+        if (!source) return {};
+        const bytes = readHead(new File(getCacheDir(), source.name), 512);
+        // Audio cache headers are small and only checked on migration or repair.
+        const head = Array.from(bytes, byte => String.fromCharCode(byte)).join('');
+        if (head.startsWith('fLaC')) return { format: 'flac' };
+        if (head.startsWith('OggS')) {
+            if (head.includes('OpusHead')) {
+                const quality = parseDownloadQuality(/SUBSONIC_QUALITY=(opus(?:128|192))/.exec(head)?.[1]);
+                return { format: 'opus', ...(quality ? { quality } : {}) };
+            }
+            return { format: 'ogg' };
         }
+        if (head.startsWith('ID3') || (bytes[0] === 255 && (bytes[1] & 0xe6) === 0xe2)) return { format: 'mp3' };
+        if (head.slice(4, 8) === 'ftyp') return { format: 'm4a' };
+        if (head.startsWith('RIFF') && head.slice(8, 12) === 'WAVE') return { format: 'wav' };
+        return {};
     },
 
     /**
-     * Cancel all active downloads.
+     * Cancela la descarga de una canción.
+     *
+     * Sin `force` solo cancela caché automática: saltar de pista no debe tumbar
+     * una descarga que el usuario pidió para esa misma canción.
      */
+    cancelDownload: (songId: string, options: { force?: boolean } = {}) => {
+        const job = jobs.get(songId);
+        if (!job || job.state === 'cancelling') return;
+        if (job.priority === 'user' && !options.force) return;
+
+        job.cancelled = true;
+        if (job.state === 'queued') {
+            jobs.delete(songId);
+            job.resolve(0);
+            pumpDownloads();
+        } else {
+            job.state = 'cancelling';
+            job.transfer?.cancel();
+            job.wakeBackoff?.();
+        }
+        console.log(`[Cache] Cancelled download for: ${songId}`);
+    },
+
+    /** Cancela todo, también lo pedido por el usuario. */
     cancelAllDownloads: () => {
-        for (const [songId, controller] of activeDownloads) {
-            controller.abort();
-            console.log(`[Cache] Cancelled download for: ${songId}`);
+        for (const songId of Array.from(jobs.keys())) {
+            CacheManager.cancelDownload(songId, { force: true });
         }
-        activeDownloads.clear();
-        activeDownloadPromises.clear();
     },
+
+    /**
+     * Quita de la cola la precarga automática que aún no empezó, salvo la de las
+     * canciones indicadas. Para cuando cambia la lista de reproducción.
+     */
+    cancelQueuedAutoDownloads: (keepSongIds: string[] = []) => {
+        const keep = new Set(keepSongIds);
+        for (const [songId, job] of Array.from(jobs.entries())) {
+            if (job.state === 'queued' && job.priority === 'auto' && !keep.has(songId)) {
+                CacheManager.cancelDownload(songId);
+            }
+        }
+    },
+
+    /** Avance por bytes de cualquier descarga en curso. Devuelve cómo desuscribirse. */
+    addDownloadProgressListener: (listener: DownloadProgressListener): (() => void) => {
+        progressListeners.add(listener);
+        return () => { progressListeners.delete(listener); };
+    },
+
+    /** Motivo del último fallo de descarga de una canción, para mostrarlo al usuario. */
+    getLastDownloadError: (songId: string): string | null => lastDownloadErrors.get(songId) ?? null,
+
+    /** Archivos sin confirmar que la verificación única eliminó en este arranque. */
+    getLegacyFilesRemoved: (): number => legacyFilesRemoved,
 
     // ---- Internal index methods (LRU) ----
 
     /** Add or update a song entry in the cache index. */
     _addToIndex: async (songId: string, extension: string, fileSize: number) => {
-        const index = await CacheManager._getIndex();
-        const existingIdx = index.findIndex(e => e.songId === songId);
-        const entry: CacheEntry = {
-            songId,
-            extension,
-            fileSize,
-            lastAccessed: Date.now(),
-        };
-
-        if (existingIdx >= 0) {
-            index[existingIdx] = entry;
-        } else {
-            index.push(entry);
-        }
-        await AsyncStorage.setItem(CACHE_INDEX_KEY, JSON.stringify(index));
+        await cacheIndex.put({ songId, extension, fileSize, lastAccessed: Date.now() });
     },
 
     /** Remove a song entry from the cache index. */
     _removeFromIndex: async (songId: string) => {
-        const index = await CacheManager._getIndex();
-        const newIndex = index.filter(e => e.songId !== songId);
-        await AsyncStorage.setItem(CACHE_INDEX_KEY, JSON.stringify(newIndex));
+        await cacheIndex.remove(songId);
     },
 
     /** Update the lastAccessed timestamp for a song (LRU touch). */
     _touchEntry: async (songId: string) => {
-        const index = await CacheManager._getIndex();
-        const entry = index.find(e => e.songId === songId);
-        if (entry) {
-            entry.lastAccessed = Date.now();
-            await AsyncStorage.setItem(CACHE_INDEX_KEY, JSON.stringify(index));
-        }
+        await cacheIndex.touch(songId);
     },
 
     /** Retrieve the full cache index. */
-    _getIndex: async (): Promise<CacheEntry[]> => {
-        const data = await AsyncStorage.getItem(CACHE_INDEX_KEY);
-        return data ? JSON.parse(data) : [];
-    },
+    _getIndex: async (): Promise<CacheEntry[]> => cacheIndex.all(),
 
     /**
-     * Enforce the max cache size using LRU eviction.
-     * Removes least-recently-accessed songs until total size is under limit.
-     * 
-     * IMPORTANT: Songs in the protectedSongIds set (i.e. explicitly downloaded
-     * by the user) are NEVER evicted. Only auto-cached streaming songs are
-     * eligible for eviction.
+     * Mantiene la caché automática por debajo de su cuota, borrando primero lo
+     * que hace más tiempo que no se escucha.
+     *
+     * Las descargas del usuario están protegidas: ni se borran ni cuentan para
+     * la cuota. Hasta que `downloadStore` no ha dicho cuáles son no se desaloja
+     * nada, para no borrar una descarga por no saber todavía que lo es.
      */
     _enforceLimit: async () => {
-        const index = await CacheManager._getIndex();
-        let totalSize = index.reduce((sum, e) => sum + e.fileSize, 0);
+        if (!protectionLoaded || autoCacheLimitBytes <= 0) return;
 
-        if (totalSize <= MAX_CACHE_SIZE_BYTES) return;
+        const autoCache = (await cacheIndex.all()).filter((entry) => !isProtected(entry.songId));
+        let totalSize = autoCache.reduce((sum, entry) => sum + entry.fileSize, 0);
+        if (totalSize <= autoCacheLimitBytes) return;
 
-        // Sort by lastAccessed ascending (oldest first), but only consider
-        // songs that are NOT protected (not explicitly downloaded)
-        const evictable = [...index]
-            .filter(e => !protectedSongIds.has(e.songId))
+        // La canción que se acaba de publicar cuenta para la suma, pero no se
+        // desaloja mientras su trabajo siga abierto.
+        const evictable = autoCache
+            .filter((entry) => !jobs.has(entry.songId))
             .sort((a, b) => a.lastAccessed - b.lastAccessed);
 
-        const toRemove: string[] = [];
-
+        const removed: string[] = [];
         for (const entry of evictable) {
-            if (totalSize <= MAX_CACHE_SIZE_BYTES) break;
-            toRemove.push(entry.songId);
+            if (totalSize <= autoCacheLimitBytes) break;
+            const name = getFileName(entry.songId, entry.extension);
+            // Si el archivo no se puede borrar sigue ocupando sitio: se deja en
+            // el índice para que la cuenta no mienta.
+            if (!safeDelete(new File(getCacheDir(), name))) continue;
+            forgetFile(name);
+            removed.push(entry.songId);
             totalSize -= entry.fileSize;
+            console.log(`[Cache LRU] Evicted: ${entry.songId}`);
         }
 
-        if (toRemove.length === 0) {
-            console.log(`[Cache LRU] All cached songs are protected (downloaded), cannot evict`);
-            return;
+        if (removed.length > 0) {
+            await cacheIndex.removeMany(removed);
+            console.log(`[Cache LRU] Evicted ${removed.length} songs to stay under limit (${protectedTokens.size} protected)`);
         }
-
-        // Delete files and update index
-        for (const songId of toRemove) {
-            const entry = index.find(e => e.songId === songId);
-            if (entry) {
-                const fileName = getFileName(songId, entry.extension);
-                const file = new File(getCacheDir(), fileName);
-                if (file.exists) {
-                    try { file.delete(); } catch { }
-                }
-                console.log(`[Cache LRU] Evicted: ${songId}`);
-            }
-        }
-
-        const newIndex = index.filter(e => !toRemove.includes(e.songId));
-        await AsyncStorage.setItem(CACHE_INDEX_KEY, JSON.stringify(newIndex));
-        console.log(`[Cache LRU] Evicted ${toRemove.length} songs to stay under limit (${protectedSongIds.size} protected)`);
     },
+
+    /** Cuota de la caché automática en bytes. 0 o menos = sin límite. */
+    setAutoCacheLimit: (bytes: number) => {
+        autoCacheLimitBytes = Number.isFinite(bytes) ? Math.max(0, Math.floor(bytes)) : DEFAULT_AUTO_CACHE_LIMIT_BYTES;
+        CacheManager._enforceLimit().catch(() => { });
+    },
+
+    getAutoCacheLimit: (): number => autoCacheLimitBytes,
 
     // ---- Public query methods ----
 
     /**
-     * Check if a specific song is cached AND valid (file exists with valid size).
-     * This performs actual disk I/O to verify the file, not just index lookup.
+     * ¿Está la canción en local, o en camino? Una descarga en cola o en curso
+     * cuenta como "sí" para que nadie lance otra.
      */
     isCached: async (songId: string): Promise<boolean> => {
-        // If currently downloading, consider it "in progress" but not yet cached
-        if (activeDownloadPromises.has(songId)) return true;
+        const job = jobs.get(songId);
+        if (job && job.state !== 'cancelling') return true;
+        await CacheManager.init();
 
-        // Check the actual file on disk, not just the index
-        const index = await CacheManager._getIndex();
-        const entry = index.find(e => e.songId === songId);
-        if (!entry) return false;
-
-        const fileName = getFileName(songId, entry.extension);
-        const file = new File(getCacheDir(), fileName);
-        if (!isFileValid(file)) {
-            // Index says it's cached but file is missing or corrupt — clean up
+        const entry = await cacheIndex.get(songId);
+        const local = findLocalFile(songId, entry?.extension);
+        if (!local && entry) {
             console.warn(`[Cache] isCached: stale index entry for ${songId}, cleaning up`);
             CacheManager._removeFromIndex(songId).catch(() => { });
-            return false;
         }
-
-        return true;
+        return Boolean(local);
     },
 
     /**
      * Validate that a downloaded song file is actually usable.
-     * Returns true if the file exists and has valid size.
-     * If the file is corrupt, it is cleaned up automatically.
      * @param suffix - Optional known file suffix (e.g. from song.suffix)
      */
     validateDownload: (songId: string, suffix?: string): boolean => {
-        const extensions = buildExtensionList(suffix);
-        for (const ext of extensions) {
-            const fileName = getFileName(songId, ext);
-            const file = new File(getCacheDir(), fileName);
-            if (file.exists) {
-                if (isFileValid(file)) {
-                    return true;
-                } else {
-                    // File is corrupt — clean it up
-                    console.warn(`[Cache] validateDownload: corrupt file (${file.size} bytes) for ${songId}, deleting`);
-                    try { file.delete(); } catch { }
-                    CacheManager._removeFromIndex(songId).catch(() => { });
-                    return false;
-                }
-            }
-        }
-        return false;
+        return findLocalFile(songId, suffix) !== null;
     },
 
     /**
@@ -559,32 +1011,24 @@ export const CacheManager = {
      */
     removeSong: async (songId: string) => {
         try {
-            // Cancel any active download first
-            CacheManager.cancelDownload(songId);
-
-            const index = await CacheManager._getIndex();
-            const entry = index.find(e => e.songId === songId);
-
-            if (entry) {
-                const fileName = getFileName(songId, entry.extension);
-                const file = new File(getCacheDir(), fileName);
-                if (file.exists) {
-                    try { file.delete(); } catch { }
-                }
-            } else {
-                // Fallback: try all common extensions if entry not in index
-                for (const ext of COMMON_EXTENSIONS) {
-                    const fileName = getFileName(songId, ext);
-                    const file = new File(getCacheDir(), fileName);
-                    if (file.exists) {
-                        try { file.delete(); } catch { }
-                        break;
-                    }
-                }
+            const job = jobs.get(songId);
+            if (job) {
+                CacheManager.cancelDownload(songId, { force: true });
+                await job.promise.catch(() => 0);
             }
+            await conversions.get(songId)?.catch(() => 0);
+            await CacheManager.init();
 
-            const newIndex = index.filter(e => e.songId !== songId);
-            await AsyncStorage.setItem(CACHE_INDEX_KEY, JSON.stringify(newIndex));
+            const entry = await cacheIndex.get(songId);
+            const extensions = entry ? buildExtensionList(entry.extension) : COMMON_EXTENSIONS;
+            for (const ext of extensions) {
+                const name = getFileName(songId, ext);
+                const file = new File(getCacheDir(), name);
+                if ((knownFiles ? knownFiles.has(name) : file.exists) && safeDelete(file)) forgetFile(name);
+            }
+            // Un archivo adoptado desde el disco se anotó con su nombre normalizado.
+            await cacheIndex.removeMany([songId, sanitizePathToken(songId)]);
+            lastDownloadErrors.delete(songId);
         } catch (error) {
             console.error('[Cache Error] Remove failed:', error);
         }
@@ -595,19 +1039,23 @@ export const CacheManager = {
      */
     clearAll: async () => {
         try {
+            const pending = [...Array.from(jobs.values(), job => job.promise), ...conversions.values()].map(item => item.catch(() => 0));
             CacheManager.cancelAllDownloads();
+            await Promise.all(pending);
+
             const dir = getCacheDir();
-            if (dir.exists) {
-                dir.delete();
-                dir.create();
-            }
+            if (dir.exists) dir.delete();
+            dir.create();
+            ensureDirectory(getTempDir());
+            if (knownFiles) knownFiles = new Map();
+
             // Also clear cover art cache
             const artDir = getCoverArtDir();
             if (artDir.exists) {
                 artDir.delete();
                 artDir.create();
             }
-            await AsyncStorage.removeItem(CACHE_INDEX_KEY);
+            await cacheIndex.clear();
             console.log('[Cache] All cache cleared (including cover art)');
         } catch (error) {
             console.error('[Cache Error] Clear failed:', error);
@@ -615,19 +1063,68 @@ export const CacheManager = {
     },
 
     /**
+     * Borra solo la caché automática. Las descargas del usuario no se tocan.
+     * Devuelve los bytes liberados.
+     */
+    clearAutoCache: async (): Promise<number> => {
+        await CacheManager.init();
+        let freed = 0;
+        const removed: string[] = [];
+        for (const entry of await cacheIndex.all()) {
+            if (isProtected(entry.songId) || jobs.has(entry.songId)) continue;
+            const name = getFileName(entry.songId, entry.extension);
+            if (!safeDelete(new File(getCacheDir(), name))) continue;
+            forgetFile(name);
+            removed.push(entry.songId);
+            freed += entry.fileSize;
+        }
+        await cacheIndex.removeMany(removed);
+        await cacheIndex.flush().catch(() => { });
+        console.log(`[Cache] Auto cache cleared: ${removed.length} songs, ${formatSizeForLog(freed)}`);
+        return freed;
+    },
+
+    /** Cuánto ocupa cada cosa, para la pantalla de Descargas. */
+    getStorageStats: async (): Promise<CacheStorageStats> => {
+        await CacheManager.init();
+        const stats: CacheStorageStats = {
+            downloadsBytes: 0,
+            downloadsCount: 0,
+            autoCacheBytes: 0,
+            autoCacheCount: 0,
+            autoCacheLimitBytes,
+            coverArtBytes: 0,
+            coverArtCount: 0,
+        };
+        for (const entry of await cacheIndex.all()) {
+            if (isProtected(entry.songId)) {
+                stats.downloadsBytes += entry.fileSize;
+                stats.downloadsCount++;
+            } else {
+                stats.autoCacheBytes += entry.fileSize;
+                stats.autoCacheCount++;
+            }
+        }
+        for (const dir of [getCoverArtDir(), getPlaylistCoverDir()]) {
+            const size = await directorySize(dir);
+            stats.coverArtBytes += size.bytes;
+            stats.coverArtCount += size.count;
+        }
+        return stats;
+    },
+
+    /**
      * Get the number of cached songs.
      */
     getCachedCount: async (): Promise<number> => {
-        const index = await CacheManager._getIndex();
-        return index.length;
+        return (await cacheIndex.all()).length;
     },
 
     /**
      * Get the total cache size in bytes.
      */
     getTotalSize: async (): Promise<number> => {
-        const index = await CacheManager._getIndex();
-        return index.reduce((sum, e) => sum + e.fileSize, 0);
+        return (await cacheIndex.all()).reduce((sum, e) => sum + e.fileSize, 0);
     },
 
     /**
@@ -636,13 +1133,7 @@ export const CacheManager = {
      * @param suffix - Optional known file suffix (e.g. from song.suffix)
      */
     getFileSize: (songId: string, suffix?: string): number => {
-        const extensions = buildExtensionList(suffix);
-        for (const ext of extensions) {
-            const fileName = getFileName(songId, ext);
-            const file = new File(getCacheDir(), fileName);
-            if (file.exists && isFileValid(file)) return file.size;
-        }
-        return 0;
+        return findLocalFile(songId, suffix)?.size ?? 0;
     },
 
     /**
@@ -651,13 +1142,7 @@ export const CacheManager = {
      * @param suffix - Optional known file suffix (e.g. from song.suffix)
      */
     getLocalUri: (songId: string, suffix?: string): string | null => {
-        const extensions = buildExtensionList(suffix);
-        for (const ext of extensions) {
-            const fileName = getFileName(songId, ext);
-            const file = new File(getCacheDir(), fileName);
-            if (file.exists && isFileValid(file)) return file.uri;
-        }
-        return null;
+        return findLocalFile(songId, suffix)?.uri ?? null;
     },
 
     // ---- Protected song IDs (downloaded songs) ----
@@ -668,32 +1153,33 @@ export const CacheManager = {
      * Called by downloadStore.loadDownloads() at app startup.
      */
     setProtectedIds: (ids: string[]) => {
-        protectedSongIds.clear();
+        protectedTokens.clear();
         for (const id of ids) {
-            protectedSongIds.add(id);
+            protectedTokens.add(sanitizePathToken(id));
         }
-        console.log(`[Cache] Protected ${protectedSongIds.size} downloaded song(s) from LRU eviction`);
+        protectionLoaded = true;
+        console.log(`[Cache] Protected ${protectedTokens.size} downloaded song(s) from LRU eviction`);
     },
 
     /**
      * Add a single song ID to the protected set (after a new download).
      */
     addProtectedId: (songId: string) => {
-        protectedSongIds.add(songId);
+        protectedTokens.add(sanitizePathToken(songId));
     },
 
     /**
      * Remove a single song ID from the protected set (after removing a download).
      */
     removeProtectedId: (songId: string) => {
-        protectedSongIds.delete(songId);
+        protectedTokens.delete(sanitizePathToken(songId));
     },
 
     /**
      * Clear all protected IDs (e.g. when removing all downloads).
      */
     clearProtectedIds: () => {
-        protectedSongIds.clear();
+        protectedTokens.clear();
     },
 
     // ---- Cover art caching ----
@@ -714,22 +1200,7 @@ export const CacheManager = {
         // Already cached
         if (destination.exists && destination.size > 100) return;
 
-        try {
-            await File.downloadFileAsync(remoteUrl, destination, { idempotent: true });
-            if (destination.exists && destination.size > 100) {
-                console.log(`[Cache] Cover art cached: ${coverArtId}`);
-            } else {
-                // Invalid download — clean up
-                if (destination.exists) {
-                    try { destination.delete(); } catch { }
-                }
-            }
-        } catch (error) {
-            console.warn(`[Cache] Cover art download failed for ${coverArtId}:`, error);
-            if (destination.exists) {
-                try { destination.delete(); } catch { }
-            }
-        }
+        await downloadImage(remoteUrl, destination, `Cover art download failed for ${coverArtId}`);
     },
 
     /**
@@ -778,34 +1249,10 @@ export const CacheManager = {
         if (!playlistId || !remoteUrl || !/^https?:\/\//i.test(remoteUrl)) return;
         const safeId = sanitizePlaylistCoverId(playlistId);
         if (!safeId) return;
-        const fileName = `${safeId}.jpg`;
-        const destination = new File(getPlaylistCoverDir(), fileName);
+        const destination = new File(getPlaylistCoverDir(), `${safeId}.jpg`);
         if (destination.exists && destination.size > 100) return;
 
-        const activeKey = `${safeId}:${remoteUrl}`;
-        const existing = activePlaylistCoverDownloads.get(activeKey);
-        if (existing) return existing;
-
-        const task = (async () => {
-            try {
-                await File.downloadFileAsync(remoteUrl, destination, { idempotent: true });
-                if (!(destination.exists && destination.size > 100)) {
-                    if (destination.exists) {
-                        try { destination.delete(); } catch { }
-                    }
-                }
-            } catch (error) {
-                console.warn(`[Cache] Playlist cover download failed for ${playlistId}:`, error);
-                if (destination.exists) {
-                    try { destination.delete(); } catch { }
-                }
-            } finally {
-                activePlaylistCoverDownloads.delete(activeKey);
-            }
-        })();
-
-        activePlaylistCoverDownloads.set(activeKey, task);
-        return task;
+        await downloadImage(remoteUrl, destination, `Playlist cover download failed for ${playlistId}`);
     },
 
     getPlaylistCoverUri: (playlistId: string | undefined, remoteUrl: string | null): string | null => {
@@ -817,5 +1264,24 @@ export const CacheManager = {
             return file.uri;
         }
         return remoteUrl;
+    },
+
+    /** Solo para pruebas: devuelve el módulo a su estado inicial. */
+    _resetForTests: () => {
+        jobs.clear();
+        progressListeners.clear();
+        lastDownloadErrors.clear();
+        protectedTokens.clear();
+        protectionLoaded = false;
+        autoCacheLimitBytes = DEFAULT_AUTO_CACHE_LIMIT_BYTES;
+        cacheDir = null;
+        tempDir = null;
+        coverArtDir = null;
+        playlistCoverDir = null;
+        initPromise = null;
+        initSettled = false;
+        knownFiles = null;
+        legacyFilesRemoved = 0;
+        cacheIndex._resetForTests();
     },
 };

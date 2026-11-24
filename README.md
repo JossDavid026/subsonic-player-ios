@@ -17,6 +17,8 @@ Lo que distingue a esta aplicación no es solo lo que hace, sino cómo lo hace: 
 - 📺 **Vinculación con TV** — Conecta dispositivos mediante un flujo de emparejamiento.
 - 🔍 **Biblioteca y búsqueda** — Explora artistas, álbumes, canciones y listas de reproducción.
 - 🔀 **Cola, repetición y modo aleatorio** — Control completo sobre el orden de reproducción.
+- 📊 **Tu año en música** — Minutos, canciones y artistas, con escuchas sincronizadas entre dispositivos de tu cuenta desde la versión 1.6.0.
+- 🐍 **Cómete la playlist** — Cada portada que come el gusanito hace sonar esa canción y aumenta la cola.
 - 🔐 **Configuración segura** — Credenciales protegidas y validaciones de red y rutas.
 
 ## Servidores compatibles
@@ -101,6 +103,7 @@ La documentación detallada se encuentra en [`docs/`](docs/README.md), incluyend
 - descargas;
 - ecualizador y efectos;
 - widgets;
+- [resumen anual y juego de playlists](docs/RESUMEN-ANUAL-Y-GUSANITO.md);
 - seguridad y memoria.
 
 ## Tecnologías principales

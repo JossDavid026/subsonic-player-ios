@@ -2,12 +2,15 @@ package com.subsonic.player.alarm
 
 import android.app.AlarmManager
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
 import android.provider.Settings
 import android.util.Log
 import com.facebook.react.bridge.Promise
@@ -15,8 +18,6 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.WritableNativeMap
-import com.subsonic.player.MainActivity
-import com.subsonic.player.NotificationHelper
 
 class AlarmModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
@@ -28,163 +29,89 @@ class AlarmModule(reactContext: ReactApplicationContext) :
 
     override fun getName(): String = NAME
 
-    @ReactMethod
-    fun setAlarm(epochMs: Double, promise: Promise) {
-        // Legacy single-alarm method — delegates to setAlarmWithId with default code
-        setAlarmWithId(epochMs, "", REQUEST_CODE.toDouble(), "Alarma musical", 5.0, true, promise)
+    override fun initialize() {
+        super.initialize()
+        AlarmEvents.attach(reactApplicationContext)
     }
 
-    @ReactMethod
-    fun setAlarmWithId(epochMs: Double, alarmId: String, requestCode: Double, label: String, snoozeMinutes: Double, vibrationEnabled: Boolean, promise: Promise) {
-        try {
-            val context = reactApplicationContext
-            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val code = requestCode.toInt()
-
-            // On Android 12+ (API 31+), we need to check if we can schedule exact alarms
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (!alarmManager.canScheduleExactAlarms()) {
-                    Log.w(NAME, "Cannot schedule exact alarms, opening settings...")
-                    try {
-                        val settingsIntent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        context.startActivity(settingsIntent)
-                    } catch (e: Exception) {
-                        Log.e(NAME, "Could not open exact alarm settings", e)
-                    }
-                    promise.reject("ALARM_PERMISSION", "Permiso de alarma exacta no concedido.")
-                    return
-                }
-            }
-
-            val intent = Intent(context, AlarmReceiver::class.java).apply {
-                putExtra("ALARM_ID", alarmId)
-                putExtra("ALARM_LABEL", label)
-                putExtra("REQUEST_CODE", code)
-                putExtra("SNOOZE_MINUTES", snoozeMinutes.toInt().coerceIn(1, 30))
-                putExtra("VIBRATION_ENABLED", vibrationEnabled)
-            }
-            val pendingIntent = PendingIntent.getBroadcast(
-                context,
-                code,
-                intent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-
-            val info = AlarmManager.AlarmClockInfo(epochMs.toLong(), pendingIntent)
-            alarmManager.setAlarmClock(info, pendingIntent)
-
-            NotificationHelper.showAlarmNotification(context, epochMs.toLong())
-
-            Log.i(NAME, "Alarm scheduled: id=$alarmId, code=$code, epoch=${epochMs.toLong()}")
-            promise.resolve(true)
-        } catch (e: Exception) {
-            Log.e(NAME, "Failed to schedule alarm", e)
-            promise.reject("ALARM_ERROR", e.message, e)
+    private fun call(promise: Promise, action: () -> Any?) {
+        Handler(Looper.getMainLooper()).post {
+            try { promise.resolve(action()) }
+            catch (e: Exception) { promise.reject("ALARM_ERROR", e.message, e) }
         }
     }
 
     @ReactMethod
-    fun cancelAlarm(promise: Promise) {
-        // Legacy single-alarm cancel
-        cancelAlarmWithId("", REQUEST_CODE.toDouble(), promise)
+    fun addListener(eventName: String) { /* NativeEventEmitter contract */ }
+
+    @ReactMethod
+    fun removeListeners(count: Double) { /* NativeEventEmitter contract */ }
+
+    @ReactMethod
+    fun upsertAlarm(definition: String, promise: Promise) = call(promise) {
+        AlarmScheduler(reactApplicationContext).upsert(JSONObject(definition)).toString()
     }
 
     @ReactMethod
-    fun cancelAlarmWithId(alarmId: String, requestCode: Double, promise: Promise) {
-        try {
-            val context = reactApplicationContext
-            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val code = requestCode.toInt()
-
-            val intent = Intent(context, AlarmReceiver::class.java)
-            val pendingIntent = PendingIntent.getBroadcast(
-                context,
-                code,
-                intent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE
-            )
-
-            if (pendingIntent != null) {
-                alarmManager.cancel(pendingIntent)
-                pendingIntent.cancel()
-                Log.i(NAME, "Alarm cancelled: id=$alarmId, code=$code")
-            }
-
-            NotificationHelper.cancelAlarmNotification(context)
-
-            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.cancel(AlarmReceiver.NOTIFICATION_ID)
-            AlarmRingingService.stop(context)
-
-            val prefs = context.getSharedPreferences("AlarmPrefs", Context.MODE_PRIVATE)
-            prefs.edit()
-                .putBoolean("isAlarmTriggered", false)
-                .remove("triggeredAlarmId")
-                .apply()
-
-            promise.resolve(true)
-        } catch (e: Exception) {
-            Log.e(NAME, "Failed to cancel alarm", e)
-            promise.reject("ALARM_ERROR", e.message, e)
-        }
+    fun removeAlarm(id: String, promise: Promise) = call(promise) {
+        AlarmScheduler(reactApplicationContext).remove(id)
+        true
     }
 
     @ReactMethod
-    fun checkPendingAlarm(promise: Promise) {
-        try {
-            val prefs = reactApplicationContext.getSharedPreferences("AlarmPrefs", Context.MODE_PRIVATE)
-            val triggered = prefs.getBoolean("isAlarmTriggered", false)
-            if (triggered) {
-                val alarmId = prefs.getString("triggeredAlarmId", null)
-                prefs.edit()
-                    .putBoolean("isAlarmTriggered", false)
-                    .remove("triggeredAlarmId")
-                    .apply()
-
-                NotificationHelper.cancelAlarmNotification(reactApplicationContext)
-
-                val notificationManager = reactApplicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                notificationManager.cancel(AlarmReceiver.NOTIFICATION_ID)
-
-                Log.i(NAME, "⏰ PASO 4/4: Alarm triggered, id=$alarmId")
-                // Return the alarm ID so JS knows which alarm fired
-                promise.resolve(alarmId ?: true)
-            } else {
-                promise.resolve(false)
-            }
-        } catch (e: Exception) {
-            promise.reject("ALARM_ERROR", e.message, e)
-        }
+    fun reconcileAlarms(definitions: String, promise: Promise) = call(promise) {
+        AlarmScheduler(reactApplicationContext).reconcile(JSONArray(definitions), migrate = true).toString()
     }
 
     @ReactMethod
-    fun dismissAlarmScreen(promise: Promise) {
-        try {
-            AlarmRingingService.stop(reactApplicationContext)
-            val activity = reactApplicationContext.currentActivity
-            if (activity is MainActivity) {
-                activity.runOnUiThread {
-                    activity.disableLockScreenOverlay()
-                }
-                Log.i(NAME, "Lock screen overlay flags cleared")
-            }
-            promise.resolve(true)
-        } catch (e: Exception) {
-            Log.e(NAME, "Failed to dismiss alarm screen", e)
-            promise.reject("ALARM_ERROR", e.message, e)
-        }
+    fun checkPendingAlarm(promise: Promise) = call(promise) {
+        // Peek, never consume. A JS crash/hydration delay must not erase the session.
+        val session = AlarmRepository(reactApplicationContext).active()
+        if (session != null && AlarmRingingService.current() == null) AlarmRingingService.start(reactApplicationContext)
+        session?.toString()
     }
 
     @ReactMethod
-    fun stopNativeRinging(promise: Promise) {
-        try {
-            AlarmRingingService.stop(reactApplicationContext)
-            promise.resolve(true)
-        } catch (e: Exception) {
-            promise.reject("ALARM_ERROR", e.message, e)
-        }
+    fun isSessionActive(id: String, promise: Promise) = call(promise) {
+        AlarmRepository(reactApplicationContext).active()?.optString("sessionId") == id
+    }
+
+    @ReactMethod
+    fun finishSession(id: String, promise: Promise) = call(promise) {
+        AlarmRingingService.finish(reactApplicationContext, id)
+    }
+
+    @ReactMethod
+    fun snoozeSession(id: String, minutes: Double, promise: Promise) = call(promise) {
+        val at = AlarmScheduler(reactApplicationContext).snooze(id, minutes.toInt())
+        AlarmRingingService.finish(reactApplicationContext, id)
+        at.toDouble()
+    }
+
+    @ReactMethod
+    fun acknowledgeStop(id: String, promise: Promise) = call(promise) {
+        AlarmMusicController.acknowledge(id)
+        true
+    }
+
+    @ReactMethod
+    fun prepareMusic(id: String, promise: Promise) = call(promise) {
+        AlarmRingingService.current()?.prepareMusic(id) ?: false
+    }
+
+    @ReactMethod
+    fun confirmMusic(id: String, promise: Promise) = call(promise) {
+        AlarmRingingService.current()?.confirmMusic(id) ?: false
+    }
+
+    @ReactMethod
+    fun resumeTone(id: String, promise: Promise) = call(promise) {
+        AlarmRingingService.current()?.resumeTone(id) ?: false
+    }
+
+    @ReactMethod
+    fun setSessionMuted(id: String, muted: Boolean, promise: Promise) = call(promise) {
+        AlarmRingingService.current()?.setMuted(id, muted) ?: false
     }
 
     @ReactMethod

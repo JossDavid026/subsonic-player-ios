@@ -1,7 +1,9 @@
-import React from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SongQualityBadge } from '../components/SongQualityBadge';
+import React, { useCallback, useEffect, useState } from 'react';
+import { FlatList, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useDialogStore, useDownloadStore, useThemeStore } from '../store';
+import { useConfigStore, useDialogStore, useDownloadStore, useThemeStore } from '../store';
+import type { DownloadPauseReason, DownloadStorageBreakdown } from '../store/downloadStore';
 
 interface DownloadsScreenProps {
   navigation?: any;
@@ -12,6 +14,22 @@ const formatBytes = (bytes: number): string => {
   const units = ['B', 'KB', 'MB', 'GB'];
   const exp = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   return `${(bytes / Math.pow(1024, exp)).toFixed(exp === 0 ? 0 : 1)} ${units[exp]}`;
+};
+
+const GB = 1024 * 1024 * 1024;
+/** Opciones de cuota para la caché automática; 0 = sin límite. */
+const CACHE_LIMIT_OPTIONS: { label: string; bytes: number }[] = [
+  { label: '500 MB', bytes: 500 * 1024 * 1024 },
+  { label: '1 GB', bytes: GB },
+  { label: '2 GB', bytes: 2 * GB },
+  { label: '5 GB', bytes: 5 * GB },
+  { label: 'Sin límite', bytes: 0 },
+];
+
+const PAUSE_MESSAGE: Record<DownloadPauseReason, string> = {
+  wifi: 'En pausa: esperando Wi-Fi.',
+  offline: 'En pausa: sin conexión.',
+  mobile: 'En pausa: esperando una red sin límite de datos.',
 };
 
 export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ navigation }) => {
@@ -32,8 +50,20 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ navigation }) 
     clearFailure,
     clearFailures,
     cancelPlaylistDownload,
+    pendingPlaylistIds,
+    pausedReason,
+    resumePendingDownloads,
+    getStorageBreakdown,
+    clearAutoCache,
+    clearCoverArtCache,
+    clearOfflineLyrics,
   } = useDownloadStore();
   const showConfirm = useDialogStore(state => state.showConfirm);
+  const downloadWifiOnly = useConfigStore(state => state.downloadWifiOnly);
+  const setDownloadWifiOnly = useConfigStore(state => state.setDownloadWifiOnly);
+  const autoCacheLimitBytes = useConfigStore(state => state.autoCacheLimitBytes);
+  const setAutoCacheLimitBytes = useConfigStore(state => state.setAutoCacheLimitBytes);
+  const [storage, setStorage] = useState<DownloadStorageBreakdown | null>(null);
 
   const playlistEntries = Object.values(downloadedPlaylists);
   const failureEntries = failures;
@@ -41,6 +71,67 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ navigation }) 
   const offlineLyricsCount = Object.keys(offlineLyricsSongIds).length;
   const totalSize = getTotalSize();
   const offlineLyricsEntries = Object.values(downloadedSongs).filter((entry) => offlineLyricsSongIds[entry.song.id]);
+  const downloadActive = Boolean(currentDownload || playlistDownloadProgress);
+  const pendingCount = pendingPlaylistIds.length;
+
+  const refreshStorage = useCallback(() => {
+    getStorageBreakdown().then(setStorage).catch(() => { });
+  }, [getStorageBreakdown]);
+
+  // Se vuelve a medir al entrar, al cambiar lo descargado o la cuota, y al terminar una descarga.
+  useEffect(() => {
+    refreshStorage();
+  }, [refreshStorage, downloadedSongCount, totalSize, autoCacheLimitBytes, downloadActive]);
+
+  const confirmClear = (title: string, message: string, action: () => Promise<unknown>) =>
+    showConfirm({
+      title,
+      message,
+      actions: [
+        { label: 'Cancelar', variant: 'cancel' },
+        { label: 'Limpiar', variant: 'danger', onPress: async () => { await action(); refreshStorage(); } },
+      ],
+    });
+
+  const storageRows = storage ? [
+    {
+      key: 'downloads',
+      icon: 'download-outline' as const,
+      label: 'Descargas',
+      detail: `${storage.downloadsCount} canciones · no se borran solas`,
+      value: formatBytes(storage.downloadsBytes),
+    },
+    {
+      key: 'auto',
+      icon: 'time-outline' as const,
+      label: 'Caché automática',
+      detail: `${storage.autoCacheCount} canciones guardadas al reproducir · límite ${storage.autoCacheLimitBytes > 0 ? formatBytes(storage.autoCacheLimitBytes) : 'sin límite'}`,
+      value: formatBytes(storage.autoCacheBytes),
+      onClear: storage.autoCacheCount > 0
+        ? () => confirmClear('Limpiar caché automática', 'Se borra lo guardado al reproducir. Tus descargas no se tocan.', clearAutoCache)
+        : undefined,
+    },
+    {
+      key: 'covers',
+      icon: 'image-outline' as const,
+      label: 'Carátulas',
+      detail: `${storage.coverArtCount} imágenes`,
+      value: formatBytes(storage.coverArtBytes),
+      onClear: storage.coverArtCount > 0
+        ? () => confirmClear('Limpiar carátulas', 'Se vuelven a bajar cuando haya conexión.', clearCoverArtCache)
+        : undefined,
+    },
+    {
+      key: 'lyrics',
+      icon: 'document-text-outline' as const,
+      label: 'Letras guardadas',
+      detail: 'Disponibles sin conexión',
+      value: String(storage.lyricsCount),
+      onClear: storage.lyricsCount > 0
+        ? () => confirmClear('Limpiar letras', 'Se borran las letras guardadas para leer sin conexión.', clearOfflineLyrics)
+        : undefined,
+    },
+  ] : [];
 
   return (
     <ScrollView style={[styles.container, { backgroundColor: currentTheme.colors.background }]}>
@@ -79,6 +170,11 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ navigation }) 
               <Ionicons name="musical-notes-outline" size={18} color={currentTheme.colors.primary} />
               <Text style={[styles.progressText, { color: currentTheme.colors.textSecondary }]}>
                 Descargando canción: {currentDownload.songTitle}
+                {currentDownload.bytesWritten
+                  ? currentDownload.bytesTotal
+                    ? ` · ${formatBytes(currentDownload.bytesWritten)} de ${formatBytes(currentDownload.bytesTotal)}`
+                    : ` · ${formatBytes(currentDownload.bytesWritten)}`
+                  : ''}
               </Text>
             </View>
           ) : null}
@@ -88,6 +184,9 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ navigation }) 
                 <Ionicons name="albums-outline" size={18} color={currentTheme.colors.primary} />
                 <Text style={[styles.progressText, { color: currentTheme.colors.textSecondary }]} numberOfLines={1}>
                   {playlistDownloadProgress.completed}/{playlistDownloadProgress.total} · {playlistDownloadProgress.currentSongTitle}
+                  {playlistDownloadProgress.bytesWritten && playlistDownloadProgress.bytesTotal
+                    ? ` · ${Math.min(100, Math.round((playlistDownloadProgress.bytesWritten / playlistDownloadProgress.bytesTotal) * 100))} %`
+                    : ''}
                 </Text>
                 <TouchableOpacity
                   onPress={cancelPlaylistDownload}
@@ -108,10 +207,95 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ navigation }) 
                   ]}
                 />
               </View>
+              <Text style={[styles.playlistMeta, { color: currentTheme.colors.textSecondary }]}>
+                {playlistDownloadProgress.playlistName}
+                {playlistDownloadProgress.queued ? ` · ${playlistDownloadProgress.queued} en cola` : ''}
+              </Text>
             </View>
           ) : null}
         </View>
       ) : null}
+
+      {pendingCount > 0 && !playlistDownloadProgress ? (
+        <View style={[styles.sectionCard, { backgroundColor: currentTheme.colors.surface }]}>
+          <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Descargas pendientes</Text>
+          <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary }]}>
+            {pausedReason ? PAUSE_MESSAGE[pausedReason] : 'Quedaron a medias.'}{' '}
+            {pendingCount === 1 ? 'Falta 1 playlist por terminar.' : `Faltan ${pendingCount} playlists por terminar.`}
+          </Text>
+          <TouchableOpacity
+            style={[styles.resumeButton, { backgroundColor: currentTheme.colors.primary }]}
+            onPress={() => resumePendingDownloads({ manual: true })}
+            accessibilityRole="button"
+            accessibilityLabel="Reanudar descargas pendientes"
+          >
+            <Ionicons name="play" size={16} color={currentTheme.colors.background} />
+            <Text style={[styles.resumeButtonText, { color: currentTheme.colors.background }]}>Reanudar ahora</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      <View style={[styles.sectionCard, { backgroundColor: currentTheme.colors.surface }]}>
+        <View style={styles.sectionHeader}>
+          <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Almacenamiento</Text>
+        </View>
+        {storageRows.length === 0 ? (
+          <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary }]}>Calculando…</Text>
+        ) : (
+          storageRows.map((row) => (
+            <View key={row.key} style={[styles.playlistRow, { borderBottomColor: currentTheme.colors.textSecondary + '22' }]}>
+              <Ionicons name={row.icon} size={20} color={currentTheme.colors.primary} style={styles.storageIcon} />
+              <View style={styles.playlistInfo}>
+                <Text style={[styles.playlistName, { color: currentTheme.colors.text }]}>{row.label} · {row.value}</Text>
+                <Text style={[styles.playlistMeta, { color: currentTheme.colors.textSecondary }]}>{row.detail}</Text>
+              </View>
+              {row.onClear ? (
+                <TouchableOpacity onPress={row.onClear} accessibilityRole="button" accessibilityLabel={`Limpiar ${row.label}`}>
+                  <Text style={[styles.clearText, { color: currentTheme.colors.primary }]}>Limpiar</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ))
+        )}
+
+        <Text style={[styles.settingLabel, { color: currentTheme.colors.text }]}>Límite de la caché automática</Text>
+        <View style={styles.chipRow}>
+          {CACHE_LIMIT_OPTIONS.map((option) => {
+            const selected = option.bytes === autoCacheLimitBytes;
+            return (
+              <TouchableOpacity
+                key={option.label}
+                onPress={() => setAutoCacheLimitBytes(option.bytes)}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                style={[
+                  styles.chip,
+                  { borderColor: currentTheme.colors.primary },
+                  selected ? { backgroundColor: currentTheme.colors.primary } : null,
+                ]}
+              >
+                <Text style={[styles.chipText, { color: selected ? currentTheme.colors.background : currentTheme.colors.text }]}>
+                  {option.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        <View style={styles.settingRow}>
+          <View style={styles.playlistInfo}>
+            <Text style={[styles.playlistName, { color: currentTheme.colors.text }]}>Descargar solo con Wi-Fi</Text>
+            <Text style={[styles.playlistMeta, { color: currentTheme.colors.textSecondary }]}>
+              Con datos móviles las descargas esperan y se retoman solas al volver el Wi-Fi.
+            </Text>
+          </View>
+          <Switch
+            value={downloadWifiOnly}
+            onValueChange={(value) => { setDownloadWifiOnly(value); }}
+            trackColor={{ true: currentTheme.colors.primary, false: currentTheme.colors.textSecondary + '55' }}
+          />
+        </View>
+      </View>
 
       <View style={[styles.sectionCard, { backgroundColor: currentTheme.colors.surface }]}>
         <View style={styles.sectionHeader}>
@@ -141,10 +325,18 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ navigation }) 
                   onPress={() =>
                     showConfirm({
                       title: 'Quitar playlist offline',
-                      message: `¿Quitar "${playlist.name}" del centro de descargas?`,
+                      message: `¿Quitar "${playlist.name}" del centro de descargas? Puedes conservar sus canciones o liberar el espacio. No se borran las que descargaste aparte ni las que usa otra playlist.`,
                       actions: [
                         { label: 'Cancelar', variant: 'cancel' },
-                        { label: 'Quitar', variant: 'danger', onPress: () => removePlaylistDownload(playlist.id) },
+                        { label: 'Quitar y conservar canciones', onPress: () => removePlaylistDownload(playlist.id) },
+                        {
+                          label: 'Quitar y liberar espacio',
+                          variant: 'danger',
+                          onPress: async () => {
+                            await removePlaylistDownload(playlist.id, { removeSongs: true });
+                            refreshStorage();
+                          },
+                        },
                       ],
                     })
                   }
@@ -169,7 +361,10 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ navigation }) 
           offlineLyricsEntries.slice(0, 12).map(({ song }) => (
             <View key={song.id} style={[styles.playlistRow, { borderBottomColor: currentTheme.colors.textSecondary + '22' }]}>
               <View style={styles.playlistInfo}>
-                <Text style={[styles.playlistName, { color: currentTheme.colors.text }]}>{song.title}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text numberOfLines={1} style={[styles.playlistName, { color: currentTheme.colors.text, flexShrink: 1 }]}>{song.title}</Text>
+                  <SongQualityBadge song={song} />
+                </View>
                 <Text style={[styles.playlistMeta, { color: currentTheme.colors.textSecondary }]}>
                   {song.artist} · letra disponible offline
                 </Text>
@@ -370,6 +565,49 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 14,
     lineHeight: 20,
+  },
+  storageIcon: {
+    marginRight: 12,
+  },
+  settingLabel: {
+    marginTop: 16,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  chip: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  chipText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  settingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 18,
+  },
+  resumeButton: {
+    marginTop: 12,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 999,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  resumeButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
   },
 });
 

@@ -6,6 +6,23 @@
 import { subsonicClient } from './subsonicClient';
 import type { ServerConfig, Artist, Album, Song, Playlist, SearchResult } from '../types';
 
+import type { LibraryPlaylist, LibraryPlaylists } from './personalLibrary';
+
+async function accountPlaylistRequest<T>(path: string, method = 'GET', body?: object) {
+  const { getLibraryConnection } = await import('../store/personalLibraryStore');
+  const connection = getLibraryConnection();
+  if (!connection) return null;
+  const { requestPersonalLibrary, LibraryUnavailable } = await import('./personalLibrary');
+  try {
+    const result = await requestPersonalLibrary<T>(connection, `/playlists${path}`, method, body);
+    if (getLibraryConnection()?.key !== connection.key) throw new Error('library_connection_changed');
+    return { result };
+  } catch (error) {
+    if (getLibraryConnection()?.key === connection.key && error instanceof LibraryUnavailable) return null;
+    throw error;
+  }
+}
+
 type AppMode = 'cloud' | 'local' | null;
 
 class ApiFacade {
@@ -35,8 +52,8 @@ class ApiFacade {
     return subsonicClient.ping();
   }
 
-  getStreamUrl(songId: string): string {
-    return subsonicClient.getStreamUrl(songId);
+  getStreamUrl(songId: string, options?: { original?: boolean }): string {
+    return subsonicClient.getStreamUrl(songId, options);
   }
 
   async resolveStreamUrl(songId: string): Promise<string> {
@@ -53,12 +70,16 @@ class ApiFacade {
 
   // ── Library ──
 
+  getLyricsBySongId(songId: string) {
+    return subsonicClient.getLyricsBySongId(songId);
+  }
+
   async getArtists(): Promise<Artist[]> {
     return subsonicClient.getArtists();
   }
 
-  async getAlbums(type: 'random' | 'newest' | 'highest' | 'frequent' | 'recent' | string = 'newest', size: number = 50): Promise<Album[]> {
-    return subsonicClient.getAlbums(type as any, size);
+  async getAlbums(type: 'random' | 'newest' | 'highest' | 'frequent' | 'recent' | string = 'newest', size: number = 50, offset?: number): Promise<Album[]> {
+    return subsonicClient.getAlbums(type as any, size, offset);
   }
 
   async getAlbum(albumId: string): Promise<{ album: Album; songs: Song[] }> {
@@ -84,19 +105,28 @@ class ApiFacade {
   // ── Playlists ──
 
   async getPlaylists(): Promise<Playlist[]> {
-    return subsonicClient.getPlaylists();
+    const personal = await accountPlaylistRequest<LibraryPlaylists>('');
+    return personal ? personal.result.playlists : subsonicClient.getPlaylists();
   }
 
-  async getPlaylist(playlistId: string): Promise<{ playlist: Playlist; songs: Song[] }> {
-    return subsonicClient.getPlaylist(playlistId);
+  async getSharedPlaylists(): Promise<Playlist[]> {
+    const personal = await accountPlaylistRequest<LibraryPlaylists>('');
+    return personal ? personal.result.shared : (await subsonicClient.getPlaylists()).filter(playlist => playlist.public);
+  }
+
+  async getPlaylist(playlistId: string): Promise<{ playlist: LibraryPlaylist; songs: Song[] }> {
+    const personal = await accountPlaylistRequest<{ playlist: LibraryPlaylist; songs: Song[] }>(`/${encodeURIComponent(playlistId)}`);
+    return personal ? personal.result : subsonicClient.getPlaylist(playlistId);
   }
 
   async createPlaylist(name: string): Promise<void> {
-    return subsonicClient.createPlaylist(name);
+    if (!await accountPlaylistRequest('', 'POST', { name })) await subsonicClient.createPlaylist(name);
   }
 
   async deletePlaylist(playlistId: string): Promise<void> {
-    return subsonicClient.deletePlaylist(playlistId);
+    if (!await accountPlaylistRequest(`/${encodeURIComponent(playlistId)}`, 'DELETE')) {
+      await subsonicClient.deletePlaylist(playlistId);
+    }
   }
 
   async updatePlaylist(
@@ -107,7 +137,15 @@ class ApiFacade {
     songIndexToRemove?: number | number[],
     coverArtUri?: string | null
   ): Promise<void> {
-    return subsonicClient.updatePlaylist(playlistId, songIdToAdd, name, comment, songIndexToRemove);
+    const personal = await accountPlaylistRequest(`/${encodeURIComponent(playlistId)}`, 'PATCH',
+      { songIdToAdd, name, comment, songIndexToRemove });
+    if (!personal) await subsonicClient.updatePlaylist(playlistId, songIdToAdd, name, comment, songIndexToRemove);
+  }
+
+  async setPlaylistShared(playlistId: string, shared: boolean): Promise<void> {
+    if (!await accountPlaylistRequest(`/${encodeURIComponent(playlistId)}`, 'PATCH', { public: shared })) {
+      throw new Error('library_unavailable');
+    }
   }
 
   // ── Social / Scrobbling ──

@@ -1,202 +1,80 @@
-import React, { useState, useEffect, useCallback, memo, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, Image, findNodeHandle } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { useLibraryStore, useThemeStore, useConfigStore, usePlayerStore } from '../../store';
-import { AlbumCard, ArtistCard, TVFocusable, TVSidebar } from '../../components';
-import { subsonicApi } from '../../api/subsonic';
-import { CacheManager } from '../../services/CacheManager';
+import React, { useEffect, useState } from 'react';
+import { View } from 'react-native';
+import { useLibraryStore } from '../../store/libraryStore';
+import { usePersonalLibraryStore } from '../../store/personalLibraryStore';
+import { useLibraryRefresh } from '../../hooks/usePersonalLibrary';
+import type { TVLibrarySection, TVScreenProps } from '../../navigation/tvRoutes';
+import { TVAction, TVFeedback, TVHeading, TVPage, TVSongs, TVTiles, tvStyles } from './TVUI';
+import { albumTile, artistTile, playlistTile, playTVTrack } from './tvMedia';
 
-function resolvePlaylistCoverUri(playlistId: string, customUri?: string | null, remoteUri?: string | null): string | null {
-    const candidate = customUri || remoteUri || null;
-    if (!candidate) return null;
-    if (/^https?:\/\//i.test(candidate)) {
-        return CacheManager.getPlaylistCoverUri(playlistId, candidate) || candidate;
-    }
-    return candidate;
+const sections = [
+    { id: 'playlists', label: 'Playlists' }, { id: 'albums', label: 'Álbumes' },
+    { id: 'artists', label: 'Artistas' }, { id: 'saved', label: 'Guardados' },
+] as const;
+const pageSize = 48;
+
+export function TVLibraryScreen({ navigation, route }: TVScreenProps<'TVLibrary'>) {
+    const [section, setSection] = useState<TVLibrarySection>(route.params?.section ?? 'playlists');
+    const [limit, setLimit] = useState(pageSize);
+    const [refreshing, setRefreshing] = useState(false);
+    const { albums, artists, playlists, customPlaylistImages, isLoadingAlbums, isLoadingArtists, isLoadingPlaylists } = useLibraryStore();
+    const { selections, connectionKey, status } = usePersonalLibraryStore();
+
+    useLibraryRefresh(section === 'saved');
+    useEffect(() => {
+        setSection(route.params?.section ?? 'playlists');
+        setLimit(pageSize);
+    }, [route.params?.section]);
+
+    useEffect(() => {
+        const library = useLibraryStore.getState();
+        if (section === 'playlists' && !library.playlists.length && !library.isLoadingPlaylists) void library.fetchPlaylists();
+        if (section === 'albums' && !library.albums.length && !library.isLoadingAlbums) void library.fetchAlbums();
+        if (section === 'artists' && !library.artists.length && !library.isLoadingArtists) void library.fetchArtists();
+    }, [section]);
+
+    const refresh = async () => {
+        if (refreshing) return;
+        setRefreshing(true);
+        try {
+            const library = useLibraryStore.getState();
+            if (section === 'saved') await usePersonalLibraryStore.getState().load();
+            else await { playlists: library.fetchPlaylists, albums: library.fetchAlbums, artists: library.fetchArtists }[section]();
+        } finally {
+            setRefreshing(false);
+        }
+    };
+    const items = section === 'playlists' ? playlists : section === 'albums' ? albums : artists;
+    const loading = section === 'playlists' ? isLoadingPlaylists : section === 'albums' ? isLoadingAlbums : isLoadingArtists;
+    const savedSize = selections.albums.length + selections.artists.length + selections.songs.length;
+
+    return <TVPage preferred={`tab/${section}`}>
+        <TVHeading title="Biblioteca" detail="Explora tu servidor y vuelve a lo que guardaste." />
+        <View style={tvStyles.row}>
+            {sections.map(item => <TVAction key={item.id} focusKey={`tab/${item.id}`} selected={section === item.id}
+                label={item.label} onPress={() => { setSection(item.id); setLimit(pageSize); }} />)}
+            <TVAction label={refreshing ? 'Actualizando…' : 'Actualizar'} icon="refresh-outline" focusKey="library/refresh" onPress={() => void refresh()} />
+        </View>
+        {section === 'playlists' && <TVTiles namespace="library/playlists"
+            items={playlists.slice(0, limit).map(item => playlistTile(item, navigation, customPlaylistImages[item.id]))} />}
+        {section === 'albums' && <TVTiles namespace="library/albums" items={albums.slice(0, limit).map(item => albumTile(item, navigation))} />}
+        {section === 'artists' && <TVTiles namespace="library/artists" items={artists.slice(0, limit).map(item => artistTile(item, navigation))} />}
+        {section === 'saved' ? <>
+            <TVTiles title="Álbumes guardados" namespace="saved/albums" rail items={selections.albums.slice(0, limit).map(item => albumTile(item, navigation))} />
+            <TVTiles title="Artistas que sigues" namespace="saved/artists" rail items={selections.artists.slice(0, limit).map(item => artistTile(item, navigation))} />
+            {selections.songs.length > 0 && <View style={tvStyles.section}>
+                <TVHeading title="Canciones guardadas" />
+                <TVSongs songs={selections.songs.slice(0, limit)} onPlay={song => void playTVTrack(song, selections.songs, navigation)} />
+            </View>}
+            {!savedSize && <TVFeedback title={!connectionKey ? 'Vincula tu cuenta' : status === 'loading' ? 'Cargando guardados…'
+                : status === 'error' || status === 'legacy' || status === 'unlinked' ? 'Guardados no disponibles' : 'Aún no has guardado música'}
+                detail={!connectionKey ? 'Conecta tu cuenta desde Ajustes para ver tu biblioteca personal.'
+                    : status === 'ready' ? 'Guarda una canción, un álbum o un artista para encontrarlo aquí.' : undefined}
+                busy={status === 'loading'} />}
+        </> : !items.length && <TVFeedback busy={loading} title={loading ? 'Cargando…' : 'Esta sección está vacía'} />}
+        {(section === 'saved' ? Math.max(selections.albums.length, selections.artists.length, selections.songs.length) : items.length) > limit &&
+            <View style={tvStyles.section}>
+                <TVAction label="Mostrar más" icon="chevron-down" focusKey="library/more" onPress={() => setLimit(value => value + pageSize)} />
+            </View>}
+    </TVPage>;
 }
-
-type LibraryTab = 'albums' | 'artists' | 'playlists';
-
-const TVTabButton = memo(({ tab, label, isActive, onPress, onFocusChange, colors, hasTVPreferredFocus, btnRef, nextFocusLeft }: any) => (
-    <TVFocusable
-        btnRef={btnRef}
-        onPress={() => onPress(tab)}
-        onFocus={() => onFocusChange?.(`tab-${tab}`)}
-        hasTVPreferredFocus={hasTVPreferredFocus}
-        primaryColor={colors.primary}
-        borderRadius={25}
-        borderWidth={3}
-        nextFocusLeft={nextFocusLeft}
-        style={[
-            styles.tabButton,
-            isActive && { backgroundColor: colors.primary },
-        ]}
-    >
-        <Text style={[styles.tabButtonText, { color: isActive ? colors.black : colors.text }]}>
-            {label}
-        </Text>
-    </TVFocusable>
-));
-
-const FocusableCard = memo(({ children, onPress, colors, nextFocusLeft }: any) => (
-    <TVFocusable
-        onPress={onPress}
-        primaryColor={colors.primary}
-        borderRadius={12}
-        borderWidth={4}
-        nextFocusLeft={nextFocusLeft}
-        style={styles.cardWrapper}
-    >
-        {children}
-    </TVFocusable>
-));
-
-const TVPlaylistListItem = memo(({ playlist, customImage, onPress, colors, nextFocusLeft }: any) => (
-    <TVFocusable
-        onPress={onPress}
-        primaryColor={colors.primary}
-        focusScale={1.05}
-        borderRadius={12}
-        borderWidth={3}
-        nextFocusLeft={nextFocusLeft}
-        solidHighlight
-        style={[styles.playlistItem, { borderBottomColor: colors.surface + '40' }]}
-    >
-        {customImage ? (
-            <Image source={{ uri: customImage }} style={styles.playlistIcon} />
-        ) : (
-            <View style={[styles.playlistIcon, { backgroundColor: colors.surface }]}>
-                <Ionicons name="musical-notes" size={32} color={colors.textSecondary} />
-            </View>
-        )}
-        <View style={styles.playlistInfo}>
-            <Text style={[styles.playlistName, { color: colors.text }]}>{playlist.name}</Text>
-            <Text style={[styles.playlistMeta, { color: colors.textSecondary }]}>
-                {playlist.songCount} canciones • {Math.floor(playlist.duration / 60)} min
-            </Text>
-        </View>
-        <Ionicons name="chevron-forward" size={24} color={colors.textSecondary} />
-    </TVFocusable>
-));
-
-export const TVLibraryScreen = ({ navigation }: any) => {
-    const { albums, artists, playlists, fetchAlbums, fetchArtists, fetchPlaylists, customPlaylistImages } = useLibraryStore();
-    const { isConfigured } = useConfigStore();
-    const { currentTheme } = useThemeStore();
-    const { playSong, player } = usePlayerStore();
-    const colors = currentTheme.colors;
-
-    const [activeTab, setActiveTab] = useState<LibraryTab>('albums');
-
-    const homeButtonRef = useRef<any>(null);
-    const firstTabRef = useRef<any>(null);
-    const [homeNodeHandle, setHomeNodeHandle] = useState<number | undefined>(undefined);
-    const [firstTabNodeHandle, setFirstTabNodeHandle] = useState<number | undefined>(undefined);
-
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            if (homeButtonRef.current) setHomeNodeHandle(findNodeHandle(homeButtonRef.current) ?? undefined);
-            if (firstTabRef.current) setFirstTabNodeHandle(findNodeHandle(firstTabRef.current) ?? undefined);
-        }, 400);
-        return () => clearTimeout(timer);
-    }, []);
-
-    useEffect(() => {
-        if (isConfigured) { fetchAlbums(); fetchArtists(); fetchPlaylists(); }
-    }, [isConfigured]);
-
-    const handlePlaylistPress = useCallback((playlist: any) => {
-        navigation.navigate('TVPlaylistDetail', {
-            playlistId: playlist.id,
-            playlistName: playlist.name,
-            customImage: customPlaylistImages[playlist.id]
-        });
-    }, [navigation, customPlaylistImages]);
-
-    return (
-        <View style={styles.container}>
-            <TVSidebar homeButtonRef={homeButtonRef} firstContentNodeHandle={firstTabNodeHandle} />
-
-            <View style={styles.mainContent}>
-                <Text style={[styles.title, { color: colors.text }]}>Tu Biblioteca</Text>
-
-                {/* Tabs */}
-                <View style={styles.tabsRow}>
-                    <TVTabButton tab="albums" label="Álbumes" isActive={activeTab === 'albums'}
-                        onPress={setActiveTab} colors={colors} hasTVPreferredFocus
-                        btnRef={firstTabRef} nextFocusLeft={homeNodeHandle} />
-                    <TVTabButton tab="artists" label="Artistas" isActive={activeTab === 'artists'}
-                        onPress={setActiveTab} colors={colors} nextFocusLeft={homeNodeHandle} />
-                    <TVTabButton tab="playlists" label="Playlists" isActive={activeTab === 'playlists'}
-                        onPress={setActiveTab} colors={colors} nextFocusLeft={homeNodeHandle} />
-                </View>
-
-                {/* Content */}
-                <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
-                    {activeTab === 'albums' && (
-                        <View style={styles.gridContent}>
-                            {albums.map((album) => (
-                                <FocusableCard key={album.id} colors={colors}
-                                    onPress={() => navigation.navigate('TVAlbumDetail', { albumId: album.id, albumName: album.name })}
-                                    nextFocusLeft={homeNodeHandle}>
-                                    <View pointerEvents="none">
-                                        <AlbumCard album={album} size={90} onPress={() => { }} />
-                                    </View>
-                                </FocusableCard>
-                            ))}
-                        </View>
-                    )}
-                    {activeTab === 'artists' && (
-                        <View style={styles.gridContent}>
-                            {artists.map((artist) => (
-                                <FocusableCard key={artist.id} colors={colors}
-                                    onPress={() => navigation.navigate('TVArtistDetail', { artistId: artist.id, artistName: artist.name })}
-                                    nextFocusLeft={homeNodeHandle}>
-                                    <View pointerEvents="none">
-                                        <ArtistCard artist={artist} size={80} onPress={() => { }} />
-                                    </View>
-                                </FocusableCard>
-                            ))}
-                        </View>
-                    )}
-                    {activeTab === 'playlists' && (
-                        <View style={styles.playlistList}>
-                            {playlists.map((playlist) => (
-                                <TVPlaylistListItem key={playlist.id} playlist={playlist}
-                                    customImage={resolvePlaylistCoverUri(playlist.id, customPlaylistImages[playlist.id], playlist.coverArt)}
-                                    onPress={() => handlePlaylistPress(playlist)}
-                                    colors={colors} nextFocusLeft={homeNodeHandle} />
-                            ))}
-                        </View>
-                    )}
-                    <View style={{ height: 100 }} />
-                </ScrollView>
-            </View>
-        </View>
-    );
-};
-
-const styles = StyleSheet.create({
-    container: { flex: 1, flexDirection: 'row', padding: 27, overflow: 'hidden' },
-    mainContent: { flex: 1, padding: 30, paddingLeft: 40 },
-    title: { fontSize: 32, fontWeight: 'bold', marginBottom: 20 },
-    tabsRow: { flexDirection: 'row', gap: 10, marginBottom: 20 },
-    tabButton: {
-        paddingHorizontal: 16, paddingVertical: 8,
-        borderRadius: 20, borderWidth: 2, borderColor: 'transparent',
-    },
-    tabButtonText: { fontSize: 16, fontWeight: '600' },
-    gridContent: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 10, paddingLeft: 4 },
-    cardWrapper: { marginRight: 15, marginBottom: 15, borderRadius: 12 },
-    playlistList: { flex: 1, marginTop: 10 },
-    playlistItem: {
-        flexDirection: 'row', alignItems: 'center',
-        padding: 10, borderBottomWidth: 1, borderRadius: 10, marginBottom: 2,
-    },
-    playlistIcon: { width: 48, height: 48, borderRadius: 6, justifyContent: 'center', alignItems: 'center' },
-    playlistInfo: { flex: 1, marginLeft: 15 },
-    playlistName: { fontSize: 16, fontWeight: '600' },
-    playlistMeta: { fontSize: 14, marginTop: 4 },
-});
-
-export default TVLibraryScreen;

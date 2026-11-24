@@ -8,8 +8,7 @@
  *
  * Instead we drive a native `android.media.audiofx.DynamicsProcessing` 16-band
  * EQ (API 28+) attached to the audio session. To keep parity with the web:
- *  - Manual/preset mode uses the same 16 ISO center frequencies, so per-band
- *    gains map one-to-one.
+ *  - Manual/preset mode sends each band's gain directly with setGraphicEqGains.
  *  - AutoEQ produces arbitrary-Q parametric bands; we sample the *combined*
  *    magnitude response of those bands at the 16 ISO frequencies (identical
  *    math to the web's `calculateBiquadResponse`) and feed the resulting curve
@@ -33,6 +32,7 @@ const SAMPLE_RATE = 48000;
 const MAX_ABS_GAIN_DB = 24;
 
 interface EqualizerNativeModule {
+    setAudioSessionId(id: number): void;
     isSupported(): Promise<boolean>;
     setEnabled(enabled: boolean): void;
     setBands(freqs: number[], gains: number[]): void;
@@ -43,6 +43,15 @@ const native: EqualizerNativeModule | undefined =
     Platform.OS === 'android' ? (NativeModules.EqualizerModule as EqualizerNativeModule | undefined) : undefined;
 
 let supportedCache: boolean | null = null;
+
+/** Se llama tras preparar o cambiar la pista: nunca se usa la mezcla global. */
+export async function syncEqAudioSession(): Promise<void> {
+    if (!native || !NativeModules.TrackPlayerModule?.getAudioSessionId) return;
+    try {
+        const sessionId = await NativeModules.TrackPlayerModule.getAudioSessionId();
+        if (Number.isInteger(sessionId) && sessionId >= 0) native.setAudioSessionId(sessionId);
+    } catch { /* Antes de preparar una pista todavía no hay sesión. */ }
+}
 
 /** Whether a working native EQ is available on this device (Android 9+ with DynamicsProcessing). */
 export async function isEqSupported(): Promise<boolean> {
@@ -60,8 +69,7 @@ export async function isEqSupported(): Promise<boolean> {
 /**
  * Collapses a set of parametric (freq/gain/Q) bands into the 16 fixed ISO-band
  * gains by evaluating their combined magnitude response at each center frequency.
- * For plain 16-band manual EQ this returns essentially each band's own gain; for
- * AutoEQ it renders the parametric curve onto the graphic bands.
+ * AutoEQ renders its combined parametric curve onto the graphic bands.
  */
 export function bandsToFixedGains(bands: EqBand[]): number[] {
     return EQ_FREQUENCIES.map((fc) => {
@@ -99,6 +107,19 @@ export function setEqBands(bands: EqBand[]): void {
     } catch {
         /* ignore */
     }
+}
+
+/** Las barras gráficas son ganancias directas, sin sumar filtros vecinos. */
+export function setGraphicEqGains(gains: number[]): void {
+    if (!native) return;
+    const safeGains = EQ_FREQUENCIES.map((_, index) => {
+        const gain = gains[index];
+        return Number.isFinite(gain) ? Math.max(-12, Math.min(12, gain)) : 0;
+    });
+    try {
+        native.setBands([...EQ_FREQUENCIES], safeGains);
+        native.setEnabled(true);
+    } catch { /* El módulo nativo informa de disponibilidad por separado. */ }
 }
 
 export function setEqEnabled(enabled: boolean): void {

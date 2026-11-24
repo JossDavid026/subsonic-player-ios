@@ -51,12 +51,14 @@ export interface Song {
   coverArt?: string;
   duration: number;
   bitRate?: number;
+  size?: number; // bytes en el servidor
   contentType?: string;
   suffix?: string;
   path?: string;
   starred?: string; // Date string if starred
   // OpenSubsonic ReplayGain metadata (opcional; se usa para normalizar volumen).
   replayGain?: ReplayGain;
+  isrc?: string | string[];
 }
 
 /** Metadatos ReplayGain de OpenSubsonic. Ganancias en dB, picos en escala lineal. */

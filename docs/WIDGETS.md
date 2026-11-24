@@ -1,159 +1,193 @@
 # Widgets de pantalla de inicio
 
-Fecha: 24 de julio de 2026
+Actualizado: 15 de septiembre de 2026 · Subsonic Player 1.5.0
 
-## Punto de partida
+## Diseños y uso
 
-Los cuatro estilos de widget compartían un mismo defecto: la carátula era una
-miniatura pequeña sobre un fondo plano gris y el resto del widget quedaba vacío.
-Además había tres problemas concretos:
+En **Ajustes → Temas → Widgets** hay once diseños. La selección se guarda y
+se aplica a todas las instancias, incluso con la reproducción pausada. Las
+miniaturas muestran la portada actual; sin música se usa un marcador de posición.
 
-1. **No se usaba la portada como fondo.** Era lo que se pedía, y RemoteViews no
-   permite hacerlo con XML: no sabe recortar en círculo, redondear esquinas ni
-   desenfocar.
-2. **El proveedor pintaba el contenedor transparente** (`setBackgroundColor` a
-   `TRANSPARENT` sobre `widget_container`), así que el fondo del layout no se
-   veía nunca.
-3. **El selector de estilo parecía roto.** El estilo sólo viajaba al widget
-   dentro de `updateWidget`, que se llama desde eventos de reproducción; al
-   elegirlo en Ajustes sin música sonando, el widget no se repintaba.
+Para añadirlo: mantener pulsado el escritorio de Android → Widgets → Subsonic
+Player. El tamaño en celdas es orientativo: depende del launcher.
 
-## Cómo funciona ahora
+Las imágenes de `ejemplos/` son referencias visuales. Sus seis formatos se
+implementan con layouts nativos, iconos vectoriales y la carátula de cada canción.
+No se incluyen las canciones ni las portadas de las referencias.
 
-```
-playerStore ──updateWidget(title, artist, isPlaying, coverUrl, accent, style)──┐
-widgetStore ──setStyle(style)──────────────────────────────────────────────────┤
-                                                                               ▼
-                                                                        WidgetModule
-                                            (descarga la portada, la reescala a ≤512 px
-                                             y la guarda en widget_cover_src.png)
-                                                                               │
-                                                                               ▼
-                                                                   MusicWidgetProvider
-                                              (lee el tamaño real de cada instancia y
-                                               genera fondo + miniatura con WidgetArtwork)
-                                                                               │
-                                                              setImageViewBitmap ▼
-                                                                           Launcher
-```
+| Identificador | Nombre | Tamaño orientativo | Diseño |
+| --- | --- | --- | --- |
+| `lyrics` | Letras | 4 × 3 | Portada de fondo, versos adaptables, progreso y controles |
+| `artwork_square` | Portada | 2 × 3 | Portada de fondo, controles centrados, repetir, aleatorio y progreso |
+| `vinyl_wide` | Vinilo amplio | 4 × 3 | Portada circular a la derecha con anillo de progreso |
+| `artwork_strip` | Franja | 4 × 1 | Portada panorámica, controles y barra de progreso |
+| `album_stack` | Tarjeta vertical | 2 × 3 | Portada superior alargada, texto centrado y controles |
+| `album_wide` | Tarjeta horizontal | 4 × 2 | Portada lateral, controles y volumen al ampliar |
+| `album_pill` | Cápsula | 2 × 1 | Portada alargada y botón grande de reproducción |
+| `style_a` | Vinilo clásico | 4 × 2 | Portada circular a la izquierda |
+| `style_b` | Panorámico | 4 × 2 | Texto y controles sobre la carátula |
+| `style_c` | Tarjeta clásica | 4 × 2 | Portada pequeña a la derecha |
+| `style_d` | Compacto | 4 × 1 | Portada, texto y controles en una fila |
 
-### Reparto de responsabilidades
+Los seis diseños de ejemplos usan el color del tema sobre una superficie oscura.
+El acento se aclara para mantener legibles el texto y los controles. Letras usa
+la portada como fondo, texto blanco, un velo negro del 65 % y un degradado inferior.
+Sin portada muestra una superficie oscura derivada del tema. Las miniaturas del
+selector reflejan este diseño.
 
-| Pieza | De qué se ocupa |
+### Al redimensionar
+
+Los formatos nuevos se adaptan al espacio disponible:
+
+- Por debajo de 156 dp de alto, las tarjetas pasan a cápsula.
+- Un vinilo amplio de menos de 184 dp de alto pasa a franja; si es estrecho,
+  pasa a portada cuadrada.
+- Una portada cuadrada de menos de 176 dp de alto pasa a franja. Repetir y
+  aleatorio se muestran desde 224 dp de alto.
+- La franja oculta el texto por debajo de 280 dp de ancho y conserva la
+  descripción accesible de la canción.
+- El volumen aparece en la tarjeta horizontal desde 396 dp de ancho.
+- Letras usa una fila compacta sólo por debajo de 136 dp de alto; con texto del
+  sistema ampliado más de 1,3 veces, el límite pasa a 176 dp. Conserva varias
+  líneas y pausa; desde 300 dp de ancho también permite pasar a la siguiente pista.
+- En Letras, el formato completo muestra título, anterior, pausa y siguiente.
+  Desde 272 dp de ancho añade aleatorio y repetir; desde 384 dp añade volumen.
+  Con escala de texto normal, la portada pequeña y el artista aparecen desde
+  160 dp de alto, el progreso desde 168 dp, la línea siguiente desde 248 dp y el
+  estado de la letra desde 300 dp. Estos elementos secundarios se ocultan antes
+  cuando el texto del sistema está ampliado, para dejar espacio al verso.
+
+El verso usa el espacio restante y se ajusta entre 12 y 28 sp (12–20 sp en formato
+compacto) con el autoajuste nativo de Android 8 o posterior. Se permiten hasta
+ocho líneas, seis en compacto. Los casos extremos conservan elipsis y una
+descripción accesible con el texto; tocar el fondo abre la app.
+
+El mínimo de redimensionado es 180 × 68 dp. Los controles nuevos tienen áreas
+táctiles de al menos 48 dp. Se construyen vistas para ambas orientaciones,
+siguiendo las opciones de tamaño que proporciona Android:
+[layouts flexibles de widgets](https://developer.android.com/develop/ui/views/appwidgets/layouts).
+
+## Reproducción y sincronización
+
+Desde el 2026-11-12 el módulo informa cuántos widgets hay, si usan letras y si
+la pantalla está encendida. JS descubre ese estado una vez al iniciar y al volver
+a primer plano; los demás cambios llegan por eventos nativos. Sin widgets o con
+pantalla apagada, los avances no cruzan el puente ni buscan portadas o letras
+para el launcher. Al añadir un widget o encender la pantalla se publica el estado
+actual, incluso en pausa; no se espera a cambiar de canción.
+
+La deduplicación del porcentaje sucede antes del puente y antes de escribir
+SharedPreferences. Una hora simulada sin widgets elimina las 3.600 publicaciones
+de progreso; una pista de una hora con widget requiere 100 cambios de porcentaje
+(hasta 101 incluyendo el final), además de metadatos y cambios de modos.
+
+Las letras se cargan por demanda del reproductor visible o del widget de letras.
+El reproductor sólo consulta posición a 250 ms cuando muestra letras sincronizadas,
+está reproduciendo y la app está activa. En pausa, cola, vista inmersiva, sin letra
+sincronizada o en segundo plano elimina hasta 14.400 consultas nativas por hora;
+los seeks en pausa usan el estado local. El progreso del servicio de audio conserva
+`progressUpdateEventInterval: 1`, necesario para escuchas y temporizador de sueño.
+
+
+`playerStore`, `themeStore` y `widgetStore` → `WidgetPlayback.ts` →
+`WidgetModule.kt` → `MusicWidgetProvider.kt` → launcher.
+
+- **Metadatos y portada:** se publican al cambiar de pista, imagen, estado,
+  tema o estilo. Pausar no vuelve a descargar una portada ya guardada.
+- **Progreso y modos:** viajan por `updatePlayback`; el launcher recibe una
+  actualización parcial al cambiar el porcentaje entero o repetir/aleatorio.
+  No se reconstruyen los fondos en cada avance.
+- **Controles:** las acciones se envían al estado de reproducción de Subsonic.
+  Anterior mantiene el comportamiento de reiniciar o retroceder del reproductor.
+  Repetir alterna desactivado → cola → canción → desactivado.
+- **Volumen:** ajusta el volumen multimedia del dispositivo.
+- **Letras:** `lyricsStore` y `WidgetLyrics.ts` publican el verso según la posición
+  real, también al avanzar o retroceder. `updateLyrics` actualiza texto y progreso;
+  conserva los bitmaps de portada enviados al launcher. Las letras planas muestran un fragmento estático
+  identificado como “Sin sincronización”. Se distinguen carga, error e instrumental.
+- **Sin proceso activo:** tocar un control abre la app. No se envían teclas
+  multimedia a otra aplicación que pueda estar reproduciendo audio.
+
+### Archivos principales
+
+| Archivo | Responsabilidad |
 | --- | --- |
-| `WidgetModule.kt` | Puente con JS. Descarga o lee la portada, la reescala y la guarda **sin recortar**. No sabe nada de estilos ni de tamaños. |
-| `WidgetArtwork.kt` | Todo el dibujo: recorte por proporción, desenfoque, velo, degradado, máscara circular y cuadrada redondeada. |
-| `MusicWidgetProvider.kt` | Decide qué se pinta: elige layout, pregunta al launcher el tamaño de **esa** instancia y encarga los bitmaps a la medida. |
-| `res/layout/widget_music_style_*.xml` | Estructura y colores por defecto (los que se ven cuando todavía no hay portada). |
+| `src/widgets/designs.ts` | Catálogo, nombres, tamaños y validación de estilos persistidos |
+| `src/components/WidgetPicker.tsx` | Selección accesible y guía para añadir widgets |
+| `src/components/WidgetPreview.tsx` | Miniaturas específicas de cada diseño |
+| `src/services/WidgetPlayback.ts` | Evitar publicaciones de metadatos repetidas |
+| `WidgetModule.kt` | Estado nativo, controles y caché de portada |
+| `ExampleWidgetRenderer.kt` | Tamaños, apariencia y actualizaciones de los seis diseños nuevos |
+| `WidgetArtwork.kt` | Recortes, fondos, botones y progreso dibujados en bitmaps |
+| `LyricsWidgetRenderer.kt` | Versos adaptables, portada, progreso y controles del widget de letras |
 
-El recorte no se hace en el módulo a propósito: la forma depende del estilo
-elegido y el tamaño del fondo depende de cuánto haya estirado el usuario ese
-widget concreto. Ninguna de las dos cosas se conoce en el momento de la
-descarga, y hay que rehacerlas al redimensionar (`onAppWidgetOptionsChanged`).
+Los archivos Kotlin están en
+`android/app/src/main/java/com/subsonic/player/widget/`.
 
-## Decisiones que no son obvias
+## Decisiones de implementación
 
-**El desenfoque es una reducción seguida de una ampliación.** Se reduce el
-bitmap entre 3 y 8 veces y se vuelve a ampliar con filtrado bilineal. No es un
-gaussiano real, pero para un fondo es indistinguible. La alternativa era
-RenderScript (obsoleto desde API 31) o `RenderEffect` (API 31+ y sólo aplicable
-a vistas reales, no a RemoteViews).
+Las formas y los fondos se dibujan antes de enviarlos a `RemoteViews`, porque
+el launcher no admite vistas personalizadas. Los fondos y recortes se limitan a
+90 000 píxeles por bitmap; los botones usan 96 × 96 y el anillo 192 × 192.
+El radio se ajusta a la reducción del bitmap para conservar las esquinas.
 
-**El fondo se limita a 90 000 píxeles.** Los bitmaps de un widget viajan al
-launcher por Binder y la transacción entera no llega a 1 MB. 90 000 px en
-ARGB_8888 son unos 360 KB, que deja sitio para la miniatura. Como la imagen va
-desenfocada, la pérdida de resolución no se nota.
+El desenfoque se calcula sobre ese bitmap con tres pasadas separables de filtro
+de caja. Sustituye la reducción adicional seguida de ampliación que producía
+bloques visibles. El coste es lineal en píxeles y se aplica a los fondos que
+solicitan desenfoque, incluidos los cuatro diseños clásicos. Las miniaturas
+permanecen nítidas. El fondo se compone sobre negro si la portada tiene transparencia.
 
-**Las esquinas redondeadas van pintadas en el bitmap.** RemoteViews no puede
-recortar una `ImageView` a un `outline`. El radio se toma de
-`android.R.dimen.system_app_widget_background_radius` en API 31+, que es
-exactamente con el que el sistema recorta el widget: cualquier otro valor deja
-asomar una esquina de imagen fuera del contenedor.
+La descarga de portada usa un ejecutor y un identificador de generación. Una
+descarga antigua no puede reemplazar la imagen de una pista nueva. Cada trabajo
+escribe un temporal y sólo publica el archivo si sigue correspondiendo a la
+canción actual. Se admiten archivos, URI `content://` y HTTP(S), con tiempos
+máximos de conexión y lectura de cinco segundos.
 
-**Los colores sólo se fuerzan cuando hay portada.** Sin imagen, el widget deja
-los colores del XML (`res/color/` y `res/color-v31/`, que en Android 12+ se
-resuelven con los colores dinámicos del sistema) para que el launcher los pinte
-con el tema de la pantalla de inicio, no con el tema oscuro forzado de la app.
-Con imagen se impone texto blanco y chips oscuros bajo los botones, que es lo
-único legible sobre cualquier carátula.
+Se corrigieron los recursos `widget_surface` y `widget_primary` de `res/color`
+y `res/color-v31`: usaban una etiqueta `color` inválida para un archivo de color
+independiente. AAPT los compilaba, pero al inflarlos Android lanzaba
+`Resources.NotFoundException`. Ahora usan selectores válidos. El color de texto
+base tampoco depende de recursos del sistema introducidos después de API 24.
 
-**Todos los estilos comparten los mismos ids.** `widget_backdrop`,
-`widget_cover`, `widget_title`, `widget_artist` y los tres botones existen en
-los cuatro layouts. Si el proveedor toca un id que no está en el layout elegido,
-RemoteViews lanza `ActionException` y el widget se queda en «Error al cargar el
-widget». El estilo B no usa miniatura, pero declara `widget_cover` oculta en vez
-de omitirla.
+Los controles de cada diseño se actualizan sólo si existen en su layout. La
+cápsula, por ejemplo, sólo declara el botón de reproducción. Esto evita errores
+`RemoteViews.ActionException` al cambiar de estilo o tamaño.
 
-## Los cuatro estilos
+Los metadatos usan `maxLines=1` y elipsis; los versos permiten varias líneas.
+`singleLine` habilitaba un área horizontal
+de desplazamiento muy ancha que podía dejar el texto centrado fuera del widget;
+se comprobó la posición del texto en las capturas nativas y en la instrumentación.
 
-| Estilo | Aspecto | Fondo |
-| --- | --- | --- |
-| A · Vinilo | Miniatura circular de 78 dp a la izquierda, texto y controles a la derecha | Carátula muy desenfocada (÷8) y oscurecida |
-| B · Portada a sangre | La carátula ocupa el widget entero; texto y controles abajo | Carátula suave (÷3) con degradado inferior fuerte |
-| C · Tarjeta | Texto a la izquierda, portada cuadrada redondeada de 64 dp a la derecha | Carátula muy desenfocada |
-| D · Píldora | Formato bajo: portada de 46 dp, texto y controles compactos | Carátula muy desenfocada |
+## Verificación
 
-Si el usuario no ha elegido estilo, cada instancia toma uno según
-`appWidgetId % 4`, como ya hacía antes.
+```bash
+npm run test:widgets
+npm run test:audio-lyrics
+npx tsc --noEmit
+cd android
+./gradlew :app:connectedDebugAndroidTest \
+  -Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk-amd64
+```
 
-## Ficheros
+`WidgetRenderInstrumentation` infla y actualiza las vistas de los siete diseños
+con once tamaños, con/sin portada y dos escalas de texto: **308 combinaciones**.
+Comprueba tamaños táctiles, límites, acciones y la descripción de reproducir/pausar.
+En Letras también comprueba que un verso largo cabe en tamaños habituales,
+que las actualizaciones parciales cambian texto y modos y que conservan el fondo.
+También guarda capturas nativas en `files/widget-review` del almacenamiento
+externo de la app de prueba. No introduce dependencias nuevas en producción.
 
-**Nuevos**
+El selector se revisó a 320 y 375 px, en horizontal y sin portada, incluyendo
+la persistencia de la selección y los estados accesibles. La vista previa en
+navegador usa datos de prueba; los layouts Android se verifican en el emulador.
 
-- `android/app/src/main/java/com/subsonic/player/widget/WidgetArtwork.kt`
-- `android/app/src/main/res/drawable/ic_widget_play.xml`, `ic_widget_pause.xml`,
-  `ic_widget_prev.xml`, `ic_widget_next.xml`
-- `android/app/src/main/res/drawable/widget_chip_on_art.xml`,
-  `widget_chip_flat.xml`, `widget_play_button.xml`,
-  `widget_cover_placeholder.xml`, `widget_cover_placeholder_round.xml`
+## Límites
 
-**Modificados**
-
-- `android/app/src/main/java/com/subsonic/player/widget/MusicWidgetProvider.kt`
-  — reescrito: render por instancia, fondo con carátula, `setStyle`,
-  `onAppWidgetOptionsChanged`, eliminado el contenedor transparente.
-- `android/app/src/main/java/com/subsonic/player/widget/WidgetModule.kt`
-  — guarda la portada original en `widget_cover_src.png` (escritura en temporal
-  y renombrado, porque el proveedor puede estar leyendo la anterior) y añade
-  `setStyle`.
-- `android/app/src/main/res/layout/widget_music_style_a|b|c|d.xml` — reescritos
-  sobre `FrameLayout` con `widget_backdrop` al fondo.
-- `android/app/src/main/res/values/colors.xml` — dos colores nuevos,
-  `widget_on_surface_variant` y `widget_control_chip`. Los otros tres
-  (`widget_surface`, `widget_on_surface`, `widget_primary`) **no** se declaran
-  aquí: ya existen en `res/color/` y declararlos otra vez es un recurso
-  duplicado y un error de compilación.
-- `android/app/src/main/res/xml/widget_music_info.xml` — `minHeight` sube de
-  40 dp a 60 dp y se añaden `targetCell`, `maxResize`, `previewLayout` y
-  descripción.
-- `android/app/src/main/res/values/strings.xml` — `widget_music_description`.
-- `src/store/widgetStore.ts` — al cambiar de estilo llama a
-  `WidgetModule.setStyle` para repintar en el acto.
-
-## Casos de prueba manual
-
-1. Añadir un widget sin haber reproducido nada: se ve el marcador de posición,
-   sin fondo de imagen y con los colores del sistema.
-2. Reproducir una canción con portada: el fondo pasa a ser la carátula
-   desenfocada y el texto se vuelve blanco.
-3. Cambiar de canción: fondo y miniatura cambian a la vez, sin quedarse con la
-   portada anterior.
-4. Redimensionar el widget a lo ancho y a lo alto: el fondo se regenera con la
-   nueva proporción y no aparece estirado.
-5. Cambiar el estilo en Ajustes → Temas con la música parada: el widget cambia
-   inmediatamente.
-6. Reproducir una canción sin portada tras otra que sí la tenía: el fondo
-   desaparece en vez de quedarse con la imagen anterior.
-7. Probar en tema claro y oscuro del sistema, y en Android 12+ con colores
-   dinámicos activos.
-
-## Limitaciones conocidas
-
-- La portada se descarga en un hilo suelto dentro de `WidgetModule`. Si la red
-  falla, el widget se queda sin fondo (no con el de la canción anterior), que es
-  el comportamiento menos confuso.
-- El desenfoque se recalcula al redimensionar, no de forma continua durante el
-  arrastre: el launcher sólo notifica el tamaño final.
-- Antes de Android 12 el botón de reproducción no se puede tintar con el acento
-  del tema (RemoteViews no expone `setBackgroundTintList`); se queda con el
-  color estático del drawable.
+- Los widgets de escritorio sólo están implementados en Android.
+- Las letras avanzan mientras hay una sesión de reproducción activa. Las letras
+  disponibles dependen del servidor, LRCLIB o lyrics.ovh (letra plana); se reutilizan las copias guardadas.
+- El anillo y la barra muestran progreso; no se arrastran para buscar una posición.
+- Si falla la descarga se muestra el marcador, no la portada de otra pista.
+- El fondo se regenera al recibir el tamaño final del launcher, no en cada
+  fotograma del arrastre.
+- Los controles de los cuatro diseños clásicos mantienen sus tamaños originales.

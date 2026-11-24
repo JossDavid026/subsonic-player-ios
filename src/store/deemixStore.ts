@@ -1,11 +1,10 @@
 import { create } from 'zustand/react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accountStorage as AsyncStorage } from '../services/tvAccountStorage';
 import { AppState, type AppStateStatus } from 'react-native';
 import {
   deemixApi,
   isJobActive,
   type DeemixImport,
-  type DeemixUnresolvedRow,
   type DeemixJob,
   type DeemixLibrary,
   type DeemixBitrate,
@@ -50,10 +49,7 @@ interface DeemixState {
   pendingLinks: string[];
 
   imports: DeemixImport[];
-  isImporting: boolean;
-  /** informe de filas sin resolver de la última importación consultada */
-  unresolvedRows: DeemixUnresolvedRow[];
-  unresolvedForImport: string | null;
+  importsError: string | null;
 
   libraryId: string | null;
   bitrate: number;
@@ -64,6 +60,7 @@ interface DeemixState {
 
   checkStatus: () => Promise<void>;
   saveArl: (arl: string) => Promise<{ ok: boolean; deezerUser?: string | null; error?: string }>;
+  removeArl: () => Promise<{ ok: boolean; error?: string }>;
   setSearchType: (type: DeemixSearchType) => void;
   search: (term: string) => Promise<void>;
   clearSearch: () => void;
@@ -74,12 +71,10 @@ interface DeemixState {
   openAlbum: (id: string) => Promise<void>;
   browseBack: () => void;
   resetBrowse: () => void;
-  loadJobs: () => Promise<void>;
-  importCsv: (name: string, csv: string) => Promise<{ ok: boolean; error?: string; discarded?: number }>;
-  loadImports: () => Promise<void>;
-  makePlaylist: (name: string, csv: string) => Promise<{ ok: boolean; error?: string; added?: number; total?: number; missing?: number }>;
-  loadUnresolved: (id: string) => Promise<void>;
-  clearUnresolved: () => void;
+  loadJobs: (current?: () => boolean) => Promise<void>;
+  importCsv: (name: string, csv: string) => Promise<{ ok: boolean; error?: string }>;
+  loadImports: (current?: () => boolean) => Promise<void>;
+  retryImport: (id: string) => Promise<{ ok: boolean; error?: string }>;
   cancelJob: (id: string) => Promise<void>;
   clearFinished: () => Promise<void>;
 
@@ -105,6 +100,29 @@ const ERROR_MESSAGES: Record<string, string> = {
   csv_empty_or_unreadable: 'No pude leer ese CSV.',
   no_songs_found_in_library: 'Ninguna canción del CSV está en tu biblioteca todavía. Descárgalas primero.',
   name_required: 'Ponle un nombre a la playlist.',
+  body_too_large: 'La petición supera el límite de 2 MB.',
+  csv_row_limit: 'El CSV supera el límite de 5,000 filas.',
+  too_many_active_imports: 'Ya hay una importación en marcha.',
+  navidrome_credentials_missing: 'Guarda tus credenciales de Navidrome en Configuración del servidor.',
+  navidrome_account_changed: 'La cuenta de Navidrome cambió. Vuelve a conectar la cuenta de esta importación.',
+  library_unavailable: 'No se pudo verificar en Navidrome.',
+  download_not_allowed: 'La cuenta no tiene permiso de descarga.',
+  download_not_requested: 'No está en tu biblioteca.',
+  download_canceled: 'La descarga se canceló.',
+  download_failed: 'Deemix no completó la descarga.',
+  deemix_search_unavailable: 'No se pudo consultar el catálogo de Deezer.',
+  not_in_deezer: 'No se encontró una grabación que coincida en Deezer.',
+  not_indexed: 'El archivo no apareció en Navidrome después del escaneo.',
+  scan_unavailable: 'No se pudo consultar o iniciar el escaneo de Navidrome.',
+  scan_timeout: 'Se agotó el tiempo de espera del escaneo.',
+  scan_waiting_for_automatic: 'Esperando el escaneo automático de Navidrome.',
+  playlist_creation_unconfirmed: 'Navidrome no confirmó la creación. El reintento buscará esa misma playlist.',
+  playlist_write_failed: 'No se pudo guardar la playlist en Navidrome.',
+  playlist_tracks_unconfirmed: 'Navidrome no confirmó todas las pistas de la playlist.',
+  playlist_report_not_saved: 'No se pudo guardar el reporte en el comentario de Navidrome.',
+  ambiguous: 'Hay varias grabaciones posibles.',
+  not_found: 'No está en tu biblioteca.',
+  no_match: 'No se encontró una coincidencia en tu biblioteca.',
 };
 
 export function describeDeemixError(code: string | undefined): string {
@@ -115,9 +133,11 @@ export function describeDeemixError(code: string | undefined): string {
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let appStateSubscription: { remove: () => void } | null = null;
 let pollingRequested = false;
+let pollingGeneration = 0;
 
 const pendingStatusRequests = new Map<string, Promise<void>>();
 let statusToken: string | null = null;
+let importsToken: string | null = null;
 
 export const useDeemixStore = create<DeemixState>((set, get) => ({
   status: null,
@@ -142,9 +162,7 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
   jobs: [],
   pendingLinks: [],
   imports: [],
-  isImporting: false,
-  unresolvedRows: [],
-  unresolvedForImport: null,
+  importsError: null,
 
   libraryId: null,
   bitrate: 1,
@@ -220,6 +238,23 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
       const { deezerUser } = await deemixApi.saveArl(token, arl.trim());
       await get().checkStatus();
       return { ok: true, deezerUser };
+    } catch (e: any) {
+      return { ok: false, error: describeDeemixError(e?.code) };
+    }
+  },
+
+  /**
+   * Borra el ARL guardado en el servidor. Es la única salida cuando el guardado
+   * caducó: el estado sigue diciendo que existe, así que sin esto la pantalla
+   * daba por hecho que no hacía falta pedir uno nuevo.
+   */
+  removeArl: async () => {
+    const token = useAuthStore.getState().token;
+    if (!token) return { ok: false, error: describeDeemixError('session_required') };
+    try {
+      await deemixApi.deleteArl(token);
+      await get().checkStatus();
+      return { ok: true };
     } catch (e: any) {
       return { ok: false, error: describeDeemixError(e?.code) };
     }
@@ -355,12 +390,12 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
       browseError: null,
     }),
 
-  loadJobs: async () => {
+  loadJobs: async (current = () => true) => {
     const token = useAuthStore.getState().token;
     if (!token) return;
     try {
       const { jobs } = await deemixApi.listJobs(token);
-      set({ jobs });
+      if (current() && useAuthStore.getState().token === token) set({ jobs });
     } catch {
       /* la siguiente vuelta del sondeo reintenta */
     }
@@ -368,61 +403,49 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
 
   importCsv: async (name: string, csv: string) => {
     const token = useAuthStore.getState().token;
-    const libraryId = get().libraryId;
     if (!token) return { ok: false, error: describeDeemixError('session_required') };
-    if (!libraryId) return { ok: false, error: describeDeemixError('invalid_library') };
-    set({ isImporting: true });
+    const { libraryId, status, bitrate } = get();
     try {
-      const { discardedRows } = await deemixApi.createImport(token, {
-        name,
-        csv,
-        libraryId,
-        bitrate: get().bitrate,
-      });
-      await get().loadImports();
-      get().startPolling();
-      return { ok: true, discarded: discardedRows };
-    } catch (e: any) {
-      return { ok: false, error: describeDeemixError(e?.code) };
-    } finally {
-      set({ isImporting: false });
+      await deemixApi.createImport(token, { name, csv, libraryId: status?.allowed ? libraryId ?? undefined : undefined, bitrate });
+      if (useAuthStore.getState().token === token) {
+        await get().loadImports();
+        if (pollingRequested) get().startPolling();
+      }
+      return { ok: true };
+    } catch (error: any) {
+      return { ok: false, error: describeDeemixError(error?.code) };
     }
   },
 
-  makePlaylist: async (name: string, csv: string) => {
-    const token = useAuthStore.getState().token;
-    if (!token) return { ok: false, error: describeDeemixError('session_required') };
-    try {
-      const r = await deemixApi.createPlaylistFromCsv(token, { name, csv });
-      return { ok: true, added: r.added, total: r.total, missing: r.missingCount };
-    } catch (e: any) {
-      return { ok: false, error: describeDeemixError(e?.code) };
-    }
-  },
-
-  loadImports: async () => {
+  loadImports: async (current = () => true) => {
     const token = useAuthStore.getState().token;
     if (!token) return;
+    if (importsToken !== token) {
+      importsToken = token;
+      set({ imports: [], importsError: null });
+    }
     try {
       const { imports } = await deemixApi.listImports(token);
-      set({ imports });
-    } catch {
-      /* el siguiente sondeo reintenta */
+      if (current() && useAuthStore.getState().token === token) set({ imports, importsError: null });
+    } catch (error: any) {
+      if (current() && useAuthStore.getState().token === token) set({ importsError: describeDeemixError(error?.code) });
     }
   },
 
-  loadUnresolved: async (id: string) => {
+  retryImport: async (id: string) => {
     const token = useAuthStore.getState().token;
-    if (!token) return;
+    if (!token) return { ok: false, error: describeDeemixError('session_required') };
     try {
-      const detail = await deemixApi.getImport(token, id);
-      set({ unresolvedRows: detail.unresolvedRows || [], unresolvedForImport: id });
-    } catch {
-      set({ unresolvedRows: [], unresolvedForImport: null });
+      await deemixApi.retryImport(token, id);
+      if (useAuthStore.getState().token === token) {
+        await get().loadImports();
+        if (pollingRequested) get().startPolling();
+      }
+      return { ok: true };
+    } catch (error: any) {
+      return { ok: false, error: describeDeemixError(error?.code) };
     }
   },
-
-  clearUnresolved: () => set({ unresolvedRows: [], unresolvedForImport: null }),
 
   cancelJob: async (id: string) => {
     const token = useAuthStore.getState().token;
@@ -447,50 +470,43 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
    * pidiendo desde el teléfono sólo gasta batería y datos sin aportar nada.
    */
   startPolling: () => {
+    get().stopPolling();
     pollingRequested = true;
-
-    const scheduleNext = () => {
-      const hasActive =
-        get().jobs.some(isJobActive) || get().imports.some((item) => item.status === 'resolving');
-      pollTimer = setTimeout(tick, hasActive ? ACTIVE_POLL_MS : IDLE_POLL_MS);
-    };
-
-    const tick = async () => {
-      await get().loadJobs();
-      if (get().imports.some((item) => item.status === 'resolving')) await get().loadImports();
-      if (!pollingRequested) return;
-      scheduleNext();
-    };
-
+    let foreground = AppState.currentState === 'active';
     const clearTimer = () => {
-      if (pollTimer) {
-        clearTimeout(pollTimer);
-        pollTimer = null;
-      }
+      if (pollTimer !== null) clearTimeout(pollTimer);
+      pollTimer = null;
     };
-
-    clearTimer();
-    pollTimer = setTimeout(tick, 0);
-
-    if (!appStateSubscription) {
-      appStateSubscription = AppState.addEventListener('change', (state: AppStateStatus) => {
-        if (!pollingRequested) return;
-        if (state === 'active') {
-          clearTimer();
-          pollTimer = setTimeout(tick, 0);
-        } else {
-          clearTimer();
-        }
-      });
-    }
+    const resume = () => {
+      const generation = ++pollingGeneration;
+      clearTimer();
+      const current = () => pollingRequested && foreground && generation === pollingGeneration;
+      const tick = async () => {
+        pollTimer = null;
+        if (!current()) return;
+        const importsActive = () => get().imports.some(item => item.status !== 'done' && item.status !== 'failed');
+        const shouldLoadJobs = get().status?.allowed !== false;
+        if (shouldLoadJobs) await get().loadJobs(current);
+        if (!current()) return;
+        if (get().importsError || importsActive()) await get().loadImports(current);
+        if (!current()) return;
+        const hasActive = (shouldLoadJobs && get().jobs.some(isJobActive)) || importsActive();
+        pollTimer = setTimeout(tick, hasActive ? ACTIVE_POLL_MS : IDLE_POLL_MS);
+      };
+      if (current()) pollTimer = setTimeout(tick, 0);
+    };
+    appStateSubscription = AppState.addEventListener('change', (state: AppStateStatus) => {
+      foreground = state === 'active';
+      resume(); // Invalidates the request that may still be in flight.
+    });
+    resume();
   },
 
   stopPolling: () => {
     pollingRequested = false;
-    if (pollTimer) {
-      clearTimeout(pollTimer);
-      pollTimer = null;
-    }
+    pollingGeneration++;
+    if (pollTimer !== null) clearTimeout(pollTimer);
+    pollTimer = null;
     appStateSubscription?.remove();
     appStateSubscription = null;
   },
@@ -510,8 +526,7 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
       jobs: [],
       pendingLinks: [],
       imports: [],
-      unresolvedRows: [],
-      unresolvedForImport: null,
+      importsError: null,
     });
   },
 }));

@@ -23,16 +23,25 @@ export function getOnPrimaryColor(color: string): string {
 }
 
 export function getThemeChrome(theme: Theme) {
+  const elevatedSurface = theme.flags?.useGlassmorphism
+    ? withOpacity(theme.colors.black, 0.64)
+    : theme.colors.surfaceElevated ?? theme.colors.surface;
+
   return {
     onPrimary: getOnPrimaryColor(theme.colors.primary),
-    border: withOpacity(theme.colors.text, 0.12),
+    border: theme.colors.borderSubtle ?? withOpacity(theme.colors.text, 0.12),
     primarySoft: withOpacity(theme.colors.primary, 0.14),
     mutedSurface: withOpacity(theme.colors.text, 0.06),
+    pressedSurface: theme.colors.surfacePressed ?? withOpacity(theme.colors.text, 0.11),
+    success: theme.colors.success ?? '#55c98a',
+    warning: theme.colors.warning ?? '#f1b75b',
+    danger: theme.colors.danger ?? '#ff7373',
+    scrim: theme.colors.scrim ?? 'rgba(0, 0, 0, 0.58)',
     dock: theme.flags?.useGlassmorphism
       ? withOpacity(theme.colors.black, 0.84)
       : theme.colors.background,
-    elevatedSurface: theme.flags?.useGlassmorphism
-      ? withOpacity(theme.colors.black, 0.64)
-      : theme.colors.surface,
+    elevatedSurface,
+    // Sheets cover controls; translucent themes still need an opaque reading surface.
+    sheetSurface: theme.flags?.useGlassmorphism ? withOpacity(theme.colors.black, 1) : elevatedSurface,
   };
 }

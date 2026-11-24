@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_container" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_surface_pill">
+    <ImageView android:id="@+id/widget_backdrop" style="@style/WidgetExampleBackdrop" />
+    <ImageView android:id="@+id/widget_cover" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:layout_marginStart="40dp" android:layout_marginEnd="6dp" android:layout_marginTop="6dp" android:layout_marginBottom="6dp"
+        android:scaleType="fitXY" android:contentDescription="@null" android:src="@drawable/widget_cover_placeholder" />
+    <ImageButton android:id="@+id/widget_btn_play" style="@style/WidgetExampleControl"
+        android:layout_width="56dp" android:layout_height="56dp" android:layout_gravity="start|center_vertical"
+        android:layout_marginStart="6dp" android:src="@drawable/ic_widget_play" android:contentDescription="@string/widget_play" />
+</FrameLayout>

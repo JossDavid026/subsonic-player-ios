@@ -17,6 +17,7 @@ if [ -f "$MUSIC_MODULE" ]; then
   sed -i -E 's/^([[:space:]]*)(musicService\.tracks\[[^]]*\]\.originalItem)$/\1\2 ?: android.os.Bundle()/' "$MUSIC_MODULE"
 
   echo "[patch] react-native-track-player MusicModule.kt patched for Kotlin 2.x"
+  node scripts/patch-audio-session.cjs && node rust/android/patch-track-player.cjs
 else
   echo "[patch] MusicModule.kt not found, skipping patch"
 fi

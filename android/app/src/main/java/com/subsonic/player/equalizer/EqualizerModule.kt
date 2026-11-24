@@ -1,6 +1,7 @@
 package com.subsonic.player.equalizer
 
 import android.media.audiofx.DynamicsProcessing
+import android.media.audiofx.AudioEffect
 import android.os.Build
 import android.util.Log
 import com.facebook.react.bridge.Promise
@@ -16,12 +17,11 @@ import com.facebook.react.bridge.ReadableArray
  * <audio> element. That is impossible here because react-native-track-player
  * creates its ExoPlayer through the compiled kotlinaudio dependency, which
  * exposes no hook for custom AudioProcessors. Instead we attach a multi-band
- * graphic EQ to the audio output mix. The JS layer collapses arbitrary-Q
+ * graphic EQ to the player's audio session. The JS layer collapses arbitrary-Q
  * parametric bands (presets / AutoEQ) into per-band gains at fixed ISO center
  * frequencies before calling [setBands].
  *
- * The effect is attached to session id 0 (the global output mix); the ExoPlayer
- * session id is not reachable from JS through RNTP's compiled player.
+ * RNTP's local bridge exposes its session; effects are recreated if it changes.
  */
 class EqualizerModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
@@ -32,14 +32,25 @@ class EqualizerModule(reactContext: ReactApplicationContext) :
 
     // Stereo output mix. DynamicsProcessing needs a fixed channel count up front.
     private val channelCount: Int = 2
-    // 0 = global output mix. RNTP's ExoPlayer session id is not exposed to us.
-    private val sessionId: Int = 0
+    private var sessionId: Int = 0
+    private var savedFrequencies = floatArrayOf()
+    private var savedGains = floatArrayOf()
 
     override fun getName(): String = NAME
 
     @ReactMethod
     fun isSupported(promise: Promise) {
-        promise.resolve(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+        promise.resolve(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            runCatching { AudioEffect.queryEffects().any { it.type == AudioEffect.EFFECT_TYPE_DYNAMICS_PROCESSING } }.getOrDefault(false))
+    }
+
+    @ReactMethod
+    @Synchronized
+    fun setAudioSessionId(id: Int) {
+        if (id == sessionId) return
+        releaseEngine()
+        sessionId = id.coerceAtLeast(0)
+        applySavedBands()
     }
 
     @ReactMethod
@@ -48,7 +59,14 @@ class EqualizerModule(reactContext: ReactApplicationContext) :
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         val count = minOf(freqs.size(), gains.size())
         if (count <= 0) return
+        savedFrequencies = FloatArray(count) { freqs.getDouble(it).toFloat() }
+        savedGains = FloatArray(count) { gains.getDouble(it).toFloat() }
+        applySavedBands()
+    }
 
+    private fun applySavedBands() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || sessionId <= 0 || savedGains.isEmpty()) return
+        val count = savedGains.size
         try {
             val eng = ensureEngine(count) ?: return
             for (ch in 0 until eng.channelCount) {
@@ -59,11 +77,11 @@ class EqualizerModule(reactContext: ReactApplicationContext) :
                     val band = preEq.getBand(b)
                     band.isEnabled = true
                     // Cutoff frequencies must be strictly increasing crossover points.
-                    var cutoff = freqs.getDouble(b).toFloat()
+                    var cutoff = if (b + 1 < count) kotlin.math.sqrt(savedFrequencies[b] * savedFrequencies[b + 1]) else savedFrequencies[b]
                     if (cutoff <= lastCutoff) cutoff = lastCutoff + 1f
                     lastCutoff = cutoff
                     band.cutoffFrequency = cutoff
-                    band.gain = gains.getDouble(b).toFloat()
+                    band.gain = savedGains[b]
                     preEq.setBand(b, band)
                 }
                 eng.setPreEqByChannelIndex(ch, preEq)

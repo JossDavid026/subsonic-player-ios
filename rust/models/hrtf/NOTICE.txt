@@ -1,0 +1,26 @@
+Subsonic Player · Bancos HRTF de terceros
+
+MIT KEMAR
+Bill Gardner y Keith Martin, HRTF Measurements of a KEMAR Dummy-Head Microphone.
+Copyright 1994 by the MIT Media Laboratory. Condiciones en MIT-KEMAR.txt.
+https://sound.media.mit.edu/resources/KEMAR.html
+kemar.f32le selecciona cinco direcciones de compact.zip, refleja los canales
+de las direcciones izquierdas y remuestrea las respuestas a 48 kHz.
+
+SADIE II D1 (KU100)
+Copyright 2018, University of York. AudioLab, Cal Armstrong, Lewis Thresh y
+Gavin Kearney. Apache License, Version 2.0, en SADIE-II-APACHE-2.0.txt.
+https://doi.org/10.5281/zenodo.12092466
+https://doi.org/10.3390/app8112029
+ku100.f32le es una adaptación del SOFA HRIR D1 de 48 kHz de la release V2-2.
+
+CIPIC, sujeto 003
+V. R. Algazi, R. O. Duda, D. M. Thompson y C. Avendano.
+Copyright (c) 2001 The Regents of the University of California. All Rights Reserved.
+Condiciones de reproducción y uso en CIPIC.txt.
+https://escholarship.org/uc/item/3d10j9jw
+cipic.f32le remuestrea a 48 kHz el par de oídos de cinco direcciones medidas.
+
+Los tres bancos conservan los retardos relativos entre oídos. El conversor
+recorta el retardo inicial común, limita las respuestas a 256 muestras por
+oído, aplica una ventana de salida y ajusta una ganancia común por banco.

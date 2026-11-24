@@ -1,0 +1,135 @@
+{
+  "original": {
+    "gold_words": 12,
+    "decoded_words": 10,
+    "wer_pct": 58.33,
+    "timing": {
+      "gold_words": 12,
+      "lexical_exact_matches": 5,
+      "start": {
+        "n": 5,
+        "mae_ms": 435.0,
+        "median_ms": 326.8,
+        "p90_ms": 1122.1,
+        "within_100_ms": 20.0,
+        "within_250_ms": 20.0,
+        "within_500_ms": 80.0
+      },
+      "end": {
+        "n": 5,
+        "mae_ms": 412.0,
+        "median_ms": 248.8,
+        "p90_ms": 1104.4,
+        "within_100_ms": 20.0,
+        "within_250_ms": 60.0,
+        "within_500_ms": 80.0
+      },
+      "dtw": null,
+      "start_by_text_confidence": {
+        "0-.50": {
+          "n": 2,
+          "mae_ms": 589.8,
+          "median_ms": 589.8,
+          "p90_ms": 1122.1,
+          "within_100_ms": 50.0,
+          "within_250_ms": 50.0,
+          "within_500_ms": 50.0
+        },
+        ".50-.75": {
+          "n": 1,
+          "mae_ms": 326.8,
+          "median_ms": 326.8,
+          "p90_ms": 326.8,
+          "within_100_ms": 0.0,
+          "within_250_ms": 0.0,
+          "within_500_ms": 100.0
+        },
+        ".75-.90": {
+          "n": 1,
+          "mae_ms": 318.4,
+          "median_ms": 318.4,
+          "p90_ms": 318.4,
+          "within_100_ms": 0.0,
+          "within_250_ms": 0.0,
+          "within_500_ms": 100.0
+        },
+        ".90-1": {
+          "n": 1,
+          "mae_ms": 350.0,
+          "median_ms": 350.0,
+          "p90_ms": 350.0,
+          "within_100_ms": 0.0,
+          "within_250_ms": 0.0,
+          "within_500_ms": 100.0
+        }
+      }
+    },
+    "wall_s": 1.175,
+    "cpu_s": 2.2287,
+    "rss_mib": 133.59,
+    "rtf": 0.042,
+    "cpu_s_per_audio_s": 0.0796
+  },
+  "vocals": {
+    "gold_words": 12,
+    "decoded_words": 9,
+    "wer_pct": 66.67,
+    "timing": {
+      "gold_words": 12,
+      "lexical_exact_matches": 4,
+      "start": {
+        "n": 4,
+        "mae_ms": 199.6,
+        "median_ms": 187.1,
+        "p90_ms": 414.4,
+        "within_100_ms": 50.0,
+        "within_250_ms": 50.0,
+        "within_500_ms": 100.0
+      },
+      "end": {
+        "n": 4,
+        "mae_ms": 279.1,
+        "median_ms": 298.2,
+        "p90_ms": 502.5,
+        "within_100_ms": 25.0,
+        "within_250_ms": 25.0,
+        "within_500_ms": 75.0
+      },
+      "dtw": null,
+      "start_by_text_confidence": {
+        ".50-.75": {
+          "n": 2,
+          "mae_ms": 353.5,
+          "median_ms": 353.5,
+          "p90_ms": 414.4,
+          "within_100_ms": 0.0,
+          "within_250_ms": 0.0,
+          "within_500_ms": 100.0
+        },
+        ".75-.90": {
+          "n": 1,
+          "mae_ms": 81.6,
+          "median_ms": 81.6,
+          "p90_ms": 81.6,
+          "within_100_ms": 100.0,
+          "within_250_ms": 100.0,
+          "within_500_ms": 100.0
+        },
+        ".90-1": {
+          "n": 1,
+          "mae_ms": 10.0,
+          "median_ms": 10.0,
+          "p90_ms": 10.0,
+          "within_100_ms": 100.0,
+          "within_250_ms": 100.0,
+          "within_500_ms": 100.0
+        }
+      }
+    },
+    "wall_s": 1.2396,
+    "cpu_s": 2.3503,
+    "rss_mib": 133.95,
+    "rtf": 0.0443,
+    "cpu_s_per_audio_s": 0.0839
+  }
+}

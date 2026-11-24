@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_container" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/widget_backdrop" style="@style/WidgetExampleBackdrop" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:paddingHorizontal="12dp" android:paddingVertical="6dp" android:gravity="center_vertical">
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:orientation="vertical" android:layout_marginEnd="4dp">
+            <TextView android:id="@+id/widget_title" style="@style/WidgetExampleTitle" android:textSize="11sp" android:textColor="#DDE8E3" android:includeFontPadding="false" android:layout_marginBottom="3dp" />
+            <TextView android:id="@+id/widget_lyric_current" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:textSize="16sp" android:textColor="#FFFFFF" android:fontFamily="sans-serif-medium" android:maxLines="6" android:ellipsize="end"
+                android:includeFontPadding="false" android:breakStrategy="simple" android:gravity="center_vertical"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="12sp" android:autoSizeMaxTextSize="20sp" android:autoSizeStepGranularity="1sp" />
+        </LinearLayout>
+        <ImageButton android:id="@+id/widget_btn_play" style="@style/WidgetExampleControl" android:contentDescription="@string/widget_play" />
+        <ImageButton android:id="@+id/widget_btn_next" style="@style/WidgetExampleMode" android:src="@drawable/ic_widget_next" android:contentDescription="@string/widget_next" />
+    </LinearLayout>
+</FrameLayout>

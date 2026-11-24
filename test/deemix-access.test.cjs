@@ -31,7 +31,7 @@ function fixture() {
       state = initialize(set, get);
       return { getState: get, setState: set };
     } },
-    '@react-native-async-storage/async-storage': {},
+    '../services/tvAccountStorage': { accountStorage: {} },
     'react-native': {},
     './authStore': { useAuthStore: { getState: () => ({ token }) } },
     '../api/deemix': { deemixApi: { status: requestedToken => { calls.push(requestedToken); return replies.shift()(); } } },

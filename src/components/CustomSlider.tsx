@@ -6,13 +6,14 @@ import {
     PanResponder,
     LayoutChangeEvent,
     ViewStyle,
+    type StyleProp,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import { useThemeStore } from '../store';
 
 interface CustomSliderProps {
-    style?: ViewStyle;
+    style?: StyleProp<ViewStyle>;
     minimumValue?: number;
     maximumValue?: number;
     value?: number;
@@ -147,6 +148,19 @@ export const CustomSlider: React.FC<CustomSliderProps> = ({
 
     return (
         <View
+            accessible
+            accessibilityRole="adjustable"
+            accessibilityLabel="Posición de reproducción"
+            accessibilityValue={{ min: minimumValue, max: maximumValue, now: displayValue,
+                text: `${Math.floor(displayValue / 1000)} de ${Math.floor(maximumValue / 1000)} segundos` }}
+            accessibilityActions={[{ name: 'increment', label: 'Avanzar 10 segundos' }, { name: 'decrement', label: 'Retroceder 10 segundos' }]}
+            onAccessibilityAction={({ nativeEvent }) => {
+                const delta = nativeEvent.actionName === 'increment' ? 10000 : nativeEvent.actionName === 'decrement' ? -10000 : 0;
+                if (!delta) return;
+                const nextValue = clamp(valueRef.current + delta, minimumValue, maximumValue);
+                onValueChangeRef.current?.(nextValue);
+                onSlidingCompleteRef.current?.(nextValue);
+            }}
             style={[styles.container, style]}
             onLayout={handleLayout}
             {...panResponder.panHandlers}

@@ -1,328 +1,128 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import {
-    View,
-    Text,
-    StyleSheet,
-    TouchableOpacity,
-    Image,
-    Dimensions,
-    Modal,
-} from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Image, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAlarmStore, usePlayerStore, useThemeStore } from '../store';
 import { subsonicApi } from '../api/subsonic';
-import { AnimatedBackground } from './AnimatedBackground';
-import type { Alarm } from '../store/alarmStore';
-
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+import { getThemeChrome } from '../theme/chrome';
+import { AlarmSurface } from './AlarmSurface';
 
 export const AlarmRingingScreen: React.FC = () => {
     const isRinging = useAlarmStore(state => state.isRinging);
     const dismissAlarm = useAlarmStore(state => state.dismissAlarm);
     const snoozeAlarm = useAlarmStore(state => state.snoozeAlarm);
-    const triggeredAlarmId = useAlarmStore(state => state.triggeredAlarmId);
-    const alarms = useAlarmStore(state => state.alarms);
+    const session = useAlarmStore(state => state.session);
+    const audio = useAlarmStore(state => state.audio);
+    const setMuted = useAlarmStore(state => state.setMuted);
     const currentSong = usePlayerStore(state => state.player.currentSong);
-    const { currentTheme } = useThemeStore();
-
-    const [currentTime, setCurrentTime] = useState(new Date());
-    const [localSnoozeMinutes, setLocalSnoozeMinutes] = useState(5);
-    const [isMuted, setIsMuted] = useState(false);
-
-    // Find the triggered alarm to get its config
-    const triggeredAlarm: Alarm | undefined = useMemo(() => {
-        if (!triggeredAlarmId) return undefined;
-        return alarms.find(a => a.id === triggeredAlarmId);
-    }, [triggeredAlarmId, alarms]);
+    const theme = useThemeStore(state => state.currentTheme);
+    const { colors } = theme;
+    const chrome = getThemeChrome(theme);
+    const [now, setNow] = useState(() => new Date());
+    const [minutes, setMinutes] = useState(5);
+    const alarm = session?.alarm;
+    const muted = session?.muted ?? false;
 
     useEffect(() => {
-        if (triggeredAlarm?.snoozeMinutes) {
-            setLocalSnoozeMinutes(triggeredAlarm.snoozeMinutes);
-        }
-    }, [triggeredAlarm]);
+        setMinutes(alarm?.snoozeMinutes ?? 5);
+    }, [session?.sessionId, alarm?.snoozeMinutes]);
 
     useEffect(() => {
         if (!isRinging) return;
-        const interval = setInterval(() => {
-            setCurrentTime(new Date());
-        }, 1000);
-        return () => clearInterval(interval);
+        let timer: ReturnType<typeof setTimeout>;
+        const tick = () => {
+            const current = new Date();
+            setNow(current);
+            timer = setTimeout(tick, 60_000 - current.getTime() % 60_000);
+        };
+        tick();
+        return () => clearTimeout(timer);
     }, [isRinging]);
 
-    const timeString = useMemo(() => {
-        const hours = currentTime.getHours().toString().padStart(2, '0');
-        const minutes = currentTime.getMinutes().toString().padStart(2, '0');
-        return { hours, minutes };
-    }, [currentTime]);
-
-    const dateString = useMemo(() => {
-        const days = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
-        const months = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
-            'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-        const day = days[currentTime.getDay()];
-        const month = months[currentTime.getMonth()];
-        const date = currentTime.getDate().toString().padStart(2, '0');
-        return `${day}, ${month} ${date}`;
-    }, [currentTime]);
-
-    const coverArtUrl = useMemo(() => {
-        if (currentSong?.coverArt) {
-            return subsonicApi.getCoverArtUrl(currentSong.coverArt, 600);
-        }
-        return null;
-    }, [currentSong]);
-
-    const handleDismiss = () => {
-        dismissAlarm();
-    };
-
-    const handleSnooze = () => {
-        snoozeAlarm(localSnoozeMinutes);
-    };
-
-    const handleMute = async () => {
-        const nextMuted = !isMuted;
-        await usePlayerStore.getState().setVolume(nextMuted ? 0 : 1);
-        setIsMuted(nextMuted);
-    };
-
-    const colors = currentTheme.colors;
-    const hasAnimatedBg = !!currentTheme.flags?.animatedBackground;
+    const cover = useMemo(() => {
+        if (audio !== 'music' || !currentSong?.coverArt) return null;
+        try { return subsonicApi.getCoverArtUrl(currentSong.coverArt, 160); } catch { return null; }
+    }, [currentSong?.coverArt, audio]);
 
     if (!isRinging) return null;
 
+    const time = [now.getHours(), now.getMinutes()].map(n => String(n).padStart(2, '0')).join(':');
+    const date = now.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' });
+    const status = muted ? 'Alarma silenciada' : audio === 'music' ? 'Sonando con música' : 'Sonando con tono de respaldo';
+    const panel = { backgroundColor: chrome.elevatedSurface, borderColor: chrome.border };
     return (
-        <Modal
-            visible={isRinging}
-            animationType="fade"
-            transparent={false}
-            onRequestClose={handleDismiss}
-        >
-            <View style={[styles.container, { backgroundColor: colors.black }]}>
-                {/* Animated background if theme has one */}
-                {hasAnimatedBg && currentTheme.flags?.animatedBackground && (
-                    <View style={StyleSheet.absoluteFill}>
-                        <AnimatedBackground {...currentTheme.flags.animatedBackground} />
+        <Modal visible animationType="fade" onRequestClose={dismissAlarm}>
+            <AlarmSurface theme={theme}>
+                <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                    <View style={[styles.clock, panel]}>
+                        <View style={styles.heading}>
+                            <Ionicons name="alarm-outline" size={23} color={colors.text} />
+                            <Text style={[styles.name, { color: colors.text }]}>{alarm?.name || 'Alarma'}</Text>
+                        </View>
+                        <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.time, { color: colors.text }]}>{time}</Text>
+                        <Text style={[styles.date, { color: colors.textSecondary }]}>{date}</Text>
                     </View>
-                )}
-
-                {/* Dark overlay for readability */}
-                <View style={[StyleSheet.absoluteFill, styles.overlay]} />
-
-                {/* Content */}
-                <View style={styles.content}>
-                    {/* Time Display */}
-                    <View style={styles.timeContainer}>
-                        <Text style={[styles.timeText, { color: colors.text }]}>
-                            {timeString.hours}
-                        </Text>
-                        <Text style={[styles.timeText, { color: colors.text }]}>
-                            {timeString.minutes}
-                        </Text>
+                    <View style={[styles.controls, panel]}>
+                        <View style={styles.audioRow}>
+                            {cover ? <Image source={{ uri: cover }} style={styles.art} /> : (
+                                <View style={[styles.art, { backgroundColor: chrome.mutedSurface }]}>
+                                    <Ionicons name={audio === 'music' ? 'musical-notes' : 'notifications-outline'} size={24} color={colors.text} />
+                                </View>
+                            )}
+                            <View style={styles.metadata}>
+                                {audio === 'music' && currentSong && (
+                                    <Text style={[styles.track, { color: colors.text }]} numberOfLines={2}>
+                                        {[currentSong.title, currentSong.artist].filter(Boolean).join(' · ')}
+                                    </Text>
+                                )}
+                                <Text style={{ color: colors.textSecondary }}>{status}</Text>
+                            </View>
+                            <TouchableOpacity style={styles.iconButton} onPress={() => setMuted(!muted)}
+                                accessibilityRole="button" accessibilityLabel={muted ? 'Activar sonido' : 'Silenciar alarma'}>
+                                <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={22} color={colors.text} />
+                            </TouchableOpacity>
+                        </View>
+                        <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary }]}
+                            accessibilityRole="button" onPress={dismissAlarm}>
+                            <Ionicons name="stop-circle-outline" size={24} color={chrome.onPrimary} />
+                            <Text style={[styles.buttonText, { color: chrome.onPrimary }]}>Detener alarma</Text>
+                        </TouchableOpacity>
+                        {alarm?.snoozeEnabled !== false && (
+                            <View style={[styles.snooze, { borderColor: chrome.border }]}>
+                                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Restar un minuto"
+                                    style={styles.iconButton} disabled={minutes <= 1} onPress={() => setMinutes(n => Math.max(1, n - 1))}>
+                                    <Ionicons name="remove" size={22} color={colors.textSecondary} />
+                                </TouchableOpacity>
+                                <TouchableOpacity accessibilityRole="button" onPress={() => snoozeAlarm(minutes)} style={styles.snoozeAction}>
+                                    <Text style={[styles.buttonText, { color: colors.text }]}>Posponer {minutes} min</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Sumar un minuto"
+                                    style={styles.iconButton} disabled={minutes >= 30} onPress={() => setMinutes(n => Math.min(30, n + 1))}>
+                                    <Ionicons name="add" size={22} color={colors.textSecondary} />
+                                </TouchableOpacity>
+                            </View>
+                        )}
                     </View>
-
-                    {/* Date */}
-                    <Text style={[styles.dateText, { color: colors.textSecondary }]}>
-                        {dateString}
-                    </Text>
-
-                    {/* Alarm label */}
-                    <Text style={[styles.alarmLabel, { color: colors.textSecondary }]}>
-                        {triggeredAlarm?.name || 'Alarma'}
-                    </Text>
-
-                    {/* Album Art */}
-                    {Boolean(coverArtUrl) && (
-                        <View style={styles.albumArtContainer}>
-                            <Image
-                                source={coverArtUrl ? { uri: coverArtUrl } : undefined}
-                                style={styles.albumArt}
-                                blurRadius={0}
-                            />
-                            {/* Song info overlay */}
-                            <View style={styles.songInfoOverlay}>
-                                <Text style={[styles.songTitle, { color: colors.text }]} numberOfLines={1}>
-                                    {currentSong?.title}
-                                </Text>
-                                <Text style={[styles.songArtist, { color: colors.textSecondary }]} numberOfLines={1}>
-                                    {currentSong?.artist}
-                                </Text>
-                            </View>
-                        </View>
-                    )}
-
-                    {!coverArtUrl && (
-                        <View style={styles.albumArtContainer}>
-                            <View style={[styles.albumArtPlaceholder, { backgroundColor: colors.surface }]}>
-                                <Ionicons name="musical-notes" size={80} color={colors.primary} />
-                            </View>
-                        </View>
-                    )}
-
-                    {/* Dismiss button (X) */}
-                    <TouchableOpacity
-                        style={[styles.dismissButton, { borderColor: colors.textSecondary + '60' }]}
-                        onPress={handleDismiss}
-                        activeOpacity={0.7}
-                        accessibilityRole="button"
-                        accessibilityLabel="Detener alarma"
-                    >
-                        <Ionicons name="close" size={32} color={colors.text} />
-                    </TouchableOpacity>
-
-                    {/* Snooze control */}
-                    {(triggeredAlarm?.snoozeEnabled !== false) && (
-                        <View style={styles.snoozeContainer}>
-                            <TouchableOpacity
-                                style={[styles.snoozeAdjustBtn, { borderColor: colors.textSecondary + '40' }]}
-                                onPress={() => setLocalSnoozeMinutes(Math.max(1, localSnoozeMinutes - 1))}
-                            >
-                                <Ionicons name="remove" size={20} color={colors.textSecondary} />
-                            </TouchableOpacity>
-
-                            <TouchableOpacity
-                                style={[styles.snoozeMainBtn, { backgroundColor: colors.surface + '80' }]}
-                                onPress={handleSnooze}
-                                activeOpacity={0.7}
-                                accessibilityRole="button"
-                                accessibilityLabel={`Posponer alarma ${localSnoozeMinutes} minutos`}
-                            >
-                                <Text style={[styles.snoozeText, { color: colors.text }]}>
-                                    Aplazar {localSnoozeMinutes} min
-                                </Text>
-                            </TouchableOpacity>
-
-                            <TouchableOpacity
-                                style={[styles.snoozeAdjustBtn, { borderColor: colors.textSecondary + '40' }]}
-                                onPress={() => setLocalSnoozeMinutes(Math.min(30, localSnoozeMinutes + 1))}
-                            >
-                                <Ionicons name="add" size={20} color={colors.textSecondary} />
-                            </TouchableOpacity>
-                        </View>
-                    )}
-
-                    <TouchableOpacity
-                        style={styles.muteButton}
-                        onPress={handleMute}
-                        accessibilityRole="button"
-                        accessibilityLabel={isMuted ? 'Activar sonido' : 'Silenciar música'}
-                    >
-                        <Ionicons
-                            name={isMuted ? 'volume-high-outline' : 'volume-mute-outline'}
-                            size={24}
-                            color={isMuted ? colors.primary : colors.textSecondary}
-                        />
-                    </TouchableOpacity>
-                </View>
-            </View>
+                </ScrollView>
+            </AlarmSurface>
         </Modal>
     );
 };
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-    },
-    overlay: {
-        backgroundColor: 'rgba(0, 0, 0, 0.35)',
-    },
-    content: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingHorizontal: 32,
-    },
-
-    // Time
-    timeContainer: {
-        alignItems: 'center',
-        marginBottom: 4,
-    },
-    timeText: {
-        fontSize: 96,
-        fontWeight: '100',
-        lineHeight: 104,
-        letterSpacing: 4,
-    },
-    dateText: {
-        fontSize: 16,
-        fontWeight: '400',
-        marginBottom: 4,
-    },
-    alarmLabel: {
-        fontSize: 16,
-        fontWeight: '400',
-        marginBottom: 32,
-    },
-
-    // Album art
-    albumArtContainer: {
-        marginBottom: 40,
-        alignItems: 'center',
-    },
-    albumArt: {
-        width: SCREEN_WIDTH * 0.45,
-        height: SCREEN_WIDTH * 0.45,
-        borderRadius: 20,
-    },
-    albumArtPlaceholder: {
-        width: SCREEN_WIDTH * 0.45,
-        height: SCREEN_WIDTH * 0.45,
-        borderRadius: 20,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    songInfoOverlay: {
-        marginTop: 12,
-        alignItems: 'center',
-    },
-    songTitle: {
-        fontSize: 18,
-        fontWeight: '600',
-    },
-    songArtist: {
-        fontSize: 14,
-        marginTop: 2,
-    },
-
-    // Dismiss
-    dismissButton: {
-        width: 64,
-        height: 64,
-        borderRadius: 32,
-        borderWidth: 2,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: 32,
-    },
-
-    // Snooze
-    snoozeContainer: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        marginBottom: 24,
-    },
-    snoozeAdjustBtn: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        borderWidth: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    snoozeMainBtn: {
-        paddingHorizontal: 24,
-        paddingVertical: 12,
-        borderRadius: 24,
-    },
-    snoozeText: {
-        fontSize: 15,
-        fontWeight: '500',
-    },
-
-    // Mute
-    muteButton: {
-        padding: 8,
-    },
+    content: { flexGrow: 1, justifyContent: 'space-between', alignItems: 'center', gap: 48, padding: 20 },
+    clock: { width: '100%', maxWidth: 460, borderRadius: 24, borderWidth: 1, padding: 24, marginTop: 16 },
+    heading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    name: { flexShrink: 1, fontWeight: '600', fontSize: 19 },
+    time: { fontSize: 84, fontWeight: '300', fontVariant: ['tabular-nums'], letterSpacing: -3 },
+    date: { fontSize: 16 },
+    controls: { width: '100%', maxWidth: 460, borderRadius: 24, borderWidth: 1, padding: 16, gap: 12 },
+    audioRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+    art: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+    metadata: { flex: 1 },
+    track: { fontSize: 16, fontWeight: '600' },
+    iconButton: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+    primaryButton: { minHeight: 56, padding: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 16 },
+    buttonText: { fontSize: 17, fontWeight: '600', textAlign: 'center' },
+    snooze: { borderWidth: 1, borderRadius: 16, flexDirection: 'row', alignItems: 'center' },
+    snoozeAction: { flex: 1, minHeight: 52, justifyContent: 'center' },
 });

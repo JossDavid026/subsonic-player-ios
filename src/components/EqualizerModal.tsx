@@ -8,12 +8,14 @@ import {
     ScrollView,
     TextInput,
     ActivityIndicator,
+    useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useThemeStore } from '../store';
 import { useAudioFxStore, type NormalizationMode } from '../store/audioFxStore';
 import { EQ_PRESETS } from '../services/eqPresets';
+import { GraphicEqualizer } from './GraphicEqualizer';
 import { TARGET_CURVES } from '../services/autoEqData';
 import { runAutoEqAlgorithm, type EqBandResult } from '../services/autoEqEngine';
 import {
@@ -29,7 +31,7 @@ interface EqualizerModalProps {
     onClose: () => void;
 }
 
-type Tab = 'presets' | 'autoeq' | 'effects' | 'volume';
+type Tab = 'graphic' | 'presets' | 'autoeq' | 'effects' | 'volume';
 
 // Discrete levels for the bass/virtualizer chips (SRP: pure UI mapping 0..1).
 const LEVELS: { id: string; label: string; value: number }[] = [
@@ -47,6 +49,7 @@ const PREAMP_MIN_DB = 0;
 const PREAMP_MAX_DB = 15;
 
 const TAB_LABELS: Record<Tab, string> = {
+    graphic: 'Barras',
     presets: 'Presets',
     autoeq: 'AutoEQ',
     effects: 'Efectos',
@@ -58,6 +61,7 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({ visible, onClose
     const colors = currentTheme.colors;
     const isGlassmorphism = currentTheme.flags?.useGlassmorphism;
     const insets = useSafeAreaInsets();
+    const compact = useWindowDimensions().height < 500;
 
     const {
         eqMode,
@@ -78,7 +82,7 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({ visible, onClose
         setNormalizationPreamp,
     } = useAudioFxStore();
 
-    const [tab, setTab] = useState<Tab>('presets');
+    const [tab, setTab] = useState<Tab>('graphic');
     const [query, setQuery] = useState('');
     const [allHeadphones, setAllHeadphones] = useState<HeadphoneEntry[]>(POPULAR_HEADPHONES);
     const [loadingIndex, setLoadingIndex] = useState(false);
@@ -139,9 +143,10 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({ visible, onClose
                             backgroundColor: isGlassmorphism ? 'rgba(30, 30, 30, 0.92)' : colors.surface,
                             paddingBottom: Math.max(insets.bottom, 32),
                         },
+                        compact && { maxHeight: '96%', paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12) },
                     ]}
                 >
-                    <View style={styles.header}>
+                    <View style={[styles.header, compact && { marginBottom: 8 }]}>
                         <View style={styles.headerLeft}>
                             <Ionicons name="options" size={24} color={colors.primary} />
                             <Text style={[styles.title, { color: colors.text }]}>Audio</Text>
@@ -151,9 +156,9 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({ visible, onClose
                         </TouchableOpacity>
                     </View>
 
-                    {(tab === 'presets' || tab === 'autoeq') && (
+                    {(tab === 'graphic' || tab === 'presets' || tab === 'autoeq') && (
                         <TouchableOpacity
-                            style={styles.toggleRow}
+                            style={[styles.toggleRow, compact && { marginBottom: 8, paddingVertical: 6, minHeight: 44 }]}
                             activeOpacity={0.7}
                             onPress={() => setEqMode(eqEnabled ? 'off' : 'manual')}
                         >
@@ -177,14 +182,16 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({ visible, onClose
                     <ScrollView
                         horizontal
                         showsHorizontalScrollIndicator={false}
-                        style={[styles.tabs, { borderColor: '#333' }]}
+                        style={[styles.tabs, { borderColor: '#333' }, compact && { marginBottom: 8 }]}
                         contentContainerStyle={styles.tabsContent}
                     >
-                        {(['presets', 'autoeq', 'effects', 'volume'] as Tab[]).map((t) => (
+                        {(['graphic', 'presets', 'autoeq', 'effects', 'volume'] as Tab[]).map((t) => (
                             <TouchableOpacity
                                 key={t}
                                 style={[styles.tabButton, tab === t && { borderBottomColor: colors.primary, borderBottomWidth: 2 }]}
                                 onPress={() => setTab(t)}
+                                accessibilityRole="tab"
+                                accessibilityState={{ selected: tab === t }}
                             >
                                 <Text style={[styles.tabLabel, { color: tab === t ? colors.primary : colors.textSecondary }]}>
                                     {TAB_LABELS[t]}
@@ -192,6 +199,8 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({ visible, onClose
                             </TouchableOpacity>
                         ))}
                     </ScrollView>
+
+                    {tab === 'graphic' && <GraphicEqualizer />}
 
                     {tab === 'presets' && (
                         <ScrollView style={styles.scroll} contentContainerStyle={styles.presetGrid}>

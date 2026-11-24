@@ -2,6 +2,61 @@
 
 ## Resumen
 
+### Release 1.6.2: rediseño de Gusanito
+
+APK para teléfonos ARM64, versión `1.6.2`, código Android `12`:
+
+`android/app/build/outputs/apk/signed/Subsonic-Player-1.6.2-arm64-dvguzman.apk`
+
+Compilado con las propiedades de firma de
+`/home/david/.dvguzman/keystore.properties`. `apksigner verify` confirma el
+mismo certificado dvguzman que la versión 1.6.1. Se comprobó el paquete
+`com.subsonic.player`, la arquitectura ARM64 y la presencia de los elementos
+del nuevo tablero en el bundle Hermes. TypeScript y las 98 pruebas de la app
+pasaron antes de empaquetar.
+
+En un emulador Android 15 x86_64 se verificaron la apertura del juego, la
+bienvenida, el inicio, el giro por gesto y la pausa, sin errores de JavaScript
+ni cierres nativos. Esta prueba usó una compilación release universal con el
+mismo bundle Hermes que el APK ARM64. Las capturas y el informe están en
+`android/app/build/outputs/verification/1.6.2/`.
+
+SHA-256 del APK:
+`7834883f074e6442a276ace3c2ce6e65e5b5a35ef45a45d8ac090b2b24947b6b`.
+
+### Release 1.3.0 con la firma de dvguzman
+
+```bash
+cd android
+./gradlew :app:assembleRelease -PapkPorAbi \
+  -PreleaseKeystoreProperties=/home/david/.dvguzman/keystore.properties \
+  -Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk-amd64
+```
+
+También puede indicarse el archivo mediante `DVGUZMAN_KEYSTORE_PROPERTIES`.
+Se leen `storeFile`, `storePassword`, `keyAlias` y, opcionalmente, `keyPassword`.
+Una ruta de keystore relativa se resuelve junto al archivo de propiedades.
+Si se solicita una configuración que no existe o está incompleta, el build falla.
+Las credenciales permanecen fuera del repositorio.
+
+El resultado para teléfonos de 64 bits es
+`android/app/build/outputs/apk/release/app-arm64-v8a-release.apk`.
+Para verificar la identidad de firma:
+
+```bash
+/opt/android-sdk/build-tools/36.0.0/apksigner verify --print-certs \
+  app/build/outputs/apk/release/app-arm64-v8a-release.apk
+```
+
+La huella SHA-256 del certificado dvguzman es
+`6baa7a10ad01290c88b4fd18c0aba558afad7ba2edc24fbf8da1b2703cbbf528`.
+Android no permite actualizar una instalación firmada con debug usando esta
+firma diferente. La versión nativa y Expo se incrementan a **1.3.0 (4)**.
+El APK `signed/Subsonic-1.2.0-1397075-arm64-firmado.apk` ya usa esta misma
+firma y `versionCode=3`, por lo que se conserva su compatibilidad de actualización.
+
+### Compilación local sin configurar una firma
+
 ```bash
 npm install                       # el postinstall parchea react-native-track-player
 cd android
@@ -9,8 +64,8 @@ cd android
 # → android/app/build/outputs/apk/release/app-release.apk
 ```
 
-El APK sale firmado con el keystore de **debug**, porque `android/app/build.gradle`
-usa `signingConfig signingConfigs.debug` también en `release`. Para instalar por
+Sin indicar propiedades de firma, el APK sale firmado con el keystore de
+**debug**, como en las versiones anteriores. Para instalar por
 sideload en los dispositivos de casa es suficiente y permite actualizar encima de
 una instalación previa sin desinstalar. Si algún día se publica en una tienda hará
 falta un keystore propio.
@@ -81,27 +136,40 @@ máquina, fallaba igual. Sólo salió a la luz al compilar en un entorno sin
 
 ## Tamaño del APK
 
-El APK de release pesa unos **104 MB** porque incluye las cuatro ABIs:
+El APK de release pesa unos **102 MB** porque incluye las cuatro ABIs:
 `arm64-v8a`, `armeabi-v7a`, `x86` y `x86_64`. Las dos últimas sólo sirven para
 emuladores.
 
-Si el tamaño molesta, se pueden generar APKs por arquitectura añadiendo a
-`android/app/build.gradle`:
+Para sacar uno por arquitectura hay una bandera:
 
-```groovy
-android {
-    splits {
-        abi {
-            enable true
-            reset()
-            include 'arm64-v8a', 'armeabi-v7a'
-            universalApk false
-        }
-    }
-}
+```bash
+./gradlew assembleRelease -PapkPorAbi
+# → app-arm64-v8a-release.apk    47 MiB
+# → app-armeabi-v7a-release.apk  41 MiB
 ```
 
-Cada APK baja a ~35 MB, a cambio de tener que elegir el correcto al instalar.
+`arm64-v8a` es cualquier teléfono desde 2015; `armeabi-v7a` sólo hace falta para
+aparatos viejos de 32 bits. El corte está detrás de una propiedad, y no siempre
+activo, porque cambia el nombre y el número de los artefactos y obliga a elegir el
+correcto al instalar.
+
+### `reactNativeArchitectures` no sirve para adelgazar el APK
+
+La vía que parece obvia —`gradle.properties` ya documenta
+`-PreactNativeArchitectures=arm64-v8a`— **no reduce el tamaño**: el build termina
+igual de bien y el APK sigue trayendo las cuatro carpetas de `lib/`. Medido: 102 MB
+con y sin la propiedad.
+
+Esa propiedad sólo gobierna las bibliotecas que **se compilan** desde fuente (el
+núcleo de React Native). Lo que llena el APK son las `.so` que llegan ya compiladas
+dentro de los AAR de Expo y de las demás dependencias, y a ésas no las mira. Quien
+las descarta es `splits.abi`, que actúa al empaquetar y no al compilar.
+
+La comprobación es directa, y conviene hacerla antes de dar por bueno un recorte:
+
+```bash
+unzip -l app-release.apk | grep 'lib/' | awk -F/ '{print $2}' | sort -u
+```
 
 ## Verificar el resultado
 
@@ -125,10 +193,29 @@ file /tmp/bundle          # → Hermes JavaScript bytecode
 strings -n 3 /tmp/bundle | grep -cF "openArtist"
 ```
 
-**`strings` corta en los acentos.** Sólo extrae secuencias ASCII, así que buscar
-«Artista, canción o álbum» devuelve cero aunque el texto esté: se parte en «Artista,
-canci», «n o » y «lbum». Hay que buscar fragmentos ASCII puros, y mejor aún
-identificadores de código (`openArtist`, `browseBack`) que sobreviven intactos.
+**Hermes guarda cada cadena en ASCII o en UTF-16, y `strings` sólo ve la
+primera.** No es que la cadena se parta en los acentos: si lleva **un solo**
+carácter no ASCII, se almacena entera en UTF-16 y desaparece completa del
+`strings` normal, también los trozos que sí son ASCII. Buscar fragmentos puros no
+sirve de nada.
+
+Medido sobre el mismo bundle:
+
+| Cadena | `strings` | `strings -e l` |
+|---|---|---|
+| `Artista, canci` (de «Artista, canción o álbum») | 0 | 1 |
+| `Conectar Jarvis` (sin acentos) | 1 | 0 |
+
+Los dos modos se excluyen, así que hay dos maneras de buscar bien:
+
+```bash
+strings -n 3 /tmp/bundle | grep -cF "openArtist"        # identificadores y texto sin acentos
+strings -e l -n 3 /tmp/bundle | grep -cF "canción"      # cualquier texto con acentos
+```
+
+Lo más seguro sigue siendo buscar **identificadores de código**
+(`openArtist`, `browseBack`, `createAgentSession`): son ASCII por definición y
+sobreviven intactos, así que el modo normal basta.
 
 Conviene rematar con un **control negativo**: una cadena inventada que debe dar 0.
 Si también da 0 una que sí existe, el método está mal, no el APK.

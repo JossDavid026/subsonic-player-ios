@@ -1,3 +1,6 @@
+import { SongQualityBadge } from '../components/SongQualityBadge';
+import { showSongConversion } from '../components/downloadQualityDialog';
+import { downloadAudioNative } from '../services/downloadAudioNative';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
@@ -9,6 +12,9 @@ import {
   ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
+import { useLibraryRefresh } from '../hooks/usePersonalLibrary';
+import { usePersonalLibraryStore } from '../store/personalLibraryStore';
 import { usePlayerStore, useLibraryStore, useThemeStore, useConfigStore, useDownloadStore, useNetworkStore, useLocalPlaylistStore, useAuthStore, useDialogStore } from '../store';
 import { AlbumArt, AlbumCard, AlbumCardSkeleton, ArtistCard, ArtistCardSkeleton, EmptyStateCard, SongItem, SongItemSkeleton } from '../components';
 import type { Album, Artist, Song } from '../types';
@@ -54,6 +60,14 @@ function resolvePlaylistCoverUri(
 
 export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route }) => {
   const { isOffline } = useNetworkStore();
+  const focused = useIsFocused();
+  const selections = usePersonalLibraryStore(state => state.selections);
+  const personalStatus = usePersonalLibraryStore(state => state.status);
+  const connectionKey = usePersonalLibraryStore(state => state.connectionKey);
+  const loadPersonal = usePersonalLibraryStore(state => state.load);
+  const personal = Boolean(connectionKey) && personalStatus !== 'legacy';
+  const personalLoading = personal && (personalStatus === 'loading' || personalStatus === 'idle');
+  useLibraryRefresh(focused);
   const { isConfigured, appMode, localLibraryPath } = useConfigStore();
   const { isReady: isAuthReady, token: authToken } = useAuthStore();
   const isLocalMode = isOffline || appMode === 'local';
@@ -124,10 +138,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   const cardSize = Math.floor((screenWidth - insets.left - insets.right - 40 - (numColumns - 1) * 16) / numColumns);
 
   useEffect(() => {
-    if (isConfigured && !isLocalMode && appMode === 'cloud') {
-      loadData();
+    if (focused && isConfigured && !isLocalMode && appMode === 'cloud') {
+      void loadData();
     }
-  }, [isConfigured, activeTab, isLocalMode, appMode]);
+  }, [focused, isConfigured, activeTab, isLocalMode, appMode, connectionKey, personalStatus]);
 
   const loadData = async () => {
     if (appMode === 'local') {
@@ -135,6 +149,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       if (activeTab === 'playlists') {
         await loadLocalPlaylists();
       }
+      return;
+    }
+    if (personal) {
+      if (activeTab === 'playlists' && personalStatus === 'ready') await fetchPlaylists();
+      else if (activeTab !== 'downloads') await loadPersonal();
       return;
     }
     switch (activeTab) {
@@ -190,7 +209,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
     setRefreshing(true);
     await loadData();
     setRefreshing(false);
-  }, [activeTab, isLocalMode]);
+  }, [activeTab, isLocalMode, personalStatus, connectionKey]);
 
   const handleAlbumPress = (album: Album) => {
     navigation?.navigate('AlbumDetail', { albumId: album.id, albumName: album.name });
@@ -201,7 +220,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   };
 
   const handleSongPress = (song: Song) => {
-    playSong(song, appMode === 'local' ? localSongs : songs);
+    playSong(song, appMode === 'local' ? localSongs : personal ? selections.songs : songs);
   };
 
   const handleDownloadedSongPress = (song: Song) => {
@@ -264,7 +283,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   const renderAlbums = () => (
     <FlatList<any>
       key={`albums-${numColumns}`}
-      data={isLoadingAlbums ? [0, 1, 2, 3] : albums}
+      data={(personal ? personalLoading : isLoadingAlbums) ? [0, 1, 2, 3] : personal ? selections.albums : albums}
       keyExtractor={(item: any, index: number) => `${typeof item === 'number' ? `skeleton-${item}` : item.id}-${index}`}
       numColumns={numColumns}
       contentContainerStyle={styles.gridContent}
@@ -282,8 +301,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       ListEmptyComponent={
         <EmptyStateCard
           icon="disc-outline"
-          title="No hay álbumes por ahora"
-          description="Cuando tu biblioteca cargue o sincronice más contenido, aparecerá aquí."
+          title={personal ? "Todavía no guardas álbumes" : "No hay álbumes por ahora"}
+          description={personal ? "Abre un álbum desde Buscar y guárdalo en tu biblioteca." : "Cuando tu biblioteca cargue o sincronice más contenido, aparecerá aquí."}
           actionLabel={isLocalMode ? undefined : 'Actualizar'}
           onAction={isLocalMode ? undefined : onRefresh}
           compact
@@ -295,7 +314,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   const renderArtists = () => (
     <FlatList<any>
       key={`artists-${numColumns}`}
-      data={isLoadingArtists ? [0, 1, 2, 3] : artists}
+      data={(personal ? personalLoading : isLoadingArtists) ? [0, 1, 2, 3] : personal ? selections.artists : artists}
       keyExtractor={(item: any, index: number) => `${typeof item === 'number' ? `skeleton-${item}` : item.id}-${index}`}
       numColumns={numColumns}
       contentContainerStyle={styles.gridContent}
@@ -313,8 +332,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       ListEmptyComponent={
         <EmptyStateCard
           icon="people-outline"
-          title="No hay artistas disponibles"
-          description="Explora tu servidor o sincroniza más música para llenar esta vista."
+          title={personal ? "Todavía no sigues artistas" : "No hay artistas disponibles"}
+          description={personal ? "Encuentra un artista en Buscar y toca Seguir." : "Explora tu servidor o sincroniza más música para llenar esta vista."}
           actionLabel={isLocalMode ? undefined : 'Actualizar'}
           onAction={isLocalMode ? undefined : onRefresh}
           compact
@@ -325,7 +344,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
 
   const renderSongs = () => (
     <FlatList<any>
-      data={isLoadingSongs ? [0, 1, 2, 3, 4] : (appMode === 'local' ? localSongs : songs)}
+      data={(personal ? personalLoading : isLoadingSongs) ? [0, 1, 2, 3, 4] : (appMode === 'local' ? localSongs : personal ? selections.songs : songs)}
       keyExtractor={(item: any, index: number) => `${typeof item === 'number' ? `song-skeleton-${item}` : item.id}-${index}`}
       contentContainerStyle={styles.listContent}
       refreshControl={
@@ -350,7 +369,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
         <EmptyStateCard
           icon="musical-notes-outline"
           title="Todavía no hay canciones"
-          description={appMode === 'local' ? 'Selecciona una carpeta con música en Configuración para poblar esta sección.' : 'Carga más álbumes o vuelve a sincronizar tu biblioteca para ver canciones aquí.'}
+          description={appMode === 'local' ? 'Selecciona una carpeta con música en Configuración para poblar esta sección.' : personal ? 'Abre el menú de una canción en Buscar y guárdala.' : 'Carga más álbumes o vuelve a sincronizar tu biblioteca para ver canciones aquí.'}
           actionLabel={appMode === 'local' ? 'Ir a configuración' : 'Actualizar'}
           onAction={appMode === 'local' ? () => navigation?.navigate('ServerConfig') : onRefresh}
           compact
@@ -482,9 +501,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
               activeOpacity={0.7}
             >
               <View style={dlStyles.downloadItemInfo}>
-                <Text style={[dlStyles.downloadItemTitle, { color: currentTheme.colors.text }]} numberOfLines={1}>
-                  {item.song.title}
-                </Text>
+                <View style={dlStyles.downloadTitleRow}>
+                  <Text style={[dlStyles.downloadItemTitle, { color: currentTheme.colors.text, flexShrink: 1 }]} numberOfLines={1}>
+                    {item.song.title}
+                  </Text>
+                  <SongQualityBadge song={item.song} />
+                </View>
                 <Text style={[dlStyles.downloadItemArtist, { color: currentTheme.colors.textSecondary }]} numberOfLines={1}>
                   {item.song.artist} • {item.song.album}
                 </Text>
@@ -493,6 +515,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
                 </Text>
               </View>
             </TouchableOpacity>
+            {downloadAudioNative ? (
+              <TouchableOpacity style={dlStyles.downloadItemDelete} accessibilityRole="button"
+                accessibilityLabel={`Convertir calidad de ${item.song.title}`} onPress={() => showSongConversion(item.song)}>
+                <Ionicons name="swap-horizontal-outline" size={20} color={currentTheme.colors.textSecondary} />
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity
               style={dlStyles.downloadItemDelete}
               onPress={() => handleRemoveDownload(item.song.id)}
@@ -608,11 +636,21 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
 
       {/* Content */}
       <View style={styles.content}>
+        {personal && !isLocalMode && activeTab !== 'downloads' && (personalStatus === 'unlinked' || personalStatus === 'error') ? (
+          <EmptyStateCard
+            icon="cloud-offline-outline"
+            title={personalStatus === 'unlinked' ? 'Vincula tu servidor con tu cuenta' : 'No se pudo cargar tu biblioteca'}
+            description={personalStatus === 'unlinked' ? 'Guarda la conexión de Navidrome en tu cuenta desde Configuración.' : 'Vuelve a intentar la sincronización.'}
+            actionLabel={personalStatus === 'unlinked' ? 'Ir a configuración' : 'Actualizar'}
+            onAction={personalStatus === 'unlinked' ? () => navigation?.navigate('ServerConfig') : onRefresh}
+          />
+        ) : <>
         {activeTab === 'albums' && renderAlbums()}
         {activeTab === 'artists' && renderArtists()}
         {activeTab === 'songs' && ((isOffline && appMode !== 'local') ? renderOfflineMessage() : renderSongs())}
         {activeTab === 'playlists' && ((isOffline && appMode === 'cloud') ? renderOfflineMessage() : renderPlaylists())}
         {activeTab === 'downloads' && renderDownloads()}
+        </>}
       </View>
     </View>
   );
@@ -813,6 +851,7 @@ const dlStyles = StyleSheet.create({
   downloadItemInfo: {
     flex: 1,
   },
+  downloadTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   downloadItemTitle: {
     fontSize: 16,
     fontWeight: '500',

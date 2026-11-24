@@ -1,3 +1,4 @@
+import { useLibrarySelection } from '../hooks/usePersonalLibrary';
 import React from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,6 +8,8 @@ import { usePlayerStore, useDownloadStore, useThemeStore } from '../store';
 import { useModalStore } from '../store/modalStore';
 import type { Song } from '../types';
 import { AlbumArt } from './AlbumArt';
+import { requestSongDownload, showSongConversion } from './downloadQualityDialog';
+import { downloadAudioNative } from '../services/downloadAudioNative';
 import { useLocalMetadataStore } from '../store/localMetadataStore';
 import type { RootStackParamList } from '../navigation/MobileNavigator';
 
@@ -28,6 +31,7 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
     const setEditMetadataTarget = useModalStore(state => state.setEditMetadataTarget);
     const songCoverArtUri = useLocalMetadataStore(state => song ? state.getSongCoverArtUri(song.id) : undefined);
 
+    const selection = useLibrarySelection('songs', visible ? song?.id : null);
     if (!song) return null;
 
     const songIsDownloaded = isDownloaded(song.id);
@@ -49,7 +53,7 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
 
     const handleDownload = async () => {
         onClose();
-        await downloadSong(song);
+        await requestSongDownload([song], quality => downloadSong(song, quality));
     };
 
     const handleRemoveDownload = async () => {
@@ -113,6 +117,13 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
                                 <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Añadir a la cola</Text>
                             </TouchableOpacity>
 
+                            {selection.available && (
+                                <TouchableOpacity style={styles.option} accessibilityRole="button" disabled={selection.pending} onPress={selection.run}>
+                                    <Ionicons name={selection.saved ? 'bookmark' : 'bookmark-outline'} size={24} color={currentTheme.colors.textSecondary} />
+                                    <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>{selection.label}</Text>
+                                </TouchableOpacity>
+                            )}
+
                             <TouchableOpacity style={styles.option} onPress={onAddToPlaylist}>
                                 <Ionicons name="add-circle-outline" size={24} color={currentTheme.colors.textSecondary} />
                                 <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Añadir a playlist</Text>
@@ -140,6 +151,15 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
                                 </TouchableOpacity>
                             )}
 
+                            {songIsDownloaded && downloadAudioNative ? (
+                                <TouchableOpacity accessibilityRole="button" style={styles.option} onPress={() => {
+                                    onClose();
+                                    showSongConversion(song);
+                                }}>
+                                    <Ionicons name="swap-horizontal-outline" size={24} color={currentTheme.colors.textSecondary} />
+                                    <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Convertir calidad</Text>
+                                </TouchableOpacity>
+                            ) : null}
                             {songIsDownloaded ? (
                                 <TouchableOpacity style={styles.option} onPress={handleRemoveDownload}>
                                     <Ionicons name="trash-outline" size={24} color="#ff6b6b" />

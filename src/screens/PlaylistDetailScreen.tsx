@@ -1,3 +1,6 @@
+import { usePlaylistCsvCompare } from '../components/PlaylistCsvCompare';
+import { usePersonalLibraryStore } from '../store/personalLibraryStore';
+import { LibraryRequestError, type LibraryPlaylist } from '../api/personalLibrary';
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import {
     View,
@@ -8,7 +11,6 @@ import {
     TouchableWithoutFeedback,
     Image,
     TextInput,
-    Alert,
     ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,6 +22,11 @@ import { subsonicApi } from '../api/subsonic';
 import { getPlaylistDuplicateIndices, getPlaylistDuplicatePreview } from '../utils/playlistDedupe';
 import { useLocalMetadataStore } from '../store/localMetadataStore';
 import { CacheManager } from '../services/CacheManager';
+import type { DialogAction } from '../store/dialogStore';
+import { getOnPrimaryColor, withOpacity } from '../theme/chrome';
+import { PlaylistSnakeModal } from '../components/PlaylistSnakeModal';
+import { PlaylistStemsPanel } from '../features/automix/PlaylistStemsPanel';
+import { offlineStems } from '../features/automix/stemsNative';
 
 function isDirectImageUri(value?: string | null): boolean {
     if (!value) return false;
@@ -35,10 +42,29 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
     const playlistId = route?.params?.playlistId;
     const playlistName = route?.params?.playlistName;
 
-    const [playlist, setPlaylist] = useState<Playlist | null>(null);
+    const [playlist, setPlaylist] = useState<LibraryPlaylist | null>(null);
+    const [showImportReport, setShowImportReport] = useState(false);
     const [songs, setSongs] = useState<Song[]>([]);
+    const csvComparison = usePlaylistCsvCompare(songs);
+    const [changingSharing, setChangingSharing] = useState(false);
+    const connectionKey = usePersonalLibraryStore(state => state.connectionKey);
+    const readOnly = !playlist || playlist.ownedByAccount === false;
+    const handleSharing = async () => {
+        if (!playlist?.ownedByAccount || !playlistId || changingSharing) return;
+        setChangingSharing(true);
+        try {
+            await subsonicApi.setPlaylistShared(playlistId, !playlist.public);
+            await loadPlaylistDetails();
+        } catch {
+            showMessage('No se pudo cambiar la visibilidad', 'Vuelve a intentarlo.');
+        } finally {
+            setChangingSharing(false);
+        }
+    };
     const [isLoading, setIsLoading] = useState(true);
     const [isEditModalVisible, setIsEditModalVisible] = useState(false);
+    const [snakeVisible, setSnakeVisible] = useState(false);
+    const [playlistStemsOpen, setPlaylistStemsOpen] = useState(false);
     const [isAddSongsModalVisible, setIsAddSongsModalVisible] = useState(false);
     const [isSelectionMode, setIsSelectionMode] = useState(false);
     const [selectedSongIds, setSelectedSongIds] = useState<string[]>([]);
@@ -55,6 +81,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
     const { customPlaylistImages, removeSongFromPlaylist, removeDuplicateSongsFromPlaylist, reorderPlaylistSongs } = useLibraryStore();
     const setOptionsModalSong = useModalStore(state => state.setOptionsModalSong);
     const { currentTheme } = useThemeStore();
+    const showActionSheet = useDialogStore(state => state.showActionSheet);
     const showConfirm = useDialogStore(state => state.showConfirm);
     const showMessage = useDialogStore(state => state.showMessage);
     const setSongOverride = useLocalMetadataStore(state => state.setSongOverride);
@@ -88,8 +115,15 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
         if (isPureLocalMode) {
             loadLocalPlaylists();
         }
-        loadPlaylistDetails();
-    }, [playlistId, isPureLocalMode]);
+        setPlaylist(null);
+        setSongs([]);
+        setIsEditModalVisible(false);
+        setIsReorderMode(false);
+        setIsSelectionMode(false);
+        setPlaylistStemsOpen(false);
+        setSongOptionsContext(null);
+        void loadPlaylistDetails();
+    }, [playlistId, isPureLocalMode, connectionKey, isOffline]);
 
     // Re-load when local playlists change (e.g. after adding/removing songs)
     useEffect(() => {
@@ -105,6 +139,8 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
     const loadPlaylistDetails = async () => {
         if (!playlistId) return;
 
+        const isCurrent = () => usePersonalLibraryStore.getState().connectionKey === connectionKey;
+        if (!isCurrent()) return;
         setIsLoading(true);
         try {
             if (isPureLocalMode) {
@@ -126,10 +162,18 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                 }
             } else {
                 const { playlist: playlistData, songs: playlistSongs } = await subsonicApi.getPlaylist(playlistId);
-                setPlaylist(playlistData);
-                setSongs(playlistSongs);
+                if (isCurrent()) {
+                    setPlaylist(playlistData);
+                    setSongs(playlistSongs);
+                }
             }
         } catch (error) {
+            if (!isCurrent()) return;
+            if (error instanceof LibraryRequestError && ['not_found', 'library_connection_changed', 'navidrome_credentials_missing'].includes(error.code)) {
+                setPlaylist(null);
+                setSongs([]);
+                return;
+            }
             console.error('Error loading playlist from API, checking offline cache...', error);
             // Fallback to offline downloaded version if available
             const offlinePlaylists = useDownloadStore.getState().downloadedPlaylists;
@@ -138,7 +182,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                 setSongs(offlinePlaylists[playlistId].songs);
             }
         } finally {
-            setIsLoading(false);
+            if (isCurrent()) setIsLoading(false);
         }
     };
 
@@ -159,6 +203,12 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
             song.album.toLowerCase().includes(q)
         );
     }, [displaySongs, filterQuery]);
+
+    const comment = playlist?.id === playlistId ? playlist?.comment : undefined;
+    const importReport = /^(En esta playlist faltan ficheros|Coincidencias ambiguas|Errores de servicio) \(/.test(comment || '')
+        ? comment : undefined;
+
+    useEffect(() => setShowImportReport(false), [playlistId]);
 
     const duplicateIndices = useMemo(() => getPlaylistDuplicateIndices(songs), [songs]);
     const duplicatePreview = useMemo(() => getPlaylistDuplicatePreview(songs), [songs]);
@@ -509,6 +559,30 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
         });
     };
 
+    const canCompareCsv = Boolean(playlist && (isPureLocalMode || !isOffline || playlist.songCount === songs.length));
+    const openPlaylistActions = () => {
+        const actions: DialogAction[] = [];
+        if (canCompareCsv && !csvComparison.busy) {
+            actions.push({ label: 'Comparar con CSV', onPress: csvComparison.pickCsv });
+        }
+        if (!readOnly && isPureLocalMode) {
+            actions.push(
+                {
+                    label: 'Renombrar',
+                    onPress: () => {
+                        setRenameValue(playlist?.name || '');
+                        setIsRenaming(true);
+                    },
+                },
+                { label: 'Eliminar playlist', variant: 'danger', onPress: handleDeleteLocalPlaylist },
+            );
+        } else if (!readOnly) {
+            actions.push({ label: 'Editar playlist', onPress: () => setIsEditModalVisible(true) });
+        }
+        actions.push({ label: 'Cancelar', variant: 'cancel' });
+        showActionSheet({ title: 'Opciones de playlist', actions });
+    };
+
     if (isLoading) {
         return (
             <View style={[styles.loadingContainer, { backgroundColor: currentTheme.colors.background }]}>
@@ -516,6 +590,15 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
             </View>
         );
     }
+
+    const { colors } = currentTheme;
+    const playTextColor = getOnPrimaryColor(colors.primary);
+    const secondaryAction = {
+        backgroundColor: colors.surfaceElevated ?? colors.surface,
+        borderColor: withOpacity(colors.text, 0.28),
+    };
+    const playbackDisabled = filteredSongs.length === 0;
+    const sharingLabel = playlist?.public ? 'Hacer privada' : 'Compartir en Buscar';
 
     return (
         <View style={[styles.container, { backgroundColor: currentTheme.colors.background }]}>
@@ -528,40 +611,24 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                         <View style={styles.headerTop}>
                             <TouchableOpacity
                                 style={styles.backButton}
+                                accessibilityRole="button"
+                                accessibilityLabel="Volver"
                                 onPress={() => navigation?.goBack()}
                             >
                                 <Ionicons name="arrow-back" size={28} color={currentTheme.colors.text} />
                             </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.optionsButton}
-                                onPress={() => {
-            if (isPureLocalMode) {
-                                        Alert.alert(
-                                            playlist?.name || 'Playlist',
-                                            undefined,
-                                            [
-                                                {
-                                                    text: 'Renombrar',
-                                                    onPress: () => {
-                                                        setRenameValue(playlist?.name || '');
-                                                        setIsRenaming(true);
-                                                    }
-                                                },
-                                                {
-                                                    text: 'Eliminar playlist',
-                                                    style: 'destructive',
-                                                    onPress: handleDeleteLocalPlaylist,
-                                                },
-                                                { text: 'Cancelar', style: 'cancel' },
-                                            ]
-                                        );
-                                    } else {
-                                        setIsEditModalVisible(true);
-                                    }
-                                }}
-                            >
-                                <Ionicons name="ellipsis-vertical" size={24} color={currentTheme.colors.text} />
-                            </TouchableOpacity>
+                            {!readOnly || canCompareCsv ? (
+                                <TouchableOpacity
+                                    style={[styles.optionsButton, secondaryAction]}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Opciones de playlist"
+                                    accessibilityState={{ busy: csvComparison.busy, disabled: readOnly && csvComparison.busy }}
+                                    disabled={readOnly && csvComparison.busy}
+                                    onPress={openPlaylistActions}
+                                >
+                                    <Ionicons name="ellipsis-vertical" size={21} color={colors.text} />
+                                </TouchableOpacity>
+                            ) : null}
                         </View>
 
                         {/* Rename input for local playlists */}
@@ -597,10 +664,44 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                             <Text style={[styles.playlistName, { color: currentTheme.colors.text }]} numberOfLines={2}>
                                 {playlist?.name || playlistName}
                             </Text>
-                            <Text style={[styles.metaInfo, { color: currentTheme.colors.textSecondary }]}>
-                                {filteredSongs.length} canciones{filterQuery ? ` filtradas de ${displaySongs.length}` : ''}{isLocalMode && songs.length !== displaySongs.length ? ` (de ${songs.length})` : ''} • {formatDuration(playlist?.duration || 0)}
-                            </Text>
+                            <View style={styles.metaRow}>
+                                <Text style={[styles.metaInfo, { color: colors.textSecondary }]}>
+                                    {filteredSongs.length} canciones{filterQuery ? ` filtradas de ${displaySongs.length}` : ''}{isLocalMode && songs.length !== displaySongs.length ? ` (de ${songs.length})` : ''} • {formatDuration(playlist?.duration || 0)}
+                                </Text>
+                                {playlist?.ownedByAccount && !isOffline ? (
+                                    <TouchableOpacity
+                                        style={[styles.sharingButton, secondaryAction, changingSharing && styles.actionDisabled]}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={sharingLabel}
+                                        accessibilityState={{ busy: changingSharing, disabled: changingSharing }}
+                                        disabled={changingSharing}
+                                        onPress={handleSharing}
+                                    >
+                                        <Ionicons name={playlist.public ? 'lock-closed-outline' : 'globe-outline'} size={16} color={colors.text} />
+                                        <Text style={[styles.sharingText, { color: colors.text }]}>
+                                            {sharingLabel}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ) : null}
+                            </View>
                         </View>
+
+                        {importReport && (
+                            <View style={{ paddingHorizontal: 16, paddingBottom: 12, gap: 8 }}>
+                                <TouchableOpacity
+                                    accessibilityRole="button"
+                                    accessibilityState={{ expanded: showImportReport }}
+                                    onPress={() => setShowImportReport(!showImportReport)}
+                                >
+                                    <Text style={{ color: currentTheme.colors.primary }}>
+                                        {showImportReport ? 'Ocultar reporte' : importReport.split('\n')[0]}
+                                    </Text>
+                                </TouchableOpacity>
+                                {showImportReport && (
+                                    <Text selectable style={{ color: currentTheme.colors.textSecondary }}>{importReport}</Text>
+                                )}
+                            </View>
+                        )}
 
                         {/* Local Mode / Offline Banner */}
                         {isLocalMode && (
@@ -614,23 +715,43 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
 
                         <View style={styles.actionButtons}>
                             <TouchableOpacity
-                                style={[styles.playButton, { backgroundColor: currentTheme.colors.primary }]}
+                                style={[styles.playbackButton, styles.playButton, { backgroundColor: colors.primary }, playbackDisabled && styles.actionDisabled]}
+                                accessibilityRole="button"
+                                accessibilityLabel="Reproducir"
+                                disabled={playbackDisabled}
                                 onPress={handlePlayAll}
                             >
-                                <Ionicons name="play" size={24} color={currentTheme.colors.black} />
-                                <Text style={[styles.playButtonText, { color: currentTheme.colors.black }]}>Reproducir</Text>
+                                <Ionicons name="play" size={20} color={playTextColor} />
+                                <Text style={[styles.playbackText, { color: playTextColor }]}>Reproducir</Text>
                             </TouchableOpacity>
 
                             <TouchableOpacity
-                                style={[styles.shuffleButton, { backgroundColor: currentTheme.colors.surface }]}
+                                style={[styles.playbackButton, secondaryAction, playbackDisabled && styles.actionDisabled]}
+                                accessibilityRole="button"
+                                accessibilityLabel="Aleatorio"
+                                disabled={playbackDisabled}
                                 onPress={handleShufflePlay}
                             >
-                                <Ionicons name="shuffle" size={24} color={currentTheme.colors.text} />
-                                <Text style={[styles.shuffleButtonText, { color: currentTheme.colors.text }]}>Aleatorio</Text>
+                                <Ionicons name="shuffle" size={20} color={colors.text} />
+                                <Text style={[styles.playbackText, { color: colors.text }]}>Aleatorio</Text>
                             </TouchableOpacity>
                         </View>
 
-                        <View style={styles.selectionBar}>
+                        {offlineStems?.playlistStemsStatus && playlist && songs.length > 0 && (
+                            <TouchableOpacity accessibilityRole="button" onPress={() => setPlaylistStemsOpen(true)}
+                                style={[styles.playlistStemsButton, secondaryAction]}>
+                                <Ionicons name="musical-notes-outline" size={20} color={colors.text} />
+                                <Text style={[styles.playbackText, { color: colors.text }]}>Stems de la playlist</Text>
+                            </TouchableOpacity>
+                        )}
+                        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Jugar al gusanito con esta playlist"
+                            disabled={displaySongs.length === 0} onPress={() => setSnakeVisible(true)}
+                            style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, borderRadius: 16, marginBottom: 16, backgroundColor: currentTheme.colors.surface, opacity: displaySongs.length ? 1 : 0.4 }}>
+                            <Ionicons name="game-controller-outline" size={24} color={currentTheme.colors.text} />
+                            <Text style={{ color: currentTheme.colors.text, fontSize: 15, fontWeight: '700' }}>Cómete la playlist</Text>
+                        </TouchableOpacity>
+
+                        <View style={[styles.selectionBar, readOnly && { display: 'none' }]}>
                             <ScrollView
                                 horizontal
                                 showsHorizontalScrollIndicator={false}
@@ -745,7 +866,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                             ) : null}
                         </View>
 
-                        {duplicateIndices.length > 0 ? (
+                        {!readOnly && duplicateIndices.length > 0 ? (
                             <TouchableOpacity
                                 style={[styles.duplicatesBanner, { backgroundColor: currentTheme.colors.surface }]}
                                 onPress={handleDeduplicate}
@@ -782,7 +903,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                                 <SongItem
                                     song={item}
                                     onPress={handleSongPress}
-                                    onOptionsPress={isSelectionMode ? undefined : () => handleSongOptions(item, index)}
+                                    onOptionsPress={isSelectionMode || readOnly ? undefined : () => handleSongOptions(item, index)}
                                     showArt={true}
                                     index={index}
                                 />
@@ -811,6 +932,10 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                     ) : undefined
                 }
             />
+            <PlaylistSnakeModal visible={snakeVisible} songs={displaySongs} playlistName={playlist?.name || playlistName || 'Tu playlist'} onClose={() => setSnakeVisible(false)} />
+            {playlist && playlistStemsOpen && <PlaylistStemsPanel visible source={{ ...playlist, songs }}
+                onClose={() => setPlaylistStemsOpen(false)} />}
+            {csvComparison.report}
             <PlaylistEditModal
                 visible={isEditModalVisible}
                 playlist={playlist}
@@ -983,6 +1108,8 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
 };
 
 const styles = StyleSheet.create({
+    playlistStemsButton: { minHeight: 48, marginBottom: 12, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
     container: {
         flex: 1,
     },
@@ -1016,7 +1143,12 @@ const styles = StyleSheet.create({
         padding: 8,
     },
     optionsButton: {
-        padding: 8,
+        width: 44,
+        height: 44,
+        borderWidth: 1,
+        borderRadius: 14,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     infoContainer: {
         paddingHorizontal: 24,
@@ -1036,40 +1168,67 @@ const styles = StyleSheet.create({
         marginBottom: 8,
         textAlign: 'center',
     },
+    metaRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        justifyContent: 'center',
+        alignItems: 'center',
+        columnGap: 12,
+        rowGap: 4,
+    },
     metaInfo: {
         fontSize: 14,
+        textAlign: 'center',
+        flexShrink: 1,
+    },
+    sharingButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: 44,
+        borderRadius: 22,
+        borderWidth: 1,
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        gap: 6,
+        flexShrink: 1,
+    },
+    sharingText: {
+        fontSize: 13,
+        fontWeight: '600',
+        flexShrink: 1,
     },
     actionButtons: {
         flexDirection: 'row',
+        alignSelf: 'center',
+        width: '100%',
+        maxWidth: 488,
         paddingHorizontal: 24,
-        marginBottom: 32,
-        gap: 12,
+        marginBottom: 24,
+        gap: 10,
+    },
+    playbackButton: {
+        flex: 1,
+        minHeight: 48,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 10,
+        paddingVertical: 10,
+        borderWidth: 1,
+        borderRadius: 14,
+        gap: 8,
     },
     playButton: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingVertical: 14,
-        borderRadius: 25,
-        gap: 8,
+        borderColor: 'transparent',
     },
-    playButtonText: {
-        fontSize: 16,
-        fontWeight: '600',
+    playbackText: {
+        fontSize: 15,
+        fontWeight: '700',
+        flexShrink: 1,
     },
-    shuffleButton: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingVertical: 14,
-        borderRadius: 25,
-        gap: 8,
-    },
-    shuffleButtonText: {
-        fontSize: 16,
-        fontWeight: '600',
+    actionDisabled: {
+        opacity: 0.48,
     },
     songsTitle: {
         fontSize: 18,

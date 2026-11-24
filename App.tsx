@@ -6,6 +6,11 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AppNavigator } from './src/navigation';
 import { useDownloadStore, usePlayerStore, useAlarmStore, useNetworkStore, useStartupStore } from './src/store';
 import { useConfigStore } from './src/store/configStore';
+import { useAuthStore } from './src/store/authStore';
+import { useDeviceStore } from './src/store/deviceStore';
+import { syncRemotePlaybackAvailability } from './src/services/RemotePlaybackAvailability';
+import { startListeningSync } from './src/services/ListeningRecorder';
+import { TVAccountGate } from './src/screens/tv/TVAccountsScreen';
 
 
 function canRunAutoDownloadSync(): boolean {
@@ -26,12 +31,39 @@ function shouldRunAutoSyncNow(): boolean {
 }
 
 export default function App() {
+  if (Platform.isTV) return <TVAccountGate><PlayerApp /></TVAccountGate>;
+  return <PlayerApp />;
+}
+
+function PlayerApp() {
+  const availabilityMode = useDeviceStore((state) => state.availabilityMode);
+  const remotePreferencesReady = useDeviceStore((state) => state.hydrated);
+  const isPlaying = usePlayerStore((state) => state.player.isPlaying && !state.player.radioPrivate);
+  const appMode = useConfigStore((state) => state.appMode);
+  const isConfigured = useConfigStore((state) => state.isConfigured);
+  const token = useAuthStore((state) => state.token);
+
   useEffect(() => startDeviceAgent(), []);
+  useEffect(() => startListeningSync(), []);
   useEffect(() => {
+    if (!remotePreferencesReady) return;
+    void syncRemotePlaybackAvailability(
+      availabilityMode,
+      appMode === 'cloud' && isConfigured && Boolean(token),
+      isPlaying,
+    );
+  }, [appMode, availabilityMode, isConfigured, isPlaying, remotePreferencesReady, token]);
+  useEffect(() => {
+    const unsubscribeAlarms = useAlarmStore.getState().startListening();
+    // Native ringing is independent of hydration; do not wait for startup/network health checks.
+    const pendingAlarm = useAlarmStore.getState().checkPendingAlarm();
+    const alarmAgenda = useAlarmStore.getState().reconcileAlarms();
     useStartupStore.getState().initialize().then(() => {
       return InteractionManager.runAfterInteractions(async () => {
-        await usePlayerStore.getState().initTrackPlayer();
-        await usePlayerStore.getState().restorePlaybackSession();
+        await pendingAlarm;
+        await alarmAgenda;
+        await useAlarmStore.getState().checkPendingAlarm();
+        await useAlarmStore.getState().restorePlaybackIfIdle();
         if (canRunAutoDownloadSync()) {
           await useDownloadStore.getState().syncAutoDownloadPlaylists().catch(console.warn);
         }
@@ -40,13 +72,11 @@ export default function App() {
       console.error('Error during startup bootstrap:', error);
     });
 
-    // Check if the app was launched by the Alarm Receiver (cold boot)
-    useAlarmStore.getState().checkPendingAlarm();
-
     // Check if the app was brought to foreground by the Alarm Receiver (warm boot)
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         useAlarmStore.getState().checkPendingAlarm();
+        useAlarmStore.getState().reconcileAlarms();
         if (canRunAutoDownloadSync() && shouldRunAutoSyncNow()) {
           InteractionManager.runAfterInteractions(() => {
             useDownloadStore.getState().syncAutoDownloadPlaylists().catch(console.warn);
@@ -67,6 +97,7 @@ export default function App() {
 
     return () => {
       appStateSub.remove();
+      unsubscribeAlarms();
       unsubscribeNetwork();
     };
   }, []);

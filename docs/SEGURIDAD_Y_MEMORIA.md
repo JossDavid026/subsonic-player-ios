@@ -26,9 +26,9 @@
 
 ### Observaciones
 
-- La caché de audio usa índice LRU, límite de 1 GB, deduplicación de promesas y AbortController. Son controles adecuados.
-- Las descargas elegidas por el usuario están protegidas del LRU, así que el almacenamiento total puede superar 1 GB de forma intencional.
-- Los mapas de descargas activas se limpian en `finally` y al cancelar.
+- La caché de audio usa un índice LRU en memoria con un único escritor, una cola de descargas con límite global y cancelación real de la transferencia. Diseño actual en [CACHE-Y-DESCARGAS.md](./CACHE-Y-DESCARGAS.md) (revisado el 2026-11-12: la comprobación anterior por tamaño daba por válidas descargas cortadas y el `AbortController` no llegaba al transporte).
+- La cuota (2 GB por defecto, configurable) cuenta solo la caché automática. Las descargas elegidas por el usuario están protegidas y quedan fuera de esa suma de forma intencional.
+- Un trabajo de descarga sigue registrado hasta que la transferencia nativa termina, también al cancelar.
 - Los listeners de red y AppState se desuscriben en el cleanup de `App`.
 - Los listeners nativos del reproductor se adjuntan una sola vez mediante guardia global.
 - Se corrigió el temporizador acumulable de scrobbling. Otros timers relevantes ya se reutilizan o cancelan.

@@ -9,7 +9,7 @@
  */
 
 import { create } from 'zustand';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accountStorage as AsyncStorage } from '../services/tvAccountStorage';
 import type { Song, Playlist } from '../types';
 import { getPlaylistDuplicateIndices } from '../utils/playlistDedupe';
 

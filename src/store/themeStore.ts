@@ -13,6 +13,7 @@ export interface Theme {
         text: string; // Main text color
         textSecondary: string; // Subtitle, less important text
         black: string; // Pure black or very dark equivalent
+        /** Optional semantic tokens. Imported themes may omit them. */
         surfaceElevated?: string;
         surfacePressed?: string;
         borderSubtle?: string;
@@ -50,6 +51,13 @@ export const defaultTheme: Theme = {
         text: '#ffffff',
         textSecondary: '#b3b3b3',
         black: '#000000',
+        surfaceElevated: '#333337',
+        surfacePressed: '#3c3c42',
+        borderSubtle: '#43434a',
+        success: '#55c98a',
+        warning: '#f1b75b',
+        danger: '#ff7373',
+        scrim: 'rgba(0, 0, 0, 0.58)',
     },
 };
 

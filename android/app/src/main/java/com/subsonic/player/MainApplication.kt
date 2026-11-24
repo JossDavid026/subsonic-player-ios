@@ -27,6 +27,8 @@ import com.subsonic.player.metadata.MusicMetadataPackage
 import com.subsonic.player.equalizer.EqualizerPackage
 import com.subsonic.player.audiofx.AudioEffectsPackage
 import com.subsonic.player.download.DownloadNotificationPackage
+import com.subsonic.player.remote.RemotePlaybackPackage
+import com.subsonic.player.stems.StemPackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -54,6 +56,15 @@ class MainApplication : Application(), ReactApplication {
               add(EqualizerPackage())
               add(AudioEffectsPackage())
               add(DownloadNotificationPackage())
+              add(RemotePlaybackPackage())
+              add(StemPackage())
+              if (!isTvDevice()) {
+                // The mobile source set is absent from a TV release.
+                try {
+                  val mashup = Class.forName("com.subsonic.player.mashup.MashupPackage")
+                  add(mashup.getDeclaredConstructor().newInstance() as ReactPackage)
+                } catch (_: ClassNotFoundException) { }
+              }
             }
 
           override fun getJSMainModuleName(): String = ".expo/.virtual-metro-entry"

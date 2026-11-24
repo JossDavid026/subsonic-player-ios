@@ -1,0 +1,33 @@
+// Applied by the app. Rust compiles once per ABI and shares the resulting binary across variants.
+def automixWorkspace = rootProject.file('../rust')
+def automixJni = layout.buildDirectory.dir('generated/automix/jniLibs')
+def automixAbis = (findProperty('reactNativeArchitectures') ?: 'armeabi-v7a,arm64-v8a,x86,x86_64')
+    .split(',').collect { it.trim() }.findAll { it }
+def automixMashup = !project.hasProperty('tvRelease')
+
+def compileAutoMix = tasks.register('compileAutoMix', Exec) {
+    inputs.files(fileTree(automixWorkspace) {
+        include '**/*.rs', '**/Cargo.toml', 'Cargo.lock', 'android/build-jni.sh', '**/hrtf/*.f32le'
+        if (automixMashup) include 'automix-android/whisper/**'
+        exclude 'target/**'
+    })
+    inputs.property('ndkVersion', android.ndkVersion)
+    inputs.property('abis', automixAbis.join(','))
+    inputs.property('mashup', automixMashup)
+    outputs.dir(automixJni)
+    environment('SUBSONIC_AUTOMIX_MASHUP', automixMashup ? '1' : '0')
+    doFirst {
+        // Clean only generated outputs so an ABI removed from the build cannot leak into the APK.
+        delete(automixJni)
+        commandLine(['bash', new File(automixWorkspace, 'android/build-jni.sh').absolutePath,
+                     android.ndkDirectory.absolutePath, automixJni.get().asFile.absolutePath] + automixAbis)
+    }
+}
+android.sourceSets.main.jniLibs.srcDir(automixJni)
+android.sourceSets.main.assets.srcDir(new File(automixWorkspace, 'models'))
+dependencies.add('implementation', 'com.microsoft.onnxruntime:onnxruntime-android:1.23.2')
+android.packaging.jniLibs.excludes.add('lib/**/libonnxruntime4j_jni.so')
+(['armeabi-v7a', 'x86'] + (['arm64-v8a', 'x86_64'] - automixAbis)).each { abi ->
+    android.packaging.jniLibs.excludes.add("lib/${abi}/libonnxruntime.so".toString())
+}
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn(compileAutoMix) }

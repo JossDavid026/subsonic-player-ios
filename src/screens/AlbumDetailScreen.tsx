@@ -11,6 +11,8 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
+import { useLibrarySelection } from '../hooks/usePersonalLibrary';
 import { usePlayerStore, useThemeStore, useModalStore, useLibraryStore, useConfigStore, useDialogStore } from '../store';
 import { AlbumArt, SkeletonBlock, SongItem, SongItemSkeleton } from '../components';
 import type { Song, Album } from '../types';
@@ -33,6 +35,8 @@ export const AlbumDetailScreen: React.FC<AlbumDetailScreenProps> = ({ navigation
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showOptionsMenu, setShowOptionsMenu] = useState(false);
+  const focused = useIsFocused();
+  const selection = useLibrarySelection('albums', focused ? album?.id : null);
 
   const { playSong, addToQueue } = usePlayerStore();
   const { albums: globalAlbums, localSongs } = useLibraryStore();
@@ -175,6 +179,12 @@ export const AlbumDetailScreen: React.FC<AlbumDetailScreenProps> = ({ navigation
 
         {showOptionsMenu && (
           <View style={[styles.optionsMenu, { backgroundColor: currentTheme.colors.surface }]}>
+                  {selection.available && (
+                    <TouchableOpacity style={styles.menuItem} accessibilityRole="button" disabled={selection.pending} onPress={selection.run}>
+                      <Ionicons name={selection.saved ? 'checkmark-circle-outline' : 'add-circle-outline'} size={20} color={currentTheme.colors.text} />
+                      <Text style={[styles.menuItemText, { color: currentTheme.colors.text }]}>{selection.label}</Text>
+                    </TouchableOpacity>
+                  )}
             <TouchableOpacity style={styles.menuItem} onPress={handleAddAlbumToQueue}>
               <Ionicons name="list" size={20} color={currentTheme.colors.text} />
               <Text style={[styles.menuItemText, { color: currentTheme.colors.text }]}>Añadir a la cola</Text>

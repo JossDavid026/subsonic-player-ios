@@ -48,18 +48,18 @@ class TVFocusableViewManager : ViewGroupManager<ReactViewGroup>() {
                 .receiveEvent(v.id, "topFocusChange", event)
         }
 
-        // ── D-pad center / Enter → JS "select" event ──
-        view.setOnKeyListener { v, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_UP &&
-                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
-            ) {
-                (context as ReactContext)
-                    .getJSModule(RCTEventEmitter::class.java)
-                    .receiveEvent(v.id, "topTvSelect", Arguments.createMap())
-                true
-            } else {
-                false
+        view.setOnClickListener { selected ->
+            if (selected.isFocusable) {
+                context.getJSModule(RCTEventEmitter::class.java)
+                    .receiveEvent(selected.id, "topTvSelect", Arguments.createMap())
             }
+        }
+        view.setOnKeyListener { selected, keyCode, event ->
+            val isSelect = keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+            if (!isSelect || !selected.isFocusable) return@setOnKeyListener false
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) selected.performClick()
+            true
         }
 
         return view
@@ -70,7 +70,7 @@ class TVFocusableViewManager : ViewGroupManager<ReactViewGroup>() {
     @ReactProp(name = "hasTVPreferredFocus")
     fun setHasTVPreferredFocus(view: ReactViewGroup, value: Boolean) {
         if (value) {
-            view.post { view.requestFocus() }
+            view.post { if (view.isAttachedToWindow && view.isShown && view.isFocusable) view.requestFocus() }
         }
     }
 
@@ -78,6 +78,7 @@ class TVFocusableViewManager : ViewGroupManager<ReactViewGroup>() {
     fun setTvFocusable(view: ReactViewGroup, focusable: Boolean) {
         view.isFocusable = focusable
         view.isFocusableInTouchMode = focusable
+        view.isClickable = focusable
     }
 
     @ReactProp(name = "nextFocusUp", defaultInt = View.NO_ID)

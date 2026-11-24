@@ -2,6 +2,8 @@ import { create } from 'zustand/react';
 
 export interface DialogAction {
   label: string;
+  detail?: string;
+  trailing?: string;
   onPress?: () => void | Promise<void>;
   variant?: 'default' | 'primary' | 'danger' | 'cancel';
 }

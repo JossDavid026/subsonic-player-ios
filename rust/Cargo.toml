@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = [
+    "automix-core", "automix-decode", "automix-dsp", "automix-playback",
+    "automix-analyze", "automix-store", "automix-output", "automix-android", "automix-wasm",
+    "automix-stems", "automix-codec", "mashup-render",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[workspace.dependencies]
+automix-core = { path = "automix-core" }
+automix-decode = { path = "automix-decode" }
+automix-dsp = { path = "automix-dsp" }
+automix-playback = { path = "automix-playback" }
+automix-analyze = { path = "automix-analyze" }
+automix-store = { path = "automix-store" }
+serde = { version = "1", features = ["derive"] }
+symphonia = { version = "=0.6.1", default-features = false, features = ["aac", "flac", "id3v1", "id3v2", "isomp4", "mp3", "pcm", "wav"] }
+rubato = "=5.1.0"
+audioadapter-buffers = "=5.1.0"

@@ -4,6 +4,10 @@ Fecha: 22 de julio de 2026
 
 Esta carpeta documenta la revisión técnica realizada sobre la aplicación móvil React Native/Expo. El trabajo respetó los cambios locales que ya existían en el repositorio y se concentró en mejoras aisladas, comprobables y compatibles con la versión actual de Expo.
 
+## Radio móvil
+
+Radio se abre desde el menú del reproductor. El informe reúne arquitectura, reglas musicales, privacidad, gestión de cola, resultados de Android y trabajo diferido. [Radio de Subsonic Player](./RADIO.md) · [Auditoría inicial](./RADIO-AUDITORIA.md)
+
 ## Resultado
 
 - Se añadió una única política para normalizar y validar servidores Subsonic/Navidrome.
@@ -11,14 +15,15 @@ Esta carpeta documenta la revisión técnica realizada sobre la aplicación móv
 - Se avisa visualmente cuando se usa HTTP, porque las credenciales y tokens de Subsonic viajarían sin cifrado.
 - Se validan también configuraciones recuperadas desde SecureStore o desde la cuenta, no sólo las escritas en la pantalla.
 - Se eliminó la acumulación de temporizadores de scrobbling al saltar canciones rápidamente.
-- Las alarmas Android ahora tienen respaldo sonoro/vibratorio nativo inmediato, servicio en primer plano y acciones de detener o posponer desde la notificación.
-- La música elegida toma el relevo del tono nativo sólo cuando TrackPlayer está listo, evitando alarmas silenciosas durante un arranque frío o una red lenta.
-- El ajuste de minutos en la pantalla de alarma ahora controla la posposición real; el botón de silencio dejó de ser decorativo.
+- Alarmas Android (2026-11-12): agenda nativa persistente, recurrencia y reprogramación tras desbloquear después de un reinicio, sesiones identificadas y controles de notificación durante el timbre y la música. Detalle y límites en [ALARMAS.md](./ALARMAS.md).
+- La música toma el relevo al comprobar `Playing` y avance de posición; un fallo o la falta de confirmaciones recupera el tono nativo. Hay un WAV original empaquetado y resolución de música local/descargada sin red. Verificado con Node/TypeScript; Kotlin y dispositivo pendientes.
+- Guardado y posposición esperan confirmación nativa; música/posposición desactivadas se persisten y Silenciar actúa sobre el sonido de la sesión. Direct Boot, iOS y un límite predeterminado de timbre quedan fuera de esta tanda.
 - Se actualizaron dependencias transitivas compatibles mediante el lockfile: el informe pasó de 27 vulnerabilidades (2 críticas, 8 altas) a 16 (0 críticas, 1 alta, 15 moderadas).
 - Las pantallas del reproductor se revisaron para funcionar tanto con navegación por gestos como por botones. La cola de reproducción del `FullPlayer` usaba un margen inferior fijo y dejaba los últimos temas ocultos tras la barra de botones del sistema; ahora respeta el safe-area inferior.
 - Se portó desde la versión web el ecualizador de 16 bandas + AutoEQ, implementado con un módulo nativo Android (`DynamicsProcessing`, API 28+) al no poder inyectar biquads en el ExoPlayer compilado de RNTP. Detalle en [ECUALIZADOR.md](./ECUALIZADOR.md).
 - Se añadieron al reproductor tres mejoras: salto rápido ±10/30 s en la barra de tiempo, efectos de audio (realce de graves y envolvente) y normalización de volumen entre canciones vía ReplayGain. Los efectos usan un módulo nativo propio (`AudioEffectsModule`) separado del ecualizador. Detalle en [REPRODUCTOR-EFECTOS-Y-SALTO.md](./REPRODUCTOR-EFECTOS-Y-SALTO.md).
 - Las descargas continúan al salir de la app y muestran su progreso en la barra de notificaciones, con acción de cancelar y resumen final. Se implementó con un servicio en primer plano (`DownloadNotificationService`), que es a la vez lo que impide que Android congele el proceso. Detalle en [DESCARGAS-EN-SEGUNDO-PLANO.md](./DESCARGAS-EN-SEGUNDO-PLANO.md).
+- Caché y descargas (2026-11-12): las canciones se descargan a un temporal y solo se publican completas y validadas; una cola única limita las transferencias y da prioridad a lo que pide el usuario; la precarga baja de 25 a 3 canciones; la cuota (2 GB por defecto, configurable) cuenta solo la caché automática; el registro de descargas sale de AsyncStorage; Descargas muestra cuánto ocupa cada cosa y permite «solo Wi-Fi». Verificado con Node/TypeScript; dispositivo pendiente. Detalle y límites en [CACHE-Y-DESCARGAS.md](./CACHE-Y-DESCARGAS.md).
 - Los widgets de pantalla de inicio usan la carátula de la canción como fondo (recortada, desenfocada y con las esquinas del sistema) y se rediseñaron los cuatro estilos. El dibujo se hace en la app y viaja al launcher como bitmap, porque RemoteViews no sabe recortar ni desenfocar. Detalle en [WIDGETS.md](./WIDGETS.md).
 - Los administradores de Navidrome pueden buscar en Deezer y encolar descargas hacia la biblioteca del servidor sin salir de la app. El ARL se guarda cifrado en el backend y nunca llega al teléfono; el permiso se verifica contra `getUser.view` de Navidrome, no contra el rol local. Detalle en [DEEMIX.md](./DEEMIX.md).
 - Se corrigió el parche de `react-native-track-player`, que dejaba sin cubrir una llamada partida en varias líneas y hacía fallar la compilación de Kotlin en cualquier instalación limpia de dependencias. Proceso de generación del APK y escollos conocidos en [COMPILAR-APK.md](./COMPILAR-APK.md).
@@ -27,19 +32,24 @@ Esta carpeta documenta la revisión técnica realizada sobre la aplicación móv
 
 ## Verificación ejecutada
 
+Las funciones añadidas en septiembre de 2026, sus pruebas y el contrato de
+sincronización se documentan en [Resumen anual y gusanito](./RESUMEN-ANUAL-Y-GUSANITO.md).
+
 ```text
 npx tsc --noEmit                  correcto
 ./gradlew :app:compileDebugKotlin correcto
 npm audit --omit=dev              16 pendientes: 0 críticas, 1 alta, 15 moderadas
 ```
 
-No había suite automatizada configurada en `package.json`. La comprobación disponible y reproducible es TypeScript. Conviene añadir pruebas unitarias para servicios puros y pruebas de integración de stores.
+En la auditoría inicial no había suite automatizada. Ahora `node --test test/*.test.cjs`
+cubre servicios, stores, letras, audio, widgets, control remoto, resumen anual y
+gusanito; `npm run test:recap` ejecuta los casos de estas dos últimas funciones.
 
 ## Riesgos pendientes
 
 1. Las 16 alertas restantes pertenecen principalmente a la cadena de herramientas Expo. `npm audit` propone Expo 57, un cambio mayor desde Expo 54; no se aplicó automáticamente para evitar romper los proyectos nativos.
 2. El protocolo Subsonic incluye autenticación en la URL de streaming y portada. HTTPS debe ser obligatorio fuera de redes locales confiables y las URL nunca deben registrarse completas.
-3. La caché musical tiene LRU y límite de 1 GB, pero las canciones marcadas como descarga quedan protegidas por diseño. La caché de portadas no posee todavía cuota independiente.
+3. La caché musical no distingue servidor ni cuenta: dos servidores con el mismo id de canción comparten archivo. La caché de portadas no posee todavía cuota; se limpia a mano desde Descargas.
 4. `playerStore.ts` concentra reproducción, persistencia, historial, widgets, precarga y scrobbling. Funciona, pero sigue siendo el principal punto de deuda arquitectónica.
 5. Varias pantallas grandes usan `ScrollView` con colecciones renderizadas mediante `map`. En Home los conjuntos están acotados; Search debería migrarse a listas virtualizadas si crece el número de resultados.
 
@@ -47,7 +57,7 @@ No había suite automatizada configurada en `package.json`. La comprobación dis
 
 - Migrar Expo 54 a una versión soportada siguiendo la guía oficial y volver a ejecutar compilaciones Android/iOS.
 - Extraer de `playerStore` interfaces `PlaybackGateway`, `PlaybackSessionRepository`, `ScrobbleScheduler` y `QueuePrefetchService`.
-- Añadir una cuota LRU separada para portadas y métricas de tamaño de caché en Descargas.
+- Separar la caché de audio por servidor y cuenta, y añadir una cuota LRU para portadas.
 - Incorporar Vitest/Jest para `ServerConfigService`, deduplicación de playlists y reducers de cola.
 - Virtualizar resultados de búsqueda y medir memoria con Android Studio Profiler/Xcode Instruments en bibliotecas grandes.
 

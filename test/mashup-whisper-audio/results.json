@@ -1,0 +1,2619 @@
+{
+  "android-t2-1": {
+    "apollo_noise": {
+      "audio_s": 24.008,
+      "language": "en",
+      "hypothesis_words": 154,
+      "raw_segments": 3,
+      "numeric_runs": [],
+      "wall_s": 37.5974,
+      "cpu_s": 71.2206,
+      "rss_mib": 137.5,
+      "rtf": 1.566,
+      "cpu_s_per_audio_s": 2.9665
+    },
+    "baila": {
+      "audio_s": 210.481,
+      "language": "es",
+      "hypothesis_words": 279,
+      "raw_segments": 108,
+      "numeric_runs": [],
+      "wall_s": 82.1694,
+      "cpu_s": 158.2304,
+      "rss_mib": 249.07,
+      "rtf": 0.3904,
+      "cpu_s_per_audio_s": 0.7518,
+      "ref_words": 282,
+      "edits": {
+        "equal": 120,
+        "substitution": 146,
+        "deletion": 16,
+        "insertion": 13
+      },
+      "wer_pct": 62.06,
+      "by_text_probability": {
+        ".50-.75": {
+          "matches": 28,
+          "total": 50
+        },
+        ".90-1": {
+          "matches": 35,
+          "total": 62
+        },
+        "0-.50": {
+          "matches": 36,
+          "total": 122
+        },
+        ".75-.90": {
+          "matches": 21,
+          "total": 45
+        }
+      },
+      "timing": {
+        "gold_words": 282,
+        "lexical_exact_matches": 120,
+        "start": {
+          "n": 110,
+          "mae_ms": 462.0,
+          "median_ms": 453.0,
+          "p90_ms": 843.1,
+          "within_100_ms": 10.0,
+          "within_250_ms": 26.4,
+          "within_500_ms": 54.5
+        },
+        "end": {
+          "n": 110,
+          "mae_ms": 425.3,
+          "median_ms": 407.7,
+          "p90_ms": 800.3,
+          "within_100_ms": 11.8,
+          "within_250_ms": 33.6,
+          "within_500_ms": 59.1
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          ".50-.75": {
+            "n": 24,
+            "mae_ms": 322.6,
+            "median_ms": 285.8,
+            "p90_ms": 628.3,
+            "within_100_ms": 16.7,
+            "within_250_ms": 45.8,
+            "within_500_ms": 79.2
+          },
+          ".90-1": {
+            "n": 33,
+            "mae_ms": 595.7,
+            "median_ms": 608.6,
+            "p90_ms": 851.5,
+            "within_100_ms": 0.0,
+            "within_250_ms": 9.1,
+            "within_500_ms": 24.2
+          },
+          "0-.50": {
+            "n": 36,
+            "mae_ms": 436.6,
+            "median_ms": 347.3,
+            "p90_ms": 902.5,
+            "within_100_ms": 11.1,
+            "within_250_ms": 25.0,
+            "within_500_ms": 63.9
+          },
+          ".75-.90": {
+            "n": 17,
+            "mae_ms": 453.4,
+            "median_ms": 365.7,
+            "p90_ms": 988.8,
+            "within_100_ms": 17.6,
+            "within_250_ms": 35.3,
+            "within_500_ms": 58.8
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 12,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "banner_en": {
+      "audio_s": 88.107,
+      "language": "en",
+      "hypothesis_words": 86,
+      "raw_segments": 10,
+      "numeric_runs": [],
+      "wall_s": 27.0383,
+      "cpu_s": 44.1745,
+      "rss_mib": 184.74,
+      "rtf": 0.3069,
+      "cpu_s_per_audio_s": 0.5014,
+      "ref_words": 81,
+      "edits": {
+        "equal": 60,
+        "substitution": 20,
+        "deletion": 1,
+        "insertion": 6
+      },
+      "wer_pct": 33.33,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 10,
+          "total": 15
+        },
+        ".75-.90": {
+          "matches": 11,
+          "total": 15
+        },
+        ".50-.75": {
+          "matches": 7,
+          "total": 13
+        },
+        ".90-1": {
+          "matches": 32,
+          "total": 43
+        }
+      }
+    },
+    "besando_sapos": {
+      "audio_s": 250.531,
+      "language": "es",
+      "hypothesis_words": 282,
+      "raw_segments": 13,
+      "numeric_runs": [],
+      "wall_s": 87.0007,
+      "cpu_s": 155.6459,
+      "rss_mib": 254.63,
+      "rtf": 0.3473,
+      "cpu_s_per_audio_s": 0.6213,
+      "ref_words": 228,
+      "edits": {
+        "equal": 97,
+        "substitution": 126,
+        "deletion": 5,
+        "insertion": 59
+      },
+      "wer_pct": 83.33,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 22,
+          "total": 94
+        },
+        ".90-1": {
+          "matches": 42,
+          "total": 123
+        },
+        ".50-.75": {
+          "matches": 12,
+          "total": 23
+        },
+        ".75-.90": {
+          "matches": 21,
+          "total": 42
+        }
+      },
+      "timing": {
+        "gold_words": 228,
+        "lexical_exact_matches": 97,
+        "start": {
+          "n": 96,
+          "mae_ms": 5328.1,
+          "median_ms": 1463.3,
+          "p90_ms": 18835.4,
+          "within_100_ms": 10.4,
+          "within_250_ms": 22.9,
+          "within_500_ms": 40.6
+        },
+        "end": {
+          "n": 96,
+          "mae_ms": 5335.9,
+          "median_ms": 1413.0,
+          "p90_ms": 18743.4,
+          "within_100_ms": 14.6,
+          "within_250_ms": 24.0,
+          "within_500_ms": 39.6
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          "0-.50": {
+            "n": 22,
+            "mae_ms": 1948.5,
+            "median_ms": 273.4,
+            "p90_ms": 4176.5,
+            "within_100_ms": 13.6,
+            "within_250_ms": 45.5,
+            "within_500_ms": 63.6
+          },
+          ".90-1": {
+            "n": 41,
+            "mae_ms": 7651.3,
+            "median_ms": 2873.0,
+            "p90_ms": 18879.8,
+            "within_100_ms": 9.8,
+            "within_250_ms": 19.5,
+            "within_500_ms": 26.8
+          },
+          ".50-.75": {
+            "n": 12,
+            "mae_ms": 7193.2,
+            "median_ms": 1524.1,
+            "p90_ms": 20840.4,
+            "within_100_ms": 0.0,
+            "within_250_ms": 8.3,
+            "within_500_ms": 41.7
+          },
+          ".75-.90": {
+            "n": 21,
+            "mae_ms": 3267.1,
+            "median_ms": 626.6,
+            "p90_ms": 5870.0,
+            "within_100_ms": 14.3,
+            "within_250_ms": 14.3,
+            "within_500_ms": 42.9
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 22,
+        "recovered": 1,
+        "spurious_time": 5,
+        "missing_time": 0
+      }
+    },
+    "count_en": {
+      "audio_s": 16.3,
+      "language": "en",
+      "hypothesis_words": 24,
+      "raw_segments": 2,
+      "numeric_runs": [
+        [
+          15,
+          14,
+          13,
+          12,
+          11,
+          10,
+          9
+        ],
+        [
+          3,
+          2,
+          1,
+          0
+        ]
+      ],
+      "wall_s": 8.048,
+      "cpu_s": 14.9917,
+      "rss_mib": 129.55,
+      "rtf": 0.4937,
+      "cpu_s_per_audio_s": 0.9197,
+      "ref_words": 23,
+      "edits": {
+        "equal": 18,
+        "substitution": 5,
+        "deletion": 0,
+        "insertion": 1
+      },
+      "wer_pct": 26.09,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 2,
+          "total": 5
+        },
+        ".50-.75": {
+          "matches": 2,
+          "total": 5
+        },
+        ".75-.90": {
+          "matches": 3,
+          "total": 3
+        },
+        ".90-1": {
+          "matches": 11,
+          "total": 11
+        }
+      }
+    },
+    "count_es_down": {
+      "audio_s": 8.0,
+      "language": "es",
+      "hypothesis_words": 5,
+      "raw_segments": 1,
+      "numeric_runs": [
+        [
+          5,
+          4,
+          3,
+          2,
+          1
+        ]
+      ],
+      "wall_s": 4.1687,
+      "cpu_s": 8.0668,
+      "rss_mib": 128.05,
+      "rtf": 0.5211,
+      "cpu_s_per_audio_s": 1.0083,
+      "ref_words": 5,
+      "edits": {
+        "equal": 5,
+        "substitution": 0,
+        "deletion": 0,
+        "insertion": 0
+      },
+      "wer_pct": 0.0,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 1,
+          "total": 1
+        },
+        ".75-.90": {
+          "matches": 1,
+          "total": 1
+        },
+        ".90-1": {
+          "matches": 3,
+          "total": 3
+        }
+      },
+      "timing": {
+        "gold_words": 5,
+        "lexical_exact_matches": 5,
+        "start": {
+          "n": 5,
+          "mae_ms": 251.2,
+          "median_ms": 112.2,
+          "p90_ms": 852.7,
+          "within_100_ms": 40.0,
+          "within_250_ms": 80.0,
+          "within_500_ms": 80.0
+        },
+        "end": {
+          "n": 5,
+          "mae_ms": 257.5,
+          "median_ms": 8.2,
+          "p90_ms": 1245.9,
+          "within_100_ms": 80.0,
+          "within_250_ms": 80.0,
+          "within_500_ms": 80.0
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          "0-.50": {
+            "n": 1,
+            "mae_ms": 0.9,
+            "median_ms": 0.9,
+            "p90_ms": 0.9,
+            "within_100_ms": 100.0,
+            "within_250_ms": 100.0,
+            "within_500_ms": 100.0
+          },
+          ".75-.90": {
+            "n": 1,
+            "mae_ms": 93.4,
+            "median_ms": 93.4,
+            "p90_ms": 93.4,
+            "within_100_ms": 100.0,
+            "within_250_ms": 100.0,
+            "within_500_ms": 100.0
+          },
+          ".90-1": {
+            "n": 3,
+            "mae_ms": 387.2,
+            "median_ms": 196.7,
+            "p90_ms": 852.7,
+            "within_100_ms": 0.0,
+            "within_250_ms": 66.7,
+            "within_500_ms": 66.7
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 0,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "count_es_up": {
+      "audio_s": 8.0,
+      "language": "es",
+      "hypothesis_words": 5,
+      "raw_segments": 1,
+      "numeric_runs": [
+        [
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      ],
+      "wall_s": 4.1549,
+      "cpu_s": 8.043,
+      "rss_mib": 128.09,
+      "rtf": 0.5194,
+      "cpu_s_per_audio_s": 1.0054,
+      "ref_words": 5,
+      "edits": {
+        "equal": 5,
+        "substitution": 0,
+        "deletion": 0,
+        "insertion": 0
+      },
+      "wer_pct": 0.0,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 1,
+          "total": 1
+        },
+        ".75-.90": {
+          "matches": 1,
+          "total": 1
+        },
+        ".90-1": {
+          "matches": 2,
+          "total": 2
+        },
+        ".50-.75": {
+          "matches": 1,
+          "total": 1
+        }
+      },
+      "timing": {
+        "gold_words": 5,
+        "lexical_exact_matches": 5,
+        "start": {
+          "n": 5,
+          "mae_ms": 375.2,
+          "median_ms": 493.3,
+          "p90_ms": 707.8,
+          "within_100_ms": 40.0,
+          "within_250_ms": 40.0,
+          "within_500_ms": 60.0
+        },
+        "end": {
+          "n": 5,
+          "mae_ms": 455.9,
+          "median_ms": 324.1,
+          "p90_ms": 926.7,
+          "within_100_ms": 20.0,
+          "within_250_ms": 40.0,
+          "within_500_ms": 60.0
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          "0-.50": {
+            "n": 1,
+            "mae_ms": 7.3,
+            "median_ms": 7.3,
+            "p90_ms": 7.3,
+            "within_100_ms": 100.0,
+            "within_250_ms": 100.0,
+            "within_500_ms": 100.0
+          },
+          ".75-.90": {
+            "n": 1,
+            "mae_ms": 493.3,
+            "median_ms": 493.3,
+            "p90_ms": 493.3,
+            "within_100_ms": 0.0,
+            "within_250_ms": 0.0,
+            "within_500_ms": 100.0
+          },
+          ".90-1": {
+            "n": 2,
+            "mae_ms": 687.2,
+            "median_ms": 687.2,
+            "p90_ms": 707.8,
+            "within_100_ms": 0.0,
+            "within_250_ms": 0.0,
+            "within_500_ms": 0.0
+          },
+          ".50-.75": {
+            "n": 1,
+            "mae_ms": 0.9,
+            "median_ms": 0.9,
+            "p90_ms": 0.9,
+            "within_100_ms": 100.0,
+            "within_250_ms": 100.0,
+            "within_500_ms": 100.0
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 0,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "crowdpleaser": {
+      "audio_s": 192.8,
+      "language": "en",
+      "hypothesis_words": 531,
+      "raw_segments": 68,
+      "numeric_runs": [],
+      "wall_s": 75.9587,
+      "cpu_s": 145.0109,
+      "rss_mib": 246.52,
+      "rtf": 0.394,
+      "cpu_s_per_audio_s": 0.7521,
+      "ref_words": 521,
+      "edits": {
+        "equal": 373,
+        "substitution": 137,
+        "deletion": 11,
+        "insertion": 21
+      },
+      "wer_pct": 32.44,
+      "by_text_probability": {
+        ".50-.75": {
+          "matches": 32,
+          "total": 60
+        },
+        ".90-1": {
+          "matches": 260,
+          "total": 318
+        },
+        "0-.50": {
+          "matches": 30,
+          "total": 83
+        },
+        ".75-.90": {
+          "matches": 51,
+          "total": 70
+        }
+      },
+      "timing": {
+        "gold_words": 521,
+        "lexical_exact_matches": 373,
+        "start": {
+          "n": 360,
+          "mae_ms": 144.8,
+          "median_ms": 99.4,
+          "p90_ms": 333.8,
+          "within_100_ms": 50.3,
+          "within_250_ms": 79.4,
+          "within_500_ms": 98.9
+        },
+        "end": {
+          "n": 360,
+          "mae_ms": 153.0,
+          "median_ms": 116.3,
+          "p90_ms": 356.8,
+          "within_100_ms": 44.7,
+          "within_250_ms": 79.2,
+          "within_500_ms": 98.1
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          ".50-.75": {
+            "n": 31,
+            "mae_ms": 145.5,
+            "median_ms": 98.4,
+            "p90_ms": 353.7,
+            "within_100_ms": 51.6,
+            "within_250_ms": 77.4,
+            "within_500_ms": 100.0
+          },
+          ".90-1": {
+            "n": 253,
+            "mae_ms": 140.0,
+            "median_ms": 93.3,
+            "p90_ms": 329.1,
+            "within_100_ms": 52.6,
+            "within_250_ms": 79.4,
+            "within_500_ms": 99.2
+          },
+          "0-.50": {
+            "n": 29,
+            "mae_ms": 181.7,
+            "median_ms": 141.7,
+            "p90_ms": 381.1,
+            "within_100_ms": 41.4,
+            "within_250_ms": 69.0,
+            "within_500_ms": 96.6
+          },
+          ".75-.90": {
+            "n": 47,
+            "mae_ms": 147.4,
+            "median_ms": 133.2,
+            "p90_ms": 297.9,
+            "within_100_ms": 42.6,
+            "within_250_ms": 87.2,
+            "within_500_ms": 97.9
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 40,
+        "recovered": 8,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "embers": {
+      "audio_s": 242.557,
+      "language": "en",
+      "hypothesis_words": 0,
+      "raw_segments": 22,
+      "numeric_runs": [],
+      "wall_s": 60.447,
+      "cpu_s": 108.6684,
+      "rss_mib": 208.93,
+      "rtf": 0.2492,
+      "cpu_s_per_audio_s": 0.448,
+      "ref_words": 189,
+      "edits": {
+        "equal": 0,
+        "substitution": 0,
+        "deletion": 189,
+        "insertion": 0
+      },
+      "wer_pct": 100.0,
+      "by_text_probability": {},
+      "timing": {
+        "gold_words": 189,
+        "lexical_exact_matches": 0,
+        "start": null,
+        "end": null,
+        "dtw": null,
+        "start_by_text_confidence": {}
+      },
+      "repeated_phrases": {
+        "gold": 14,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "instrumental": {
+      "audio_s": 78.263,
+      "language": "en",
+      "hypothesis_words": 0,
+      "raw_segments": 8,
+      "numeric_runs": [],
+      "wall_s": 17.9018,
+      "cpu_s": 35.0301,
+      "rss_mib": 153.71,
+      "rtf": 0.2287,
+      "cpu_s_per_audio_s": 0.4476,
+      "ref_words": 0,
+      "edits": {
+        "equal": 0,
+        "substitution": 0,
+        "deletion": 0,
+        "insertion": 0
+      },
+      "wer_pct": null,
+      "by_text_probability": {}
+    },
+    "jfk": {
+      "audio_s": 11.0,
+      "language": "en",
+      "hypothesis_words": 22,
+      "raw_segments": 1,
+      "numeric_runs": [],
+      "wall_s": 4.3897,
+      "cpu_s": 8.4612,
+      "rss_mib": 128.51,
+      "rtf": 0.3991,
+      "cpu_s_per_audio_s": 0.7692,
+      "ref_words": 22,
+      "edits": {
+        "equal": 22,
+        "substitution": 0,
+        "deletion": 0,
+        "insertion": 0
+      },
+      "wer_pct": 0.0,
+      "by_text_probability": {
+        ".75-.90": {
+          "matches": 2,
+          "total": 2
+        },
+        ".90-1": {
+          "matches": 16,
+          "total": 16
+        },
+        ".50-.75": {
+          "matches": 4,
+          "total": 4
+        }
+      }
+    },
+    "pensando_en_ti": {
+      "audio_s": 218.974,
+      "language": "es",
+      "hypothesis_words": 63,
+      "raw_segments": 11,
+      "numeric_runs": [],
+      "wall_s": 50.5021,
+      "cpu_s": 97.7813,
+      "rss_mib": 230.2,
+      "rtf": 0.2306,
+      "cpu_s_per_audio_s": 0.4465,
+      "ref_words": 204,
+      "edits": {
+        "equal": 43,
+        "substitution": 17,
+        "deletion": 144,
+        "insertion": 3
+      },
+      "wer_pct": 80.39,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 9,
+          "total": 26
+        },
+        ".75-.90": {
+          "matches": 12,
+          "total": 13
+        },
+        ".90-1": {
+          "matches": 13,
+          "total": 13
+        },
+        ".50-.75": {
+          "matches": 9,
+          "total": 11
+        }
+      },
+      "timing": {
+        "gold_words": 204,
+        "lexical_exact_matches": 43,
+        "start": {
+          "n": 43,
+          "mae_ms": 33557.1,
+          "median_ms": 335.1,
+          "p90_ms": 71558.8,
+          "within_100_ms": 14.0,
+          "within_250_ms": 41.9,
+          "within_500_ms": 51.2
+        },
+        "end": {
+          "n": 43,
+          "mae_ms": 33555.7,
+          "median_ms": 321.4,
+          "p90_ms": 71558.8,
+          "within_100_ms": 16.3,
+          "within_250_ms": 41.9,
+          "within_500_ms": 51.2
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          "0-.50": {
+            "n": 9,
+            "mae_ms": 39734.3,
+            "median_ms": 71192.9,
+            "p90_ms": 71558.8,
+            "within_100_ms": 11.1,
+            "within_250_ms": 22.2,
+            "within_500_ms": 44.4
+          },
+          ".75-.90": {
+            "n": 12,
+            "mae_ms": 40773.4,
+            "median_ms": 65726.1,
+            "p90_ms": 71427.6,
+            "within_100_ms": 0.0,
+            "within_250_ms": 25.0,
+            "within_500_ms": 41.7
+          },
+          ".90-1": {
+            "n": 13,
+            "mae_ms": 24198.5,
+            "median_ms": 230.4,
+            "p90_ms": 71574.9,
+            "within_100_ms": 23.1,
+            "within_250_ms": 61.5,
+            "within_500_ms": 61.5
+          },
+          ".50-.75": {
+            "n": 9,
+            "mae_ms": 31276.2,
+            "median_ms": 181.7,
+            "p90_ms": 71630.8,
+            "within_100_ms": 22.2,
+            "within_250_ms": 55.6,
+            "within_500_ms": 55.6
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 24,
+        "recovered": 1,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "silence": {
+      "audio_s": 28.0,
+      "language": "en",
+      "hypothesis_words": 0,
+      "raw_segments": 1,
+      "numeric_runs": [],
+      "wall_s": 4.258,
+      "cpu_s": 8.2285,
+      "rss_mib": 130.96,
+      "rtf": 0.1521,
+      "cpu_s_per_audio_s": 0.2939,
+      "ref_words": 0,
+      "edits": {
+        "equal": 0,
+        "substitution": 0,
+        "deletion": 0,
+        "insertion": 0
+      },
+      "wer_pct": null,
+      "by_text_probability": {}
+    },
+    "speech_effect_es": {
+      "audio_s": 42.672,
+      "language": "es",
+      "hypothesis_words": 272,
+      "raw_segments": 5,
+      "numeric_runs": [],
+      "wall_s": 18.4634,
+      "cpu_s": 35.104,
+      "rss_mib": 169.25,
+      "rtf": 0.4327,
+      "cpu_s_per_audio_s": 0.8226,
+      "ref_words": 62,
+      "edits": {
+        "equal": 21,
+        "substitution": 41,
+        "deletion": 0,
+        "insertion": 210
+      },
+      "wer_pct": 404.84,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 11,
+          "total": 54
+        },
+        ".50-.75": {
+          "matches": 5,
+          "total": 22
+        },
+        ".75-.90": {
+          "matches": 2,
+          "total": 10
+        },
+        ".90-1": {
+          "matches": 3,
+          "total": 186
+        }
+      }
+    },
+    "speech_es": {
+      "audio_s": 42.312,
+      "language": "es",
+      "hypothesis_words": 54,
+      "raw_segments": 5,
+      "numeric_runs": [],
+      "wall_s": 11.0339,
+      "cpu_s": 21.3122,
+      "rss_mib": 158.48,
+      "rtf": 0.2608,
+      "cpu_s_per_audio_s": 0.5037,
+      "ref_words": 62,
+      "edits": {
+        "equal": 31,
+        "substitution": 20,
+        "deletion": 11,
+        "insertion": 3
+      },
+      "wer_pct": 54.84,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 5,
+          "total": 23
+        },
+        ".50-.75": {
+          "matches": 12,
+          "total": 15
+        },
+        ".75-.90": {
+          "matches": 7,
+          "total": 7
+        },
+        ".90-1": {
+          "matches": 7,
+          "total": 9
+        }
+      }
+    },
+    "speech_fast_en": {
+      "audio_s": 7.603,
+      "language": "en",
+      "hypothesis_words": 22,
+      "raw_segments": 1,
+      "numeric_runs": [],
+      "wall_s": 7.204,
+      "cpu_s": 13.9563,
+      "rss_mib": 128.13,
+      "rtf": 0.9475,
+      "cpu_s_per_audio_s": 1.8355,
+      "ref_words": 22,
+      "edits": {
+        "equal": 22,
+        "substitution": 0,
+        "deletion": 0,
+        "insertion": 0
+      },
+      "wer_pct": 0.0,
+      "by_text_probability": {
+        ".50-.75": {
+          "matches": 6,
+          "total": 6
+        },
+        ".75-.90": {
+          "matches": 2,
+          "total": 2
+        },
+        ".90-1": {
+          "matches": 13,
+          "total": 13
+        },
+        "0-.50": {
+          "matches": 1,
+          "total": 1
+        }
+      }
+    },
+    "speech_overlap": {
+      "audio_s": 11.0,
+      "language": "en",
+      "hypothesis_words": 155,
+      "raw_segments": 3,
+      "numeric_runs": [],
+      "wall_s": 19.2349,
+      "cpu_s": 36.772,
+      "rss_mib": 132.64,
+      "rtf": 1.7486,
+      "cpu_s_per_audio_s": 3.3429,
+      "ref_words": 22,
+      "edits": {
+        "equal": 8,
+        "substitution": 14,
+        "deletion": 0,
+        "insertion": 133
+      },
+      "wer_pct": 668.18,
+      "by_text_probability": {
+        ".50-.75": {
+          "matches": 2,
+          "total": 3
+        },
+        ".75-.90": {
+          "matches": 1,
+          "total": 14
+        },
+        ".90-1": {
+          "matches": 2,
+          "total": 122
+        },
+        "0-.50": {
+          "matches": 3,
+          "total": 16
+        }
+      }
+    }
+  },
+  "linux-t2-1": {
+    "apollo_noise": {
+      "audio_s": 24.008,
+      "language": "en",
+      "hypothesis_words": 110,
+      "raw_segments": 1,
+      "numeric_runs": [],
+      "wall_s": 4.3986,
+      "cpu_s": 8.3753,
+      "rss_mib": 131.58,
+      "rtf": 0.1832,
+      "cpu_s_per_audio_s": 0.3489
+    },
+    "baila": {
+      "audio_s": 210.481,
+      "language": "es",
+      "hypothesis_words": 278,
+      "raw_segments": 107,
+      "numeric_runs": [],
+      "wall_s": 18.5208,
+      "cpu_s": 35.7905,
+      "rss_mib": 249.29,
+      "rtf": 0.088,
+      "cpu_s_per_audio_s": 0.17,
+      "ref_words": 282,
+      "edits": {
+        "equal": 121,
+        "substitution": 145,
+        "deletion": 16,
+        "insertion": 12
+      },
+      "wer_pct": 61.35,
+      "by_text_probability": {
+        ".50-.75": {
+          "matches": 30,
+          "total": 55
+        },
+        ".90-1": {
+          "matches": 34,
+          "total": 73
+        },
+        "0-.50": {
+          "matches": 41,
+          "total": 115
+        },
+        ".75-.90": {
+          "matches": 16,
+          "total": 35
+        }
+      },
+      "timing": {
+        "gold_words": 282,
+        "lexical_exact_matches": 121,
+        "start": {
+          "n": 113,
+          "mae_ms": 334.6,
+          "median_ms": 263.2,
+          "p90_ms": 642.0,
+          "within_100_ms": 16.8,
+          "within_250_ms": 46.9,
+          "within_500_ms": 73.5
+        },
+        "end": {
+          "n": 113,
+          "mae_ms": 336.7,
+          "median_ms": 282.9,
+          "p90_ms": 607.7,
+          "within_100_ms": 15.0,
+          "within_250_ms": 46.9,
+          "within_500_ms": 74.3
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          ".50-.75": {
+            "n": 29,
+            "mae_ms": 321.1,
+            "median_ms": 282.9,
+            "p90_ms": 628.3,
+            "within_100_ms": 17.2,
+            "within_250_ms": 41.4,
+            "within_500_ms": 79.3
+          },
+          ".90-1": {
+            "n": 32,
+            "mae_ms": 354.7,
+            "median_ms": 263.2,
+            "p90_ms": 642.0,
+            "within_100_ms": 12.5,
+            "within_250_ms": 50.0,
+            "within_500_ms": 62.5
+          },
+          "0-.50": {
+            "n": 39,
+            "mae_ms": 332.6,
+            "median_ms": 232.2,
+            "p90_ms": 807.9,
+            "within_100_ms": 20.5,
+            "within_250_ms": 53.8,
+            "within_500_ms": 76.9
+          },
+          ".75-.90": {
+            "n": 13,
+            "mae_ms": 321.2,
+            "median_ms": 341.1,
+            "p90_ms": 531.1,
+            "within_100_ms": 15.4,
+            "within_250_ms": 30.8,
+            "within_500_ms": 76.9
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 12,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "banner_en": {
+      "audio_s": 88.107,
+      "language": "en",
+      "hypothesis_words": 79,
+      "raw_segments": 4,
+      "numeric_runs": [],
+      "wall_s": 5.5283,
+      "cpu_s": 10.7089,
+      "rss_mib": 174.89,
+      "rtf": 0.0627,
+      "cpu_s_per_audio_s": 0.1215,
+      "ref_words": 81,
+      "edits": {
+        "equal": 67,
+        "substitution": 12,
+        "deletion": 2,
+        "insertion": 0
+      },
+      "wer_pct": 17.28,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 4,
+          "total": 13
+        },
+        ".50-.75": {
+          "matches": 18,
+          "total": 20
+        },
+        ".90-1": {
+          "matches": 31,
+          "total": 31
+        },
+        ".75-.90": {
+          "matches": 14,
+          "total": 15
+        }
+      }
+    },
+    "besando_sapos": {
+      "audio_s": 250.531,
+      "language": "es",
+      "hypothesis_words": 244,
+      "raw_segments": 14,
+      "numeric_runs": [],
+      "wall_s": 20.528,
+      "cpu_s": 39.8506,
+      "rss_mib": 256.65,
+      "rtf": 0.0819,
+      "cpu_s_per_audio_s": 0.1591,
+      "ref_words": 228,
+      "edits": {
+        "equal": 60,
+        "substitution": 162,
+        "deletion": 6,
+        "insertion": 22
+      },
+      "wer_pct": 83.33,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 16,
+          "total": 69
+        },
+        ".50-.75": {
+          "matches": 15,
+          "total": 22
+        },
+        ".90-1": {
+          "matches": 22,
+          "total": 131
+        },
+        ".75-.90": {
+          "matches": 7,
+          "total": 22
+        }
+      },
+      "timing": {
+        "gold_words": 228,
+        "lexical_exact_matches": 60,
+        "start": {
+          "n": 56,
+          "mae_ms": 1437.3,
+          "median_ms": 307.1,
+          "p90_ms": 2777.1,
+          "within_100_ms": 17.9,
+          "within_250_ms": 42.9,
+          "within_500_ms": 64.3
+        },
+        "end": {
+          "n": 56,
+          "mae_ms": 1291.8,
+          "median_ms": 225.9,
+          "p90_ms": 2501.4,
+          "within_100_ms": 28.6,
+          "within_250_ms": 53.6,
+          "within_500_ms": 71.4
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          ".50-.75": {
+            "n": 15,
+            "mae_ms": 760.4,
+            "median_ms": 389.4,
+            "p90_ms": 1737.1,
+            "within_100_ms": 13.3,
+            "within_250_ms": 20.0,
+            "within_500_ms": 60.0
+          },
+          ".90-1": {
+            "n": 19,
+            "mae_ms": 2863.4,
+            "median_ms": 197.6,
+            "p90_ms": 10462.7,
+            "within_100_ms": 21.1,
+            "within_250_ms": 63.2,
+            "within_500_ms": 63.2
+          },
+          ".75-.90": {
+            "n": 6,
+            "mae_ms": 942.6,
+            "median_ms": 293.3,
+            "p90_ms": 2501.4,
+            "within_100_ms": 0.0,
+            "within_250_ms": 50.0,
+            "within_500_ms": 66.7
+          },
+          "0-.50": {
+            "n": 16,
+            "mae_ms": 564.0,
+            "median_ms": 325.9,
+            "p90_ms": 1875.1,
+            "within_100_ms": 25.0,
+            "within_250_ms": 37.5,
+            "within_500_ms": 68.8
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 22,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "count_en": {
+      "audio_s": 16.3,
+      "language": "en",
+      "hypothesis_words": 24,
+      "raw_segments": 2,
+      "numeric_runs": [
+        [
+          15,
+          14,
+          13,
+          12,
+          11,
+          10,
+          9
+        ],
+        [
+          3,
+          2,
+          1,
+          0
+        ]
+      ],
+      "wall_s": 1.6603,
+      "cpu_s": 3.1584,
+      "rss_mib": 130.16,
+      "rtf": 0.1019,
+      "cpu_s_per_audio_s": 0.1938,
+      "ref_words": 23,
+      "edits": {
+        "equal": 19,
+        "substitution": 4,
+        "deletion": 0,
+        "insertion": 1
+      },
+      "wer_pct": 21.74,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 2,
+          "total": 5
+        },
+        ".50-.75": {
+          "matches": 3,
+          "total": 5
+        },
+        ".75-.90": {
+          "matches": 3,
+          "total": 3
+        },
+        ".90-1": {
+          "matches": 11,
+          "total": 11
+        }
+      }
+    },
+    "count_es_down": {
+      "audio_s": 8.0,
+      "language": "es",
+      "hypothesis_words": 5,
+      "raw_segments": 1,
+      "numeric_runs": [
+        [
+          5,
+          4,
+          3,
+          2,
+          1
+        ]
+      ],
+      "wall_s": 0.9643,
+      "cpu_s": 1.8398,
+      "rss_mib": 132.1,
+      "rtf": 0.1205,
+      "cpu_s_per_audio_s": 0.23,
+      "ref_words": 5,
+      "edits": {
+        "equal": 5,
+        "substitution": 0,
+        "deletion": 0,
+        "insertion": 0
+      },
+      "wer_pct": 0.0,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 2,
+          "total": 2
+        },
+        ".75-.90": {
+          "matches": 1,
+          "total": 1
+        },
+        ".90-1": {
+          "matches": 2,
+          "total": 2
+        }
+      },
+      "timing": {
+        "gold_words": 5,
+        "lexical_exact_matches": 5,
+        "start": {
+          "n": 4,
+          "mae_ms": 100.8,
+          "median_ms": 102.8,
+          "p90_ms": 196.7,
+          "within_100_ms": 50.0,
+          "within_250_ms": 100.0,
+          "within_500_ms": 100.0
+        },
+        "end": {
+          "n": 4,
+          "mae_ms": 10.4,
+          "median_ms": 6.7,
+          "p90_ms": 26.7,
+          "within_100_ms": 100.0,
+          "within_250_ms": 100.0,
+          "within_500_ms": 100.0
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          "0-.50": {
+            "n": 1,
+            "mae_ms": 0.9,
+            "median_ms": 0.9,
+            "p90_ms": 0.9,
+            "within_100_ms": 100.0,
+            "within_250_ms": 100.0,
+            "within_500_ms": 100.0
+          },
+          ".75-.90": {
+            "n": 1,
+            "mae_ms": 93.4,
+            "median_ms": 93.4,
+            "p90_ms": 93.4,
+            "within_100_ms": 100.0,
+            "within_250_ms": 100.0,
+            "within_500_ms": 100.0
+          },
+          ".90-1": {
+            "n": 2,
+            "mae_ms": 154.5,
+            "median_ms": 154.5,
+            "p90_ms": 196.7,
+            "within_100_ms": 0.0,
+            "within_250_ms": 100.0,
+            "within_500_ms": 100.0
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 0,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "count_es_up": {
+      "audio_s": 8.0,
+      "language": "es",
+      "hypothesis_words": 5,
+      "raw_segments": 1,
+      "numeric_runs": [
+        [
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      ],
+      "wall_s": 1.0394,
+      "cpu_s": 1.9959,
+      "rss_mib": 130.86,
+      "rtf": 0.1299,
+      "cpu_s_per_audio_s": 0.2495,
+      "ref_words": 5,
+      "edits": {
+        "equal": 5,
+        "substitution": 0,
+        "deletion": 0,
+        "insertion": 0
+      },
+      "wer_pct": 0.0,
+      "by_text_probability": {
+        ".50-.75": {
+          "matches": 1,
+          "total": 1
+        },
+        ".75-.90": {
+          "matches": 2,
+          "total": 2
+        },
+        ".90-1": {
+          "matches": 2,
+          "total": 2
+        }
+      },
+      "timing": {
+        "gold_words": 5,
+        "lexical_exact_matches": 5,
+        "start": {
+          "n": 5,
+          "mae_ms": 24.8,
+          "median_ms": 7.3,
+          "p90_ms": 99.1,
+          "within_100_ms": 100.0,
+          "within_250_ms": 100.0,
+          "within_500_ms": 100.0
+        },
+        "end": {
+          "n": 5,
+          "mae_ms": 81.2,
+          "median_ms": 46.7,
+          "p90_ms": 184.1,
+          "within_100_ms": 60.0,
+          "within_250_ms": 100.0,
+          "within_500_ms": 100.0
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          ".50-.75": {
+            "n": 1,
+            "mae_ms": 7.3,
+            "median_ms": 7.3,
+            "p90_ms": 7.3,
+            "within_100_ms": 100.0,
+            "within_250_ms": 100.0,
+            "within_500_ms": 100.0
+          },
+          ".75-.90": {
+            "n": 2,
+            "mae_ms": 51.2,
+            "median_ms": 51.2,
+            "p90_ms": 99.1,
+            "within_100_ms": 100.0,
+            "within_250_ms": 100.0,
+            "within_500_ms": 100.0
+          },
+          ".90-1": {
+            "n": 2,
+            "mae_ms": 7.2,
+            "median_ms": 7.2,
+            "p90_ms": 7.8,
+            "within_100_ms": 100.0,
+            "within_250_ms": 100.0,
+            "within_500_ms": 100.0
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 0,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "crowdpleaser": {
+      "audio_s": 192.8,
+      "language": "en",
+      "hypothesis_words": 644,
+      "raw_segments": 88,
+      "numeric_runs": [],
+      "wall_s": 21.7781,
+      "cpu_s": 41.5234,
+      "rss_mib": 248.34,
+      "rtf": 0.113,
+      "cpu_s_per_audio_s": 0.2154,
+      "ref_words": 521,
+      "edits": {
+        "equal": 364,
+        "substitution": 141,
+        "deletion": 16,
+        "insertion": 139
+      },
+      "wer_pct": 56.81,
+      "by_text_probability": {
+        ".75-.90": {
+          "matches": 36,
+          "total": 68
+        },
+        ".50-.75": {
+          "matches": 36,
+          "total": 68
+        },
+        "0-.50": {
+          "matches": 25,
+          "total": 69
+        },
+        ".90-1": {
+          "matches": 267,
+          "total": 439
+        }
+      },
+      "timing": {
+        "gold_words": 521,
+        "lexical_exact_matches": 364,
+        "start": {
+          "n": 350,
+          "mae_ms": 2592.8,
+          "median_ms": 567.0,
+          "p90_ms": 7768.8,
+          "within_100_ms": 10.3,
+          "within_250_ms": 24.9,
+          "within_500_ms": 46.3
+        },
+        "end": {
+          "n": 350,
+          "mae_ms": 2591.5,
+          "median_ms": 578.2,
+          "p90_ms": 8047.2,
+          "within_100_ms": 9.4,
+          "within_250_ms": 23.1,
+          "within_500_ms": 46.3
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          ".75-.90": {
+            "n": 30,
+            "mae_ms": 1461.8,
+            "median_ms": 550.0,
+            "p90_ms": 1191.8,
+            "within_100_ms": 10.0,
+            "within_250_ms": 23.3,
+            "within_500_ms": 46.7
+          },
+          "0-.50": {
+            "n": 25,
+            "mae_ms": 904.7,
+            "median_ms": 461.0,
+            "p90_ms": 1679.2,
+            "within_100_ms": 12.0,
+            "within_250_ms": 20.0,
+            "within_500_ms": 52.0
+          },
+          ".90-1": {
+            "n": 259,
+            "mae_ms": 3133.5,
+            "median_ms": 578.5,
+            "p90_ms": 18736.3,
+            "within_100_ms": 10.0,
+            "within_250_ms": 26.3,
+            "within_500_ms": 45.6
+          },
+          ".50-.75": {
+            "n": 36,
+            "mae_ms": 817.8,
+            "median_ms": 533.5,
+            "p90_ms": 1446.5,
+            "within_100_ms": 11.1,
+            "within_250_ms": 19.4,
+            "within_500_ms": 47.2
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 40,
+        "recovered": 4,
+        "spurious_time": 10,
+        "missing_time": 10
+      }
+    },
+    "embers": {
+      "audio_s": 242.557,
+      "language": "en",
+      "hypothesis_words": 0,
+      "raw_segments": 39,
+      "numeric_runs": [],
+      "wall_s": 14.0843,
+      "cpu_s": 27.4045,
+      "rss_mib": 226.83,
+      "rtf": 0.0581,
+      "cpu_s_per_audio_s": 0.113,
+      "ref_words": 189,
+      "edits": {
+        "equal": 0,
+        "substitution": 0,
+        "deletion": 189,
+        "insertion": 0
+      },
+      "wer_pct": 100.0,
+      "by_text_probability": {},
+      "timing": {
+        "gold_words": 189,
+        "lexical_exact_matches": 0,
+        "start": null,
+        "end": null,
+        "dtw": null,
+        "start_by_text_confidence": {}
+      },
+      "repeated_phrases": {
+        "gold": 14,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "instrumental": {
+      "audio_s": 78.263,
+      "language": "en",
+      "hypothesis_words": 0,
+      "raw_segments": 3,
+      "numeric_runs": [],
+      "wall_s": 3.3086,
+      "cpu_s": 6.3836,
+      "rss_mib": 142.95,
+      "rtf": 0.0423,
+      "cpu_s_per_audio_s": 0.0816,
+      "ref_words": 0,
+      "edits": {
+        "equal": 0,
+        "substitution": 0,
+        "deletion": 0,
+        "insertion": 0
+      },
+      "wer_pct": null,
+      "by_text_probability": {}
+    },
+    "jfk": {
+      "audio_s": 11.0,
+      "language": "en",
+      "hypothesis_words": 22,
+      "raw_segments": 1,
+      "numeric_runs": [],
+      "wall_s": 2.2215,
+      "cpu_s": 4.207,
+      "rss_mib": 129.21,
+      "rtf": 0.202,
+      "cpu_s_per_audio_s": 0.3825,
+      "ref_words": 22,
+      "edits": {
+        "equal": 22,
+        "substitution": 0,
+        "deletion": 0,
+        "insertion": 0
+      },
+      "wer_pct": 0.0,
+      "by_text_probability": {
+        ".75-.90": {
+          "matches": 3,
+          "total": 3
+        },
+        ".50-.75": {
+          "matches": 4,
+          "total": 4
+        },
+        ".90-1": {
+          "matches": 15,
+          "total": 15
+        }
+      }
+    },
+    "pensando_en_ti": {
+      "audio_s": 218.974,
+      "language": "es",
+      "hypothesis_words": 94,
+      "raw_segments": 20,
+      "numeric_runs": [],
+      "wall_s": 16.5905,
+      "cpu_s": 31.9273,
+      "rss_mib": 240.36,
+      "rtf": 0.0758,
+      "cpu_s_per_audio_s": 0.1458,
+      "ref_words": 204,
+      "edits": {
+        "equal": 51,
+        "substitution": 40,
+        "deletion": 113,
+        "insertion": 3
+      },
+      "wer_pct": 76.47,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 14,
+          "total": 46
+        },
+        ".75-.90": {
+          "matches": 10,
+          "total": 13
+        },
+        ".90-1": {
+          "matches": 20,
+          "total": 22
+        },
+        ".50-.75": {
+          "matches": 7,
+          "total": 13
+        }
+      },
+      "timing": {
+        "gold_words": 204,
+        "lexical_exact_matches": 51,
+        "start": {
+          "n": 51,
+          "mae_ms": 2797.2,
+          "median_ms": 252.4,
+          "p90_ms": 3013.7,
+          "within_100_ms": 23.5,
+          "within_250_ms": 49.0,
+          "within_500_ms": 80.4
+        },
+        "end": {
+          "n": 51,
+          "mae_ms": 2831.4,
+          "median_ms": 215.1,
+          "p90_ms": 3013.7,
+          "within_100_ms": 29.4,
+          "within_250_ms": 52.9,
+          "within_500_ms": 78.4
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          ".75-.90": {
+            "n": 10,
+            "mae_ms": 4122.8,
+            "median_ms": 243.0,
+            "p90_ms": 3013.7,
+            "within_100_ms": 30.0,
+            "within_250_ms": 50.0,
+            "within_500_ms": 60.0
+          },
+          "0-.50": {
+            "n": 14,
+            "mae_ms": 5358.5,
+            "median_ms": 391.1,
+            "p90_ms": 33719.8,
+            "within_100_ms": 7.1,
+            "within_250_ms": 42.9,
+            "within_500_ms": 78.6
+          },
+          ".90-1": {
+            "n": 20,
+            "mae_ms": 1241.6,
+            "median_ms": 235.0,
+            "p90_ms": 664.3,
+            "within_100_ms": 30.0,
+            "within_250_ms": 50.0,
+            "within_500_ms": 85.0
+          },
+          ".50-.75": {
+            "n": 7,
+            "mae_ms": 225.3,
+            "median_ms": 119.0,
+            "p90_ms": 450.2,
+            "within_100_ms": 28.6,
+            "within_250_ms": 57.1,
+            "within_500_ms": 100.0
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 24,
+        "recovered": 1,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "silence": {
+      "audio_s": 28.0,
+      "language": "en",
+      "hypothesis_words": 0,
+      "raw_segments": 1,
+      "numeric_runs": [],
+      "wall_s": 1.1388,
+      "cpu_s": 2.1337,
+      "rss_mib": 131.56,
+      "rtf": 0.0407,
+      "cpu_s_per_audio_s": 0.0762,
+      "ref_words": 0,
+      "edits": {
+        "equal": 0,
+        "substitution": 0,
+        "deletion": 0,
+        "insertion": 0
+      },
+      "wer_pct": null,
+      "by_text_probability": {}
+    },
+    "speech_effect_es": {
+      "audio_s": 42.672,
+      "language": "es",
+      "hypothesis_words": 181,
+      "raw_segments": 5,
+      "numeric_runs": [],
+      "wall_s": 9.2378,
+      "cpu_s": 17.724,
+      "rss_mib": 223.74,
+      "rtf": 0.2165,
+      "cpu_s_per_audio_s": 0.4154,
+      "ref_words": 62,
+      "edits": {
+        "equal": 26,
+        "substitution": 36,
+        "deletion": 0,
+        "insertion": 119
+      },
+      "wer_pct": 250.0,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 11,
+          "total": 51
+        },
+        ".50-.75": {
+          "matches": 8,
+          "total": 34
+        },
+        ".75-.90": {
+          "matches": 2,
+          "total": 24
+        },
+        ".90-1": {
+          "matches": 5,
+          "total": 72
+        }
+      }
+    },
+    "speech_es": {
+      "audio_s": 42.312,
+      "language": "es",
+      "hypothesis_words": 53,
+      "raw_segments": 4,
+      "numeric_runs": [],
+      "wall_s": 4.8693,
+      "cpu_s": 9.3841,
+      "rss_mib": 153.04,
+      "rtf": 0.1151,
+      "cpu_s_per_audio_s": 0.2218,
+      "ref_words": 62,
+      "edits": {
+        "equal": 37,
+        "substitution": 14,
+        "deletion": 11,
+        "insertion": 2
+      },
+      "wer_pct": 43.55,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 11,
+          "total": 22
+        },
+        ".50-.75": {
+          "matches": 6,
+          "total": 9
+        },
+        ".90-1": {
+          "matches": 11,
+          "total": 13
+        },
+        ".75-.90": {
+          "matches": 9,
+          "total": 9
+        }
+      }
+    },
+    "speech_fast_en": {
+      "audio_s": 7.603,
+      "language": "en",
+      "hypothesis_words": 22,
+      "raw_segments": 1,
+      "numeric_runs": [],
+      "wall_s": 1.4292,
+      "cpu_s": 2.7245,
+      "rss_mib": 128.7,
+      "rtf": 0.188,
+      "cpu_s_per_audio_s": 0.3583,
+      "ref_words": 22,
+      "edits": {
+        "equal": 22,
+        "substitution": 0,
+        "deletion": 0,
+        "insertion": 0
+      },
+      "wer_pct": 0.0,
+      "by_text_probability": {
+        ".50-.75": {
+          "matches": 6,
+          "total": 6
+        },
+        ".75-.90": {
+          "matches": 2,
+          "total": 2
+        },
+        ".90-1": {
+          "matches": 13,
+          "total": 13
+        },
+        "0-.50": {
+          "matches": 1,
+          "total": 1
+        }
+      }
+    },
+    "speech_overlap": {
+      "audio_s": 11.0,
+      "language": "en",
+      "hypothesis_words": 5,
+      "raw_segments": 3,
+      "numeric_runs": [],
+      "wall_s": 1.3239,
+      "cpu_s": 2.5195,
+      "rss_mib": 129.37,
+      "rtf": 0.1204,
+      "cpu_s_per_audio_s": 0.229,
+      "ref_words": 22,
+      "edits": {
+        "equal": 4,
+        "substitution": 1,
+        "deletion": 17,
+        "insertion": 0
+      },
+      "wer_pct": 81.82,
+      "by_text_probability": {
+        ".50-.75": {
+          "matches": 1,
+          "total": 1
+        },
+        ".75-.90": {
+          "matches": 1,
+          "total": 1
+        },
+        ".90-1": {
+          "matches": 2,
+          "total": 2
+        },
+        "0-.50": {
+          "matches": 0,
+          "total": 1
+        }
+      }
+    }
+  },
+  "linux-t3-auto-greedy-1": {
+    "baila_window": {
+      "audio_s": 23.0,
+      "language": "es",
+      "hypothesis_words": 39,
+      "raw_segments": 6,
+      "numeric_runs": [],
+      "wall_s": 1.2743,
+      "cpu_s": 3.5713,
+      "rss_mib": 106.08,
+      "rtf": 0.0554,
+      "cpu_s_per_audio_s": 0.1553,
+      "ref_words": 37,
+      "edits": {
+        "equal": 18,
+        "substitution": 18,
+        "deletion": 1,
+        "insertion": 3
+      },
+      "wer_pct": 59.46,
+      "by_text_probability": {
+        ".50-.75": {
+          "matches": 6,
+          "total": 17
+        },
+        ".90-1": {
+          "matches": 1,
+          "total": 1
+        },
+        "0-.50": {
+          "matches": 10,
+          "total": 20
+        },
+        ".75-.90": {
+          "matches": 1,
+          "total": 1
+        }
+      },
+      "timing": {
+        "gold_words": 37,
+        "lexical_exact_matches": 18,
+        "start": {
+          "n": 18,
+          "mae_ms": 389.1,
+          "median_ms": 419.9,
+          "p90_ms": 677.3,
+          "within_100_ms": 16.7,
+          "within_250_ms": 38.9,
+          "within_500_ms": 66.7
+        },
+        "end": {
+          "n": 18,
+          "mae_ms": 361.0,
+          "median_ms": 341.8,
+          "p90_ms": 655.6,
+          "within_100_ms": 16.7,
+          "within_250_ms": 27.8,
+          "within_500_ms": 66.7
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          ".50-.75": {
+            "n": 6,
+            "mae_ms": 359.8,
+            "median_ms": 443.7,
+            "p90_ms": 576.2,
+            "within_100_ms": 16.7,
+            "within_250_ms": 33.3,
+            "within_500_ms": 83.3
+          },
+          ".90-1": {
+            "n": 1,
+            "mae_ms": 515.7,
+            "median_ms": 515.7,
+            "p90_ms": 515.7,
+            "within_100_ms": 0.0,
+            "within_250_ms": 0.0,
+            "within_500_ms": 0.0
+          },
+          "0-.50": {
+            "n": 10,
+            "mae_ms": 391.7,
+            "median_ms": 330.1,
+            "p90_ms": 677.3,
+            "within_100_ms": 20.0,
+            "within_250_ms": 50.0,
+            "within_500_ms": 60.0
+          },
+          ".75-.90": {
+            "n": 1,
+            "mae_ms": 412.7,
+            "median_ms": 412.7,
+            "p90_ms": 412.7,
+            "within_100_ms": 0.0,
+            "within_250_ms": 0.0,
+            "within_500_ms": 100.0
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 0,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "embers_window": {
+      "audio_s": 26.0,
+      "language": "en",
+      "hypothesis_words": 0,
+      "raw_segments": 25,
+      "numeric_runs": [],
+      "wall_s": 1.2611,
+      "cpu_s": 3.5458,
+      "rss_mib": 106.79,
+      "rtf": 0.0485,
+      "cpu_s_per_audio_s": 0.1364,
+      "ref_words": 29,
+      "edits": {
+        "equal": 0,
+        "substitution": 0,
+        "deletion": 29,
+        "insertion": 0
+      },
+      "wer_pct": 100.0,
+      "by_text_probability": {},
+      "timing": {
+        "gold_words": 29,
+        "lexical_exact_matches": 0,
+        "start": null,
+        "end": null,
+        "dtw": null,
+        "start_by_text_confidence": {}
+      },
+      "repeated_phrases": {
+        "gold": 0,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "jfk": {
+      "audio_s": 11.0,
+      "language": "en",
+      "hypothesis_words": 22,
+      "raw_segments": 1,
+      "numeric_runs": [],
+      "wall_s": 1.5786,
+      "cpu_s": 4.5537,
+      "rss_mib": 103.93,
+      "rtf": 0.1435,
+      "cpu_s_per_audio_s": 0.414,
+      "ref_words": 22,
+      "edits": {
+        "equal": 22,
+        "substitution": 0,
+        "deletion": 0,
+        "insertion": 0
+      },
+      "wer_pct": 0.0,
+      "by_text_probability": {
+        ".75-.90": {
+          "matches": 3,
+          "total": 3
+        },
+        ".50-.75": {
+          "matches": 3,
+          "total": 3
+        },
+        ".90-1": {
+          "matches": 15,
+          "total": 15
+        },
+        "0-.50": {
+          "matches": 1,
+          "total": 1
+        }
+      }
+    },
+    "speech_es": {
+      "audio_s": 42.312,
+      "language": "es",
+      "hypothesis_words": 69,
+      "raw_segments": 6,
+      "numeric_runs": [],
+      "wall_s": 2.0667,
+      "cpu_s": 5.7622,
+      "rss_mib": 109.2,
+      "rtf": 0.0488,
+      "cpu_s_per_audio_s": 0.1362,
+      "ref_words": 62,
+      "edits": {
+        "equal": 42,
+        "substitution": 19,
+        "deletion": 1,
+        "insertion": 8
+      },
+      "wer_pct": 45.16,
+      "by_text_probability": {
+        "0-.50": {
+          "matches": 8,
+          "total": 26
+        },
+        ".50-.75": {
+          "matches": 8,
+          "total": 14
+        },
+        ".90-1": {
+          "matches": 13,
+          "total": 15
+        },
+        ".75-.90": {
+          "matches": 13,
+          "total": 14
+        }
+      }
+    }
+  },
+  "linux-t3-dtw-nfa-greedy-1": {
+    "baila_window": {
+      "audio_s": 23.0,
+      "language": "es",
+      "hypothesis_words": 39,
+      "raw_segments": 6,
+      "numeric_runs": [],
+      "wall_s": 1.0369,
+      "cpu_s": 2.8828,
+      "rss_mib": 211.82,
+      "rtf": 0.0451,
+      "cpu_s_per_audio_s": 0.1253,
+      "ref_words": 37,
+      "edits": {
+        "equal": 18,
+        "substitution": 18,
+        "deletion": 1,
+        "insertion": 3
+      },
+      "wer_pct": 59.46,
+      "by_text_probability": {
+        ".50-.75": {
+          "matches": 9,
+          "total": 18
+        },
+        ".90-1": {
+          "matches": 1,
+          "total": 1
+        },
+        "0-.50": {
+          "matches": 8,
+          "total": 20
+        }
+      },
+      "timing": {
+        "gold_words": 37,
+        "lexical_exact_matches": 18,
+        "start": {
+          "n": 18,
+          "mae_ms": 400.3,
+          "median_ms": 419.9,
+          "p90_ms": 677.3,
+          "within_100_ms": 16.7,
+          "within_250_ms": 33.3,
+          "within_500_ms": 66.7
+        },
+        "end": {
+          "n": 18,
+          "mae_ms": 376.0,
+          "median_ms": 341.8,
+          "p90_ms": 687.3,
+          "within_100_ms": 11.1,
+          "within_250_ms": 27.8,
+          "within_500_ms": 66.7
+        },
+        "dtw": {
+          "n": 18,
+          "mae_ms": 277.4,
+          "median_ms": 253.3,
+          "p90_ms": 536.2,
+          "within_100_ms": 0.0,
+          "within_250_ms": 44.4,
+          "within_500_ms": 88.9
+        },
+        "start_by_text_confidence": {
+          ".50-.75": {
+            "n": 9,
+            "mae_ms": 392.3,
+            "median_ms": 421.2,
+            "p90_ms": 627.3,
+            "within_100_ms": 11.1,
+            "within_250_ms": 22.2,
+            "within_500_ms": 77.8
+          },
+          ".90-1": {
+            "n": 1,
+            "mae_ms": 515.7,
+            "median_ms": 515.7,
+            "p90_ms": 515.7,
+            "within_100_ms": 0.0,
+            "within_250_ms": 0.0,
+            "within_500_ms": 0.0
+          },
+          "0-.50": {
+            "n": 8,
+            "mae_ms": 394.8,
+            "median_ms": 333.3,
+            "p90_ms": 817.5,
+            "within_100_ms": 25.0,
+            "within_250_ms": 50.0,
+            "within_500_ms": 62.5
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 0,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "embers_window": {
+      "audio_s": 26.0,
+      "language": "en",
+      "hypothesis_words": 0,
+      "raw_segments": 25,
+      "numeric_runs": [],
+      "wall_s": 0.9978,
+      "cpu_s": 2.7659,
+      "rss_mib": 194.71,
+      "rtf": 0.0384,
+      "cpu_s_per_audio_s": 0.1064,
+      "ref_words": 29,
+      "edits": {
+        "equal": 0,
+        "substitution": 0,
+        "deletion": 29,
+        "insertion": 0
+      },
+      "wer_pct": 100.0,
+      "by_text_probability": {},
+      "timing": {
+        "gold_words": 29,
+        "lexical_exact_matches": 0,
+        "start": null,
+        "end": null,
+        "dtw": null,
+        "start_by_text_confidence": {}
+      },
+      "repeated_phrases": {
+        "gold": 0,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    }
+  },
+  "linux-t3-greedy-1": {
+    "baila_window": {
+      "audio_s": 23.0,
+      "language": "es",
+      "hypothesis_words": 39,
+      "raw_segments": 6,
+      "numeric_runs": [],
+      "wall_s": 0.7257,
+      "cpu_s": 1.9486,
+      "rss_mib": 105.7,
+      "rtf": 0.0316,
+      "cpu_s_per_audio_s": 0.0847,
+      "ref_words": 37,
+      "edits": {
+        "equal": 18,
+        "substitution": 18,
+        "deletion": 1,
+        "insertion": 3
+      },
+      "wer_pct": 59.46,
+      "by_text_probability": {
+        ".50-.75": {
+          "matches": 6,
+          "total": 17
+        },
+        ".90-1": {
+          "matches": 1,
+          "total": 1
+        },
+        "0-.50": {
+          "matches": 10,
+          "total": 20
+        },
+        ".75-.90": {
+          "matches": 1,
+          "total": 1
+        }
+      },
+      "timing": {
+        "gold_words": 37,
+        "lexical_exact_matches": 18,
+        "start": {
+          "n": 18,
+          "mae_ms": 389.1,
+          "median_ms": 419.9,
+          "p90_ms": 677.3,
+          "within_100_ms": 16.7,
+          "within_250_ms": 38.9,
+          "within_500_ms": 66.7
+        },
+        "end": {
+          "n": 18,
+          "mae_ms": 361.0,
+          "median_ms": 341.8,
+          "p90_ms": 655.6,
+          "within_100_ms": 16.7,
+          "within_250_ms": 27.8,
+          "within_500_ms": 66.7
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          ".50-.75": {
+            "n": 6,
+            "mae_ms": 359.8,
+            "median_ms": 443.7,
+            "p90_ms": 576.2,
+            "within_100_ms": 16.7,
+            "within_250_ms": 33.3,
+            "within_500_ms": 83.3
+          },
+          ".90-1": {
+            "n": 1,
+            "mae_ms": 515.7,
+            "median_ms": 515.7,
+            "p90_ms": 515.7,
+            "within_100_ms": 0.0,
+            "within_250_ms": 0.0,
+            "within_500_ms": 0.0
+          },
+          "0-.50": {
+            "n": 10,
+            "mae_ms": 391.7,
+            "median_ms": 330.1,
+            "p90_ms": 677.3,
+            "within_100_ms": 20.0,
+            "within_250_ms": 50.0,
+            "within_500_ms": 60.0
+          },
+          ".75-.90": {
+            "n": 1,
+            "mae_ms": 412.7,
+            "median_ms": 412.7,
+            "p90_ms": 412.7,
+            "within_100_ms": 0.0,
+            "within_250_ms": 0.0,
+            "within_500_ms": 100.0
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 0,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "embers_window": {
+      "audio_s": 26.0,
+      "language": "en",
+      "hypothesis_words": 0,
+      "raw_segments": 25,
+      "numeric_runs": [],
+      "wall_s": 0.7514,
+      "cpu_s": 2.0239,
+      "rss_mib": 106.41,
+      "rtf": 0.0289,
+      "cpu_s_per_audio_s": 0.0778,
+      "ref_words": 29,
+      "edits": {
+        "equal": 0,
+        "substitution": 0,
+        "deletion": 29,
+        "insertion": 0
+      },
+      "wer_pct": 100.0,
+      "by_text_probability": {},
+      "timing": {
+        "gold_words": 29,
+        "lexical_exact_matches": 0,
+        "start": null,
+        "end": null,
+        "dtw": null,
+        "start_by_text_confidence": {}
+      },
+      "repeated_phrases": {
+        "gold": 0,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    }
+  },
+  "linux-t3-nfa-greedy-1": {
+    "baila_window": {
+      "audio_s": 23.0,
+      "language": "es",
+      "hypothesis_words": 39,
+      "raw_segments": 6,
+      "numeric_runs": [],
+      "wall_s": 0.9409,
+      "cpu_s": 2.5836,
+      "rss_mib": 173.81,
+      "rtf": 0.0409,
+      "cpu_s_per_audio_s": 0.1123,
+      "ref_words": 37,
+      "edits": {
+        "equal": 18,
+        "substitution": 18,
+        "deletion": 1,
+        "insertion": 3
+      },
+      "wer_pct": 59.46,
+      "by_text_probability": {
+        ".50-.75": {
+          "matches": 9,
+          "total": 18
+        },
+        ".90-1": {
+          "matches": 1,
+          "total": 1
+        },
+        "0-.50": {
+          "matches": 8,
+          "total": 20
+        }
+      },
+      "timing": {
+        "gold_words": 37,
+        "lexical_exact_matches": 18,
+        "start": {
+          "n": 18,
+          "mae_ms": 400.3,
+          "median_ms": 419.9,
+          "p90_ms": 677.3,
+          "within_100_ms": 16.7,
+          "within_250_ms": 33.3,
+          "within_500_ms": 66.7
+        },
+        "end": {
+          "n": 18,
+          "mae_ms": 376.0,
+          "median_ms": 341.8,
+          "p90_ms": 687.3,
+          "within_100_ms": 11.1,
+          "within_250_ms": 27.8,
+          "within_500_ms": 66.7
+        },
+        "dtw": null,
+        "start_by_text_confidence": {
+          ".50-.75": {
+            "n": 9,
+            "mae_ms": 392.3,
+            "median_ms": 421.2,
+            "p90_ms": 627.3,
+            "within_100_ms": 11.1,
+            "within_250_ms": 22.2,
+            "within_500_ms": 77.8
+          },
+          ".90-1": {
+            "n": 1,
+            "mae_ms": 515.7,
+            "median_ms": 515.7,
+            "p90_ms": 515.7,
+            "within_100_ms": 0.0,
+            "within_250_ms": 0.0,
+            "within_500_ms": 0.0
+          },
+          "0-.50": {
+            "n": 8,
+            "mae_ms": 394.8,
+            "median_ms": 333.3,
+            "p90_ms": 817.5,
+            "within_100_ms": 25.0,
+            "within_250_ms": 50.0,
+            "within_500_ms": 62.5
+          }
+        }
+      },
+      "repeated_phrases": {
+        "gold": 0,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    },
+    "embers_window": {
+      "audio_s": 26.0,
+      "language": "en",
+      "hypothesis_words": 0,
+      "raw_segments": 25,
+      "numeric_runs": [],
+      "wall_s": 0.9579,
+      "cpu_s": 2.636,
+      "rss_mib": 176.44,
+      "rtf": 0.0368,
+      "cpu_s_per_audio_s": 0.1014,
+      "ref_words": 29,
+      "edits": {
+        "equal": 0,
+        "substitution": 0,
+        "deletion": 29,
+        "insertion": 0
+      },
+      "wer_pct": 100.0,
+      "by_text_probability": {},
+      "timing": {
+        "gold_words": 29,
+        "lexical_exact_matches": 0,
+        "start": null,
+        "end": null,
+        "dtw": null,
+        "start_by_text_confidence": {}
+      },
+      "repeated_phrases": {
+        "gold": 0,
+        "recovered": 0,
+        "spurious_time": 0,
+        "missing_time": 0
+      }
+    }
+  }
+}

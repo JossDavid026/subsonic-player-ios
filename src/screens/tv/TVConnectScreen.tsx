@@ -1,379 +1,201 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, StyleSheet, TextInput, ActivityIndicator, Alert, Platform } from 'react-native';
-import QRCode from 'react-native-qrcode-svg';
-import { useConfigStore, useThemeStore } from '../../store';
-import { useAuthStore } from '../../store/authStore';
-import { AnimatedBackground, TVFocusable } from '../../components';
+import React, { useEffect, useState } from 'react';
+import { Keyboard, Platform, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import type { ServerConfig } from '../../types';
+import QRCode from 'react-native-qrcode-svg';
 import { authApi } from '../../api/auth';
+import { subsonicApi } from '../../api/subsonic';
 import { TvPairingService } from '../../services/TvPairingService';
+import { useIsFocused, usePreventRemove } from '@react-navigation/native';
+import { ServerConfigService } from '../../services/ServerConfigService';
+import { useTVAccountsStore, type TVLinkedAccount } from '../../store/tvAccountsStore';
+import { useConfigStore } from '../../store/configStore';
+import { useLibraryStore } from '../../store/libraryStore';
+import type { TVScreenProps } from '../../navigation/tvRoutes';
+import { TVAction, TVBack, TVFeedback, TVHeading, TVPage, tv, tvStyles } from './TVUI';
 
 type PairingStatus = 'starting' | 'waiting' | 'approved' | 'denied' | 'expired' | 'error';
-
-function wait(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/** Etiqueta que verá el usuario en la lista de dispositivos vinculados. */
-function deviceName(): string {
-    return Platform.OS === 'android' ? 'Televisión Android' : 'Televisión';
-}
-
-const FocusableTextInput = (props: any) => {
-    const [isFocused, setIsFocused] = useState(false);
-    return (
-        <TextInput
-            {...props}
-            onFocus={(e) => { setIsFocused(true); props.onFocus?.(e); }}
-            onBlur={(e) => { setIsFocused(false); props.onBlur?.(e); }}
-            style={[
-                props.style,
-                {
-                    borderWidth: 2,
-                    borderColor: isFocused ? props.colors.primary : 'transparent',
-                    transform: [{ scale: isFocused ? 1.05 : 1 }],
-                    elevation: isFocused ? 10 : 0,
-                }
-            ]}
-            placeholderTextColor={props.colors.textSecondary}
-        />
-    );
+const pairingCopy: Record<PairingStatus, string> = {
+    starting: 'Generando el código…',
+    waiting: 'Confirma la vinculación en tu celular.',
+    approved: 'Vinculación aprobada. Cargando tu cuenta…',
+    denied: 'La vinculación se rechazó desde el celular.',
+    expired: 'El código caducó.',
+    error: 'No se pudo vincular la cuenta.',
 };
 
-export const TVConnectScreen = ({ navigation }: any) => {
-    const { currentTheme } = useThemeStore();
-    const { saveConfig, isLoading } = useConfigStore();
-    const loginWithDeviceToken = useAuthStore((state) => state.loginWithDeviceToken);
+function ConnectionField({ label, ...props }: TextInputProps & { label: string }) {
+    const [focused, setFocused] = useState(false);
+    return <View>
+        <Text style={tvStyles.fieldLabel}>{label}</Text>
+        <TextInput {...props} accessibilityLabel={label} style={[tvStyles.input, focused && styles.focused]}
+            placeholderTextColor={tv.muted} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+            autoCapitalize="none" autoCorrect={false} />
+    </View>;
+}
 
-    const [pairingCode, setPairingCode] = useState<string | null>(null);
-    const [pairingStatus, setPairingStatus] = useState<PairingStatus>('starting');
-    const [pairingError, setPairingError] = useState<string | null>(null);
-    // Los códigos caducan a los 10 minutos; incrementar esto reinicia el efecto
-    // y pide uno nuevo sin salir de la pantalla.
-    const [pairingAttempt, setPairingAttempt] = useState(0);
-
-    // Manual Login State
-    const [url, setUrl] = useState('');
-    const [username, setUsername] = useState('');
+export function TVConnectScreen({ navigation, route }: TVScreenProps<'TVConnect'>) {
+    const existing = useConfigStore(state => state.serverConfig);
+    const editing = Boolean(route.params?.edit && existing);
+    const focused = useIsFocused();
+    const accountBusy = useTVAccountsStore(state => state.busy);
+    usePreventRemove(accountBusy, () => {});
+    const [method, setMethod] = useState<'link' | 'manual'>(editing ? 'manual' : 'link');
+    const [pairingCode, setPairingCode] = useState('');
+    const [status, setStatus] = useState<PairingStatus>('starting');
+    const [attempt, setAttempt] = useState(0);
+    const [linked, setLinked] = useState<TVLinkedAccount>();
+    const [name, setName] = useState('');
+    const [url, setUrl] = useState(editing ? existing?.url ?? '' : '');
+    const [username, setUsername] = useState(editing ? existing?.username ?? '' : '');
     const [password, setPassword] = useState('');
-    const [useLegacyAuth, setUseLegacyAuth] = useState(false);
-
-    const colors = currentTheme.colors;
-
-    // Un solo flag para el desmontaje: el sondeo es un bucle asíncrono largo y
-    // debe dejar de tocar el estado en cuanto la pantalla desaparece.
-    const isMountedRef = useRef(true);
+    const [legacy, setLegacy] = useState(editing ? Boolean(existing?.useLegacyAuth) : false);
+    const [error, setError] = useState('');
+    const [saving, setSaving] = useState(false);
 
     useEffect(() => {
-        isMountedRef.current = true;
-
-        /**
-         * Flujo device code: la TV pide una solicitud de emparejamiento, muestra
-         * el código corto y sondea hasta que un celular con sesión lo apruebe.
-         * Nada sensible circula por la red local; el token que llega al final es
-         * una sesión propia de esta TV, revocable desde el celular.
-         */
-        const runPairing = async () => {
+        if (method !== 'link' || editing || !focused) return;
+        let current = true;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let stopWaiting: (() => void) | undefined;
+        setPairingCode('');
+        setStatus('starting');
+        const delay = (milliseconds: number) => new Promise<void>(resolve => {
+            stopWaiting = resolve;
+            timer = setTimeout(resolve, milliseconds);
+        });
+        const pair = async () => {
             try {
-                const start = await authApi.startTvPairing(deviceName());
-                if (!isMountedRef.current) return;
-                setPairingCode(start.userCode);
-                setPairingStatus('waiting');
-
-                const deadline = Date.now() + start.expiresInSeconds * 1000;
-                const intervalMs = Math.max(2, start.intervalSeconds) * 1000;
-
-                while (isMountedRef.current && Date.now() < deadline) {
-                    await wait(intervalMs);
-                    if (!isMountedRef.current) return;
-
-                    const result = await authApi.pollTvPairing(start.deviceCode);
-                    if (!isMountedRef.current) return;
-
+                const offer = await authApi.startTvPairing(Platform.OS === 'android' ? 'Televisión Android' : 'Televisión');
+                if (!current) return;
+                setPairingCode(offer.userCode);
+                setStatus('waiting');
+                const expires = Date.now() + offer.expiresInSeconds * 1000;
+                while (current && Date.now() < expires) {
+                    await delay(Math.min(expires - Date.now(), Math.max(2, offer.intervalSeconds) * 1000));
+                    if (!current || Date.now() >= expires) break;
+                    const result = await authApi.pollTvPairing(offer.deviceCode);
+                    if (!current) return;
                     if (result.status === 'pending') continue;
-
                     if (result.status === 'approved') {
-                        setPairingStatus('approved');
-                        // El token sustituye a cualquier envío de contraseña: con
-                        // él la TV lee su configuración por HTTPS desde la API.
-                        await loginWithDeviceToken(result.token);
+                        setStatus('approved');
+                        const linked = { user: result.user, token: result.token };
+                        const remote = await authApi.getNavidromeCredentials(result.token).catch(() => null);
+                        if (!current) return;
+                        setLinked(linked);
+                        if (remote?.credentials) {
+                            try {
+                                await useTVAccountsStore.getState().add(remote.credentials, undefined, linked);
+                                return;
+                            } catch (failure) {
+                                if (current) setError(failure instanceof Error ? failure.message : 'Revisa la conexión de tu servidor.');
+                            }
+                        }
+                        if (current) setMethod('manual');
                         return;
                     }
-
-                    if (result.status === 'denied') {
-                        setPairingStatus('denied');
-                        return;
-                    }
-
-                    setPairingStatus('expired');
+                    setStatus(result.status === 'denied' ? 'denied' : 'expired');
                     return;
                 }
-
-                if (isMountedRef.current) setPairingStatus('expired');
-            } catch (error: any) {
-                if (!isMountedRef.current) return;
-                setPairingStatus('error');
-                setPairingError('No se pudo contactar con el servicio de vinculación.');
+                if (current) setStatus('expired');
+            } catch {
+                if (current) setStatus('error');
             }
         };
+        void pair();
+        return () => { current = false; clearTimeout(timer); stopWaiting?.(); };
+    }, [method, attempt, editing, focused]);
 
-        void runPairing();
-
-        return () => {
-            isMountedRef.current = false;
-        };
-    }, [pairingAttempt]);
-
-    const handleManualSave = async () => {
-        if (!url || !username || !password) {
-            Alert.alert('Error', 'Por favor completa todos los campos');
+    const save = async () => {
+        if (saving || accountBusy) return;
+        const address = url.trim();
+        const login = username.trim();
+        const sameConnection = editing && address.replace(/\/+$/, '') === existing?.url.replace(/\/+$/, '') && login === existing.username;
+        const secret = password || (sameConnection ? existing?.password : '') || '';
+        const validation = ServerConfigService.validate({ url: address, username: login, password: secret, useLegacyAuth: legacy });
+        if (!validation.config) { setError(validation.error || 'Completa la dirección, el usuario y la contraseña.'); return; }
+        const config = validation.config;
+        if (editing && (config.url !== existing?.url || config.username !== existing?.username)) {
+            setError('Agrega una cuenta desde Ajustes para usar otro servidor o usuario.');
             return;
         }
-
-        // La normalización y validación de la URL viven en ServerConfigService,
-        // invocado por saveConfig: aquí no se replica ninguna regla.
-        const config: ServerConfig = {
-            url,
-            username,
-            password,
-            useLegacyAuth,
-        };
-
-        const success = await saveConfig(config);
-
+        Keyboard.dismiss();
+        setSaving(true);
+        setError('');
+        if (!editing) {
+            try { await useTVAccountsStore.getState().add(config, name, linked); }
+            catch (failure) { setError(failure instanceof Error ? failure.message : 'No se pudo agregar la cuenta.'); }
+            finally { setSaving(false); }
+            return;
+        }
+        const success = await useConfigStore.getState().saveConfig(config);
+        setSaving(false);
         if (!success) {
-            Alert.alert('Error', useConfigStore.getState().error || 'No se pudo conectar al servidor');
+            if (existing && useConfigStore.getState().serverConfig === existing) subsonicApi.setConfig(existing);
+            setError('No se pudo conectar. Revisa la dirección, el usuario y la contraseña.');
+            return;
+        }
+        if (editing && navigation.canGoBack()) {
+            const library = useLibraryStore.getState();
+            library.setAlbums([]);
+            library.setArtists([]);
+            library.setPlaylists([]);
+            void Promise.all([library.fetchAlbums(), library.fetchArtists(), library.fetchPlaylists()]);
+            navigation.goBack();
         }
     };
+    const retry = status === 'denied' || status === 'expired' || status === 'error';
 
-    // El QR sólo transporta el código: sin una cuenta que lo apruebe no sirve
-    // de nada, así que ya no hay ningún secreto delante de la cámara.
-    const qrValue = pairingCode ? TvPairingService.encodeOffer(pairingCode) : '';
-
-    const statusMessage = (): string => {
-        switch (pairingStatus) {
-            case 'starting': return 'Generando código…';
-            case 'waiting': return 'Esperando la aprobación desde el celular…';
-            case 'approved': return 'Vinculada. Cargando tu biblioteca…';
-            case 'denied': return 'La vinculación se rechazó desde el celular.';
-            case 'expired': return 'El código caducó.';
-            case 'error': return pairingError || 'No se pudo iniciar la vinculación.';
-        }
-    };
-
-    const canRetry = pairingStatus === 'expired' || pairingStatus === 'denied' || pairingStatus === 'error';
-
-    return (
-        <View style={styles.container}>
-            <AnimatedBackground topColor={colors.background} bottomColor={colors.surface} starColor={colors.primary} />
-            <View style={[styles.card, { backgroundColor: colors.surface + 'E6' }]}>
-                
-                {/* Left Side: QR Code */}
-                <View style={styles.leftColumn}>
-                    <Ionicons name="tv-outline" size={60} color={colors.primary} style={{ marginBottom: 10, alignSelf: 'center' }} />
-                    <Text style={[styles.title, { color: colors.text }]}>Vincular Televisión</Text>
-                    <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                        Inicia sesión en Subsonic Player en el celular.
-                        Ve a Configuración ➔ Dispositivos y escanea el código,
-                        o escribe el código de abajo.
-                    </Text>
-
-                    <View style={[styles.qrWrapper, { backgroundColor: '#fff', padding: 16 }]}>
-                        {qrValue ? (
-                            <QRCode value={qrValue} size={150} />
-                        ) : (
-                            <Text style={{ color: '#000' }}>Generando código…</Text>
-                        )}
-                    </View>
-
-                    {Boolean(pairingCode) && (
-                        <Text style={[styles.pairingCode, { color: colors.primary }]}>
-                            {TvPairingService.formatCodeForDisplay(pairingCode!)}
-                        </Text>
-                    )}
-
-                    <Text
-                        style={[
-                            styles.ipText,
-                            { color: canRetry ? '#ff6b6b' : colors.textSecondary },
-                        ]}
-                    >
-                        {statusMessage()}
-                    </Text>
-
-                    {canRetry && (
-                        <TVFocusable
-                            onPress={() => {
-                                setPairingCode(null);
-                                setPairingError(null);
-                                setPairingStatus('starting');
-                                setPairingAttempt((n) => n + 1);
-                            }}
-                            primaryColor={colors.primary}
-                            focusScale={1.1}
-                            borderRadius={8}
-                            borderWidth={3}
-                            style={[styles.retryButton, { borderColor: colors.primary }]}
-                        >
-                            <Text style={{ color: colors.text, fontWeight: 'bold' }}>Generar código nuevo</Text>
-                        </TVFocusable>
-                    )}
-                </View>
-
-                {/* Vertical Divider */}
-                <View style={[styles.divider, { backgroundColor: colors.textSecondary + '40' }]} />
-
-                {/* Right Side: Manual Form */}
-                <View style={styles.rightColumn}>
-                    <Ionicons name="server-outline" size={50} color={colors.primary} style={{ marginBottom: 10, alignSelf: 'center' }} />
-                    <Text style={[styles.title, { color: colors.text }]}>Inicio Manual</Text>
-
-                    <View style={styles.formContainer}>
-                        <FocusableTextInput
-                            colors={colors}
-                            style={[styles.input, { backgroundColor: colors.background, color: colors.text }]}
-                            value={url}
-                            onChangeText={setUrl}
-                            placeholder="URL del Servidor (Ej: https://...)"
-                            keyboardType="url"
-                            autoCapitalize="none"
-                        />
-                        <FocusableTextInput
-                            colors={colors}
-                            style={[styles.input, { backgroundColor: colors.background, color: colors.text }]}
-                            value={username}
-                            onChangeText={setUsername}
-                            placeholder="Usuario"
-                            autoCapitalize="none"
-                        />
-                        <FocusableTextInput
-                            colors={colors}
-                            style={[styles.input, { backgroundColor: colors.background, color: colors.text }]}
-                            value={password}
-                            onChangeText={setPassword}
-                            placeholder="Contraseña"
-                            secureTextEntry={true}
-                        />
-
-                        <TVFocusable
-                            onPress={handleManualSave}
-                            primaryColor={colors.primary}
-                            focusScale={1.1}
-                            borderRadius={8}
-                            borderWidth={3}
-                            style={[styles.loginButton, { backgroundColor: colors.primary }]}
-                        >
-                            {isLoading ? (
-                                <ActivityIndicator color="#000" />
-                            ) : (
-                                <Text style={styles.buttonText}>Conectar</Text>
-                            )}
-                        </TVFocusable>
-                    </View>
-                </View>
-
+    return <TVPage sidebar={false} preferred={`connect/${method}`}>
+        {navigation.canGoBack() && <View style={[tvStyles.row, styles.back]}><TVBack onPress={() => { if (!accountBusy && !saving) navigation.goBack(); }} /></View>}
+        <TVHeading title={editing ? 'Conexión y cuenta' : 'Agregar cuenta'}
+            detail={editing ? 'Actualiza la contraseña o el método de autenticación de esta cuenta.'
+                : 'Vincula una cuenta de Subsonic Player o conecta tu servidor directamente.'} />
+        {!editing && <View style={tvStyles.row}>
+            <TVAction label="Vincular con el celular" icon="phone-portrait-outline" focusKey="connect/link"
+                selected={method === 'link'} onPress={() => { if (!accountBusy) setMethod('link'); }} />
+            <TVAction label="Conectar manualmente" icon="server-outline" focusKey="connect/manual"
+                selected={method === 'manual'} onPress={() => { if (!accountBusy) setMethod('manual'); }} />
+        </View>}
+        {method === 'link' ? <View style={styles.linkPanel}>
+            <View style={styles.instructions}>
+                <Text style={tvStyles.sectionTitle}>Escanea el código</Text>
+                <Text style={tvStyles.body}>En el celular, abre Subsonic Player y entra a Ajustes → Dispositivos. Escanea el código o introdúcelo a mano.</Text>
+                {pairingCode && <Text accessibilityLabel={`Código de vinculación, ${pairingCode}`} style={styles.code}>
+                    {TvPairingService.formatCodeForDisplay(pairingCode)}
+                </Text>}
+                <Text accessibilityLiveRegion="polite" style={retry ? tvStyles.error : tvStyles.body}>{pairingCopy[status]}</Text>
+                {retry && <TVAction label="Generar otro código" icon="refresh-outline" focusKey="connect/retry" onPress={() => setAttempt(value => value + 1)} />}
             </View>
-        </View>
-    );
-};
+            {pairingCode && <View style={styles.qr}><QRCode value={TvPairingService.encodeOffer(pairingCode)} size={154} /></View>}
+        </View> : <View style={styles.form}>
+            {linked && <Text style={tvStyles.body}>Cuenta vinculada · {linked.user.name || linked.user.email}</Text>}
+            {!editing && !linked && <ConnectionField label="Nombre del perfil (opcional)" value={name} onChangeText={setName}
+                placeholder="Ej. Sofía" maxLength={64} />}
+            <ConnectionField label="Dirección del servidor" value={url} onChangeText={setUrl} editable={!editing}
+                keyboardType="url" placeholder="https://musica.ejemplo.com" returnKeyType="next" />
+            <View style={styles.formRow}>
+                <View style={styles.field}><ConnectionField label="Usuario" value={username} onChangeText={setUsername} editable={!editing} /></View>
+                <View style={styles.field}><ConnectionField label="Contraseña" value={password} onChangeText={setPassword}
+                    secureTextEntry placeholder={editing ? '••••••••' : undefined} returnKeyType="go" onSubmitEditing={() => void save()} /></View>
+            </View>
+            <View style={tvStyles.row}>
+                <TVAction label={saving || accountBusy ? 'Conectando…' : editing ? 'Guardar conexión' : 'Guardar cuenta y entrar'} icon="arrow-forward" filled focusKey="connect/save" onPress={() => void save()} />
+                <TVAction label="Autenticación antigua" icon="key-outline" selected={legacy} focusKey="connect/legacy" onPress={() => setLegacy(value => !value)} />
+            </View>
+            {!!error && <TVFeedback title={error} />}
+        </View>}
+    </TVPage>;
+}
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    card: {
-        flexDirection: 'row',
-        padding: 40,
-        borderRadius: 24,
-        alignItems: 'center',
-        maxWidth: 900,
-        height: 500,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 20 },
-        shadowOpacity: 0.5,
-        shadowRadius: 30,
-        elevation: 10,
-    },
-    leftColumn: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingRight: 20,
-    },
-    rightColumn: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingLeft: 20,
-    },
-    divider: {
-        width: 2,
-        height: '90%',
-        marginHorizontal: 10,
-        borderRadius: 1,
-    },
-    title: {
-        fontSize: 26,
-        fontWeight: 'bold',
-        marginBottom: 8,
-        textAlign: 'center',
-    },
-    subtitle: {
-        fontSize: 14,
-        textAlign: 'center',
-        marginBottom: 16,
-        lineHeight: 20,
-    },
-    qrWrapper: {
-        borderRadius: 16,
-        marginBottom: 10,
-    },
-    ipText: {
-        fontSize: 14,
-        textAlign: 'center',
-    },
-    pairingCode: {
-        fontSize: 32,
-        fontWeight: 'bold',
-        letterSpacing: 6,
-        textAlign: 'center',
-        marginBottom: 4,
-    },
-    retryButton: {
-        marginTop: 10,
-        paddingVertical: 8,
-        paddingHorizontal: 16,
-        borderRadius: 8,
-        borderWidth: 1,
-        alignItems: 'center',
-    },
-    formContainer: {
-        width: '100%',
-        paddingHorizontal: 10,
-    },
-    input: {
-        width: '100%',
-        padding: 12,
-        borderRadius: 8,
-        fontSize: 16,
-        marginBottom: 10,
-    },
-    loginButton: {
-        padding: 12,
-        borderRadius: 8,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginTop: 10,
-        width: '100%',
-    },
-    buttonText: {
-        color: '#000',
-        fontSize: 18,
-        fontWeight: 'bold',
-    },
+    back: { marginBottom: 14 },
+    linkPanel: { flexDirection: 'row', alignItems: 'center', gap: 21, padding: 20, marginTop: 16,
+        borderRadius: 15, backgroundColor: tv.panel, borderWidth: 1, borderColor: tv.line, maxWidth: 760 },
+    instructions: { flex: 1, gap: 10, alignItems: 'flex-start' },
+    qr: { backgroundColor: '#FFFFFF', borderRadius: 8, padding: 12 },
+    code: { color: tv.accent, fontSize: 31, letterSpacing: 3, fontWeight: '800' },
+    form: { maxWidth: 760, padding: 17, borderRadius: 15, backgroundColor: tv.rail, marginTop: 16, gap: 13 },
+    formRow: { flexDirection: 'row', gap: 12 },
+    field: { flex: 1 },
+    focused: { borderColor: tv.accent },
 });
-
-export default TVConnectScreen;

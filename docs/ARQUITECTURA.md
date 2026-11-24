@@ -1,5 +1,19 @@
 # Decisiones de arquitectura y SOLID
 
+## Escuchas reales y resumen anual
+
+`ListeningTracker` calcula el tiempo escuchado y las reproducciones calificadas sin
+depender de React ni de la red. `ListeningRecorder` adapta los eventos del servicio
+de audio, también en segundo plano. El store mantiene un diario separado por
+cuenta y envía contadores acumulativos que el servidor puede recibir varias veces
+sin duplicarlos. La persistencia escribe un archivo nuevo antes de cambiar el
+puntero al historial válido; las respuestas de una cuenta anterior se descartan.
+
+El motor del gusanito es independiente de su modal y de la reproducción. La vista
+solicita una canción únicamente cuando el motor confirma que se comió su portada.
+Las reglas, endpoints y pruebas se describen en
+[Resumen anual y gusanito](./RESUMEN-ANUAL-Y-GUSANITO.md).
+
 ## Servicio de configuración
 
 Se creó `src/services/ServerConfigService.ts` como una política pura y reutilizable. Antes, la pantalla normalizaba la URL y el store confiaba en configuraciones restauradas. Esto producía reglas distintas según el origen del dato.
@@ -35,3 +49,36 @@ No se hizo una separación completa de `playerStore` porque es una refactorizaci
 La barra de pestañas reserva su espacio también en los temas transparentes. Cuando aparece el minirreproductor, este se encarga del margen inferior del sistema para evitar reservarlo dos veces. Los controles de reproducción y favoritos son áreas independientes, de modo que pulsarlos no abre otra vista.
 
 El selector muestra primero los temas y después los ajustes del widget. Sus vistas previas usan los fondos existentes y estrellas estáticas para evitar ejecutar una animación por cada tema instalado.
+
+### Segunda revisión visual — septiembre de 2026
+
+La tarjeta de última escucha se extrae a `ContinueListeningCard`: portada y texto
+se apilan en teléfonos estrechos o con texto grande. La posición se suscribe
+dentro de la tarjeta para evitar repintar la biblioteca en cada avance. Los fallos
+de reproducción y actualización se presentan con mensajes recuperables.
+
+`PlaybackOutputButton` permite cambiar de salida desde el reproductor y reutiliza
+`PlaybackDevices`. El panel utiliza una superficie opaca incluso con temas
+transparentes. La lista incluye el teléfono actual y espera la confirmación de la
+transferencia, porque seleccionar un destino en el servidor no demuestra que ya
+esté reproduciendo.
+
+En Conexiones, las dos columnas se activan solo con espacio suficiente; en móvil
+las tarjetas conservan su altura natural. Se muestran fallos de consulta, estado
+de sesión y antigüedad de la conexión sin afirmar que un token creado equivalga
+a una conexión con Jarvis. Los diagnósticos y acciones destructivas quedan tras
+controles explícitos.
+
+El reproductor vertical puede desplazarse en pantallas cortas. El vinilo conserva
+una altura mínima y el transporte usa áreas de 48 px para evitar solapamientos y
+botones cortados. En horizontal, los controles tienen su propio espacio
+desplazable. La línea de tiempo permite ajustes de diez segundos con lector de
+pantalla.
+
+En pantalla completa, activar el lector de pantalla mantiene los controles
+visibles; el contenedor no agrupa los botones ni los oculta automáticamente.
+
+Se revisaron los componentes reales en una vista previa React Native Web con
+cuenta, API y adaptadores nativos simulados, en anchuras de 320, 375, 640, 812 y
+1024 px, temas claro/oscuro y texto ampliado. Esta revisión de layout no sustituye
+la prueba de audio ni la validación de servicios en un teléfono Android.

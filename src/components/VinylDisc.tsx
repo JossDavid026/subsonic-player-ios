@@ -3,6 +3,7 @@ import { View, Image, StyleSheet, Animated, Easing } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { subsonicApi } from '../api/subsonic';
 import { CacheManager } from '../services/CacheManager';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 
 interface VinylDiscProps {
     coverArtId?: string;
@@ -23,6 +24,7 @@ export const VinylDisc: React.FC<VinylDiscProps> = ({
     primaryColor = '#B22222',
 }) => {
     const spinAnim = useRef(new Animated.Value(0)).current;
+    const reducedMotion = useReducedMotion();
 
     // The cover art circle is ~55% of the total disc size
     const coverSize = size * 0.55;
@@ -44,7 +46,7 @@ export const VinylDisc: React.FC<VinylDiscProps> = ({
     const imageUrl = isLocalCoverUri ? coverArtId : CacheManager.getCoverArtUri(coverArtId, remoteUrl);
 
     useEffect(() => {
-        if (isPlaying) {
+        if (isPlaying && !reducedMotion) {
             // Start a fresh looping spin from 0
             spinAnim.setValue(0);
             const anim = Animated.loop(
@@ -59,7 +61,7 @@ export const VinylDisc: React.FC<VinylDiscProps> = ({
             return () => anim.stop();
         }
         // When not playing, the animation just stops where it is (cleanup ran)
-    }, [isPlaying, coverArtId, spinAnim]);
+    }, [isPlaying, coverArtId, reducedMotion, spinAnim]);
 
     const rotation = spinAnim.interpolate({
         inputRange: [0, 1],

@@ -5,6 +5,7 @@ import multer from 'multer';
 import { createServer } from 'node:http';
 import { Pool } from 'pg';
 import { WebSocketServer } from 'ws';
+import { ensureListeningSchema, registerListeningRoutes } from './listening.js';
 
 import { getClientIp } from './security/clientIp.js';
 import { asyncRoutes, isUuid, securityHeaders } from './security/httpGuards.js';
@@ -415,6 +416,8 @@ async function ensureSchema() {
   await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_uaf_artist_owner ON user_artist_follows(owner_key);
   `);
+
+  await ensureListeningSchema(pool);
 
   /* DEVICES_SCHEMA_v1 */
   await pool.query(`
@@ -1966,6 +1969,8 @@ app.delete('/v1/playlists/:id/tracks/:index', async (req, res) => {
   }
 });
 
+
+registerListeningRoutes(app, pool);
 
 /* DEVICES_ROUTES_v1 */
 function _requireAppUser(req, res) {

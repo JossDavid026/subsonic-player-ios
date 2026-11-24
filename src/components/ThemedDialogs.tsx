@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, Modal, StyleSheet, Text, TouchableOpacity, TouchableWithoutFeedback, View } from 'react-native';
-import { useDialogStore } from '../store/dialogStore';
+import { useDialogStore, type DialogAction } from '../store/dialogStore';
 import { useThemeStore } from '../store/themeStore';
 
 async function runAction(
@@ -26,7 +26,7 @@ export const ThemedDialogs: React.FC = () => {
   const [busy, setBusy] = useState(false);
 
   const renderAction = (
-    action: { label: string; onPress?: () => void | Promise<void>; variant?: 'default' | 'primary' | 'danger' | 'cancel' },
+    action: DialogAction,
     index: number,
     close: () => void
   ) => {
@@ -42,11 +42,21 @@ export const ThemedDialogs: React.FC = () => {
     return (
       <TouchableOpacity
         key={`${action.label}-${index}`}
+        accessibilityRole="button"
+        accessibilityLabel={[action.label, action.detail, action.trailing].filter(Boolean).join(', ')}
         style={[styles.actionButton, { backgroundColor }]}
         disabled={busy}
         onPress={() => runAction(action.onPress, close, setBusy)}
       >
-        <Text style={[styles.actionText, { color: textColor }]}>{action.label}</Text>
+        {action.detail || action.trailing ? (
+          <View style={styles.actionRow}>
+            <View style={styles.actionDescription}>
+              <Text style={[styles.actionText, { color: textColor }]}>{action.label}</Text>
+              {action.detail ? <Text style={[styles.actionDetail, { color: currentTheme.colors.textSecondary }]}>{action.detail}</Text> : null}
+            </View>
+            {action.trailing ? <Text style={[styles.actionDetail, { color: currentTheme.colors.textSecondary }]}>{action.trailing}</Text> : null}
+          </View>
+        ) : <Text style={[styles.actionText, { color: textColor }]}>{action.label}</Text>}
       </TouchableOpacity>
     );
   };
@@ -77,9 +87,9 @@ export const ThemedDialogs: React.FC = () => {
         <TouchableWithoutFeedback onPress={closeActionSheet}>
           <View style={styles.sheetOverlay}>
             <TouchableWithoutFeedback>
-              <View style={[styles.sheetCard, { backgroundColor: currentTheme.colors.surface }]}>
+              <View accessibilityViewIsModal style={[styles.sheetCard, { backgroundColor: currentTheme.colors.surfaceElevated ?? currentTheme.colors.surface }]}>
                 {actionSheet?.title ? (
-                  <Text style={[styles.dialogTitle, { color: currentTheme.colors.text }]}>{actionSheet.title}</Text>
+                  <Text accessibilityRole="header" style={[styles.dialogTitle, { color: currentTheme.colors.text }]}>{actionSheet.title}</Text>
                 ) : null}
                 {actionSheet?.message ? (
                   <Text style={[styles.dialogMessage, { color: currentTheme.colors.textSecondary }]}>
@@ -125,6 +135,9 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   sheetCard: {
+    width: '100%',
+    maxWidth: 420,
+    alignSelf: 'center',
     borderRadius: 20,
     padding: 18,
   },
@@ -149,6 +162,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
+  actionRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  actionDescription: { flex: 1 },
+  actionDetail: { fontSize: 12, fontVariant: ['tabular-nums'] },
   actionText: {
     fontSize: 16,
     fontWeight: '700',

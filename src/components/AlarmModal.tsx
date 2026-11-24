@@ -11,17 +11,18 @@ import {
     NativeSyntheticEvent,
     Switch,
     Image,
-    ImageBackground,
     NativeModules,
     Alert,
     Platform,
-    FlatList,
     KeyboardAvoidingView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useThemeStore, useAlarmStore, useLibraryStore, useAuthStore, useConfigStore } from '../store';
-import { AnimatedBackground } from './AnimatedBackground';
+import { useThemeStore, useAlarmStore, useLibraryStore, useConfigStore } from '../store';
+import { AlarmSurface } from './AlarmSurface';
+import { getThemeChrome } from '../theme/chrome';
+import type { Theme } from '../store/themeStore';
 import type { Alarm, AlarmMode } from '../store/alarmStore';
+import { formatAlarmCountdown } from '../store/alarmStore';
 import { useLocalPlaylistStore } from '../store/localPlaylistStore';
 import { CacheManager } from '../services/CacheManager';
 
@@ -39,8 +40,8 @@ function resolvePlaylistCoverUri(playlistId: string, customUri?: string | null, 
 
 const { AlarmModule } = NativeModules;
 
-const ITEM_HEIGHT = 52;
-const VISIBLE_ITEMS = 5;
+const ITEM_HEIGHT = 56;
+const VISIBLE_ITEMS = 3;
 const PICKER_HEIGHT = ITEM_HEIGHT * VISIBLE_ITEMS;
 
 // ======================== ALARM FORM STATE ========================
@@ -133,17 +134,6 @@ const DAY_FULL_LABELS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 const HOURS = Array.from({ length: 12 }, (_, i) => i + 1); // 1-12
 const MINUTES = Array.from({ length: 60 }, (_, i) => i);
 
-const getNowTimeIndices = () => {
-    const now = new Date();
-    let h = now.getHours();
-    const m = now.getMinutes();
-    const am = h < 12;
-    if (h === 0) h = 12;
-    else if (h > 12) h -= 12;
-    return { hourIndex: h - 1, minuteIndex: m, isAM: am };
-};
-
-
 // ======================== WHEEL PICKER ========================
 const WheelPicker: React.FC<{
     data: number[];
@@ -151,34 +141,30 @@ const WheelPicker: React.FC<{
     onValueChange: (index: number) => void;
     formatValue?: (val: number) => string;
     primaryColor: string;
-    textColor: string;
+    label: string;
     textSecondaryColor: string;
-}> = ({ data, selectedIndex, onValueChange, formatValue, primaryColor, textSecondaryColor }) => {
+}> = ({ data, selectedIndex, onValueChange, formatValue, primaryColor, textSecondaryColor, label }) => {
     const scrollRef = useRef<ScrollView>(null);
-    const [currentIndex, setCurrentIndex] = useState(selectedIndex);
+    const initialIndex = useRef(selectedIndex);
+    const positioned = useRef(false);
 
-    useEffect(() => {
-        setTimeout(() => {
-            scrollRef.current?.scrollTo({ y: selectedIndex * ITEM_HEIGHT, animated: false });
-        }, 150);
-    }, []);
-
-    const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-        const offsetY = event.nativeEvent.contentOffset.y;
-        const index = Math.round(offsetY / ITEM_HEIGHT);
-        setCurrentIndex(Math.max(0, Math.min(index, data.length - 1)));
-    }, [data.length]);
-
-    const handleMomentumScrollEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-        const offsetY = event.nativeEvent.contentOffset.y;
-        const index = Math.round(offsetY / ITEM_HEIGHT);
-        const clamped = Math.max(0, Math.min(index, data.length - 1));
-        setCurrentIndex(clamped);
+    const select = (index: number) => {
+        const clamped = Math.max(0, Math.min(data.length - 1, index));
         onValueChange(clamped);
-    }, [data.length, onValueChange]);
+        scrollRef.current?.scrollTo({ y: clamped * ITEM_HEIGHT, animated: false });
+    };
+    const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+        if (!positioned.current) return;
+        const index = Math.round(event.nativeEvent.contentOffset.y / ITEM_HEIGHT);
+        onValueChange(Math.max(0, Math.min(index, data.length - 1)));
+    };
 
     return (
-        <View style={[pickerStyles.wheelContainer, { height: PICKER_HEIGHT }]}>
+        <View style={[pickerStyles.wheelContainer, { height: PICKER_HEIGHT }]} accessible
+            accessibilityRole="adjustable" accessibilityLabel={label}
+            accessibilityValue={{ min: data[0], max: data[data.length - 1], now: data[selectedIndex] }}
+            accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+            onAccessibilityAction={({ nativeEvent }) => select(selectedIndex + (nativeEvent.actionName === 'increment' ? 1 : -1))}>
             <ScrollView
                 ref={scrollRef}
                 showsVerticalScrollIndicator={false}
@@ -187,31 +173,35 @@ const WheelPicker: React.FC<{
                 nestedScrollEnabled={true}
                 onScroll={handleScroll}
                 scrollEventThrottle={16}
-                onMomentumScrollEnd={handleMomentumScrollEnd}
-                contentContainerStyle={{ paddingVertical: ITEM_HEIGHT * 2 }}
+                onContentSizeChange={() => {
+                    if (positioned.current) return;
+                    positioned.current = true;
+                    scrollRef.current?.scrollTo({ y: initialIndex.current * ITEM_HEIGHT, animated: false });
+                }}
+                contentContainerStyle={{ paddingVertical: (PICKER_HEIGHT - ITEM_HEIGHT) / 2 }}
             >
                 {data.map((item, index) => {
-                    const isSelected = index === currentIndex;
-                    const distance = Math.abs(index - currentIndex);
+                    const isSelected = index === selectedIndex;
+                    const distance = Math.abs(index - selectedIndex);
                     const displayValue = formatValue ? formatValue(item) : item.toString();
-                    const opacity = distance === 0 ? 1 : distance === 1 ? 0.4 : 0.15;
+                    const opacity = distance === 0 ? 1 : distance === 1 ? 0.78 : 0.45;
 
                     return (
-                        <View key={index} style={[pickerStyles.wheelItem, { height: ITEM_HEIGHT }]}>
+                        <TouchableOpacity key={item} onPress={() => select(index)} style={[pickerStyles.wheelItem, { height: ITEM_HEIGHT }]}>
                             <Text
                                 style={[
                                     pickerStyles.wheelItemText,
                                     {
                                         color: isSelected ? primaryColor : textSecondaryColor,
                                         opacity,
-                                        fontSize: isSelected ? 56 : distance === 1 ? 36 : 28,
-                                        fontWeight: isSelected ? '200' : '300',
+                                        fontSize: isSelected ? 44 : 26,
+                                        fontWeight: isSelected ? '500' : '400',
                                     },
                                 ]}
                             >
                                 {displayValue}
                             </Text>
-                        </View>
+                        </TouchableOpacity>
                     );
                 })}
             </ScrollView>
@@ -219,26 +209,34 @@ const WheelPicker: React.FC<{
     );
 };
 
+function nextOccurrence(alarm: Alarm) {
+    return Math.min((alarm.enabled && alarm.nextFireTime) || Infinity, alarm.snoozeAt || Infinity);
+}
+
 // ======================== ALARM LIST ITEM ========================
 const AlarmListItem: React.FC<{
     alarm: Alarm;
-    colors: any;
+    theme: Theme;
+    upcoming: boolean;
     onToggle: () => void;
     onPress: () => void;
     onDelete: () => void;
-}> = ({ alarm, colors, onToggle, onPress, onDelete }) => {
+    busy: boolean;
+    now: number;
+}> = ({ alarm, theme, upcoming, onToggle, onPress, onDelete, busy, now }) => {
+    const { colors } = theme;
+    const chrome = getThemeChrome(theme);
     const hour12 = alarm.hour === 0 ? 12 : alarm.hour > 12 ? alarm.hour - 12 : alarm.hour;
     const ampm = alarm.hour < 12 ? 'a.m.' : 'p.m.';
     const minuteStr = alarm.minute.toString().padStart(2, '0');
     const hasDays = alarm.days.some(d => d);
+    const next = nextOccurrence(alarm);
 
     const getDaysLabel = () => {
         if (!hasDays) {
             // show next fire date
-            const now = new Date();
-            const target = new Date();
-            target.setHours(alarm.hour, alarm.minute, 0, 0);
-            if (target.getTime() <= now.getTime()) target.setDate(target.getDate() + 1);
+            if (!alarm.enabled || !alarm.nextFireTime) return 'Una sola vez';
+            const target = new Date(alarm.nextFireTime);
             const dayNames = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
             const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             return `${dayNames[target.getDay()]}, ${target.getDate()} ${months[target.getMonth()]}`;
@@ -253,22 +251,25 @@ const AlarmListItem: React.FC<{
     };
 
     return (
-        <TouchableOpacity
-            style={[styles.alarmItem, { backgroundColor: colors.surface }]}
-            onPress={onPress}
-            onLongPress={() => {
-                Alert.alert(
-                    'Eliminar alarma',
-                    `¿Eliminar la alarma de las ${hour12}:${minuteStr} ${ampm}?`,
-                    [
-                        { text: 'Cancelar', style: 'cancel' },
-                        { text: 'Eliminar', style: 'destructive', onPress: onDelete },
-                    ]
-                );
-            }}
-            activeOpacity={0.7}
-        >
-            <View style={styles.alarmItemLeft}>
+        <View style={[styles.alarmItem, { backgroundColor: colors.surface, borderColor: upcoming ? colors.primary : chrome.border }]}>
+            <TouchableOpacity style={styles.alarmItemLeft} accessibilityRole="button"
+                onPress={onPress}
+                onLongPress={() => {
+                    Alert.alert(
+                        'Eliminar alarma',
+                        `¿Eliminar la alarma de las ${hour12}:${minuteStr} ${ampm}?`,
+                        [
+                            { text: 'Cancelar', style: 'cancel' },
+                            { text: 'Eliminar', style: 'destructive', onPress: onDelete },
+                        ]
+                    );
+                }}
+                activeOpacity={0.7}
+            >
+                {upcoming && <View style={styles.nextRow}>
+                    <Ionicons name="alarm-outline" size={16} color={colors.text} />
+                    <Text style={[styles.nextLabel, { color: colors.text }]}>Próxima alarma</Text>
+                </View>}
                 <View style={styles.alarmTimeRow}>
                     <Text style={[styles.alarmTime, { color: alarm.enabled ? colors.text : colors.textSecondary }]}>
                         {hour12}:{minuteStr}
@@ -287,35 +288,37 @@ const AlarmListItem: React.FC<{
                             {getDaysLabel()}
                         </Text>
                     )}
-                    {hasDays && (
-                        <View style={styles.daysDotsRow}>
-                            {alarm.days.map((active, i) => (
-                                <View
-                                    key={i}
-                                    style={[
-                                        styles.dayDot,
-                                        { backgroundColor: active ? colors.primary : colors.textSecondary + '40' },
-                                    ]}
-                                />
-                            ))}
-                        </View>
-                    )}
                 </View>
-            </View>
-            <Switch
+                {Number.isFinite(next) && (
+                    <Text style={[styles.alarmDays, { color: colors.textSecondary }]}>
+                        {formatAlarmCountdown(next, now)} · {new Date(next).toLocaleString('es-MX', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                    </Text>
+                )}
+                {Boolean(alarm.schedulingError) && <Text style={[styles.alarmDays, { color: colors.textSecondary }]}>Pendiente de permiso o programación</Text>}
+            </TouchableOpacity>
+            <Switch accessibilityLabel={`${alarm.enabled ? 'Desactivar' : 'Activar'} alarma de las ${hour12}:${minuteStr} ${ampm}`}
                 value={alarm.enabled}
+                disabled={busy}
                 onValueChange={onToggle}
-                thumbColor={alarm.enabled ? colors.primary : '#888'}
-                trackColor={{ false: '#555', true: colors.primary + '55' }}
+                thumbColor={alarm.enabled ? colors.primary : colors.textSecondary}
+                trackColor={{ false: chrome.border, true: chrome.primarySoft }}
             />
-        </TouchableOpacity>
+        </View>
     );
 };
 
 // ======================== MAIN ALARM MODAL ========================
 export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
     const { currentTheme } = useThemeStore();
-    const { alarms, addAlarm, updateAlarm, deleteAlarm, toggleAlarm } = useAlarmStore();
+    const { alarms, busyIds, addAlarm, updateAlarm, deleteAlarm, toggleAlarm } = useAlarmStore();
+    const [saving, setSaving] = useState(false);
+    const [now, setNow] = useState(Date.now());
+    useEffect(() => {
+        if (!visible) return;
+        setNow(Date.now());
+        const interval = setInterval(() => setNow(Date.now()), 30_000);
+        return () => clearInterval(interval);
+    }, [visible]);
     const { playlists, fetchPlaylists } = useLibraryStore();
     const { appMode } = useConfigStore();
     const localPlaylists = useLocalPlaylistStore(state => state.playlists);
@@ -436,13 +439,14 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                 snoozeEnabled: alarm.snoozeEnabled,
                 snoozeMinutes: alarm.snoozeMinutes,
                 vibrationEnabled: alarm.vibrationEnabled,
-                soundEnabled: true,
+                soundEnabled: alarm.soundEnabled !== false,
             },
         });
         setScreen('edit');
     };
 
     const handleSave = async () => {
+        if (saving) return;
         // Check permissions first on Android
         if (Platform.OS === 'android' && AlarmModule?.checkAllAlarmPermissions) {
             try {
@@ -493,12 +497,17 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                     );
                     return;
                 }
-            } catch { }
+            } catch {
+                Alert.alert('No se pudieron verificar los permisos', 'Inténtalo de nuevo antes de guardar la alarma.');
+                return;
+            }
         }
         proceedWithSave();
     };
 
-    const proceedWithSave = () => {
+    const proceedWithSave = async () => {
+        if (saving) return;
+        setSaving(true);
         let hours24 = HOURS[selectedHourIndex];
         if (isAM) {
             if (hours24 === 12) hours24 = 0;
@@ -517,15 +526,19 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
             snoozeEnabled,
             snoozeMinutes,
             vibrationEnabled,
+            soundEnabled,
         };
 
-        if (editingAlarmId) {
-            updateAlarm(editingAlarmId, alarmData);
-        } else {
-            addAlarm(alarmData);
+        try {
+            const saved = editingAlarmId
+                ? await updateAlarm(editingAlarmId, alarmData)
+                : await addAlarm(alarmData);
+            if (!saved) return;
+            dispatch({ type: 'RESET' });
+            setScreen('list');
+        } finally {
+            setSaving(false);
         }
-        dispatch({ type: 'RESET' });
-        setScreen('list');
     };
 
     const handleDeleteAlarm = (id: string) => {
@@ -574,60 +587,36 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
     }, [appMode, localPlaylists, playlists]);
 
     const colors = currentTheme.colors;
-    const hasAnimatedBg = !!currentTheme.flags?.animatedBackground;
-    const hasBgImage = !!currentTheme.flags?.useBackgroundImage;
+    const chrome = getThemeChrome(currentTheme);
+    const upcomingAlarm = sortedAlarms.reduce<Alarm | undefined>((first, alarm) =>
+        nextOccurrence(alarm) < (first ? nextOccurrence(first) : Infinity) ? alarm : first, undefined);
 
-    // Themed background wrapper - using a render function instead of inline component
-    // to avoid React unmounting/remounting children on every re-render
-    const renderThemedContainer = useCallback((children: React.ReactNode) => {
-        if (hasAnimatedBg && currentTheme.flags?.animatedBackground) {
-            return (
-                <View style={[styles.fullScreenContainer, { backgroundColor: colors.background }]}>
-                    <View style={StyleSheet.absoluteFill}>
-                        <AnimatedBackground {...currentTheme.flags.animatedBackground} />
-                    </View>
-                    {children}
-                </View>
-            );
-        }
-        if (hasBgImage) {
-            return (
-                <ImageBackground
-                    source={require('../../assets/fondo.jpg')}
-                    style={styles.fullScreenContainer}
-                    resizeMode="cover"
-                >
-                    {children}
-                </ImageBackground>
-            );
-        }
-        return (
-            <View style={[styles.fullScreenContainer, { backgroundColor: colors.background }]}>
-                {children}
-            </View>
-        );
-    }, [hasAnimatedBg, hasBgImage, colors.background, currentTheme.flags?.animatedBackground]);
-
-    // ======================== LIST SCREEN ========================
-    const renderListScreen = () => renderThemedContainer(
+    const renderListScreen = () => (
         <>
-            <View style={styles.listHeader}>
-                <TouchableOpacity onPress={onClose} style={styles.listHeaderBtn}>
-                    <Ionicons name="close" size={26} color={colors.text} />
+            <View style={[styles.listHeader, { backgroundColor: chrome.elevatedSurface }]}>
+                <TouchableOpacity onPress={onClose} style={styles.iconButton} accessibilityRole="button" accessibilityLabel="Cerrar alarmas">
+                    <Ionicons name="chevron-back" size={24} color={colors.text} />
                 </TouchableOpacity>
-                <Text style={[styles.listTitle, { color: colors.text }]}>Alarma</Text>
-                <TouchableOpacity onPress={openCreateForm} style={styles.listHeaderBtn}>
-                    <Ionicons name="add" size={28} color={colors.text} />
-                </TouchableOpacity>
+                <Text accessibilityRole="header" style={[styles.listTitle, { color: colors.text }]}>Alarmas</Text>
+                {sortedAlarms.length > 0 && (
+                    <TouchableOpacity onPress={openCreateForm} style={[styles.iconButton, { backgroundColor: colors.primary }]}
+                        accessibilityRole="button" accessibilityLabel="Crear alarma">
+                        <Ionicons name="add" size={24} color={chrome.onPrimary} />
+                    </TouchableOpacity>
+                )}
             </View>
 
             {sortedAlarms.length === 0 ? (
                 <View style={styles.emptyContainer}>
-                    <Ionicons name="alarm-outline" size={64} color={colors.textSecondary} />
-                    <Text style={[styles.emptyTitle, { color: colors.text }]}>No hay alarmas</Text>
-                    <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-                        Toca + para crear una alarma musical
-                    </Text>
+                    <View style={[styles.emptyPanel, { backgroundColor: chrome.elevatedSurface, borderColor: chrome.border }]}>
+                        <Ionicons name="alarm-outline" size={44} color={colors.text} />
+                        <Text style={[styles.emptyTitle, { color: colors.text }]}>Sin alarmas</Text>
+                        <TouchableOpacity onPress={openCreateForm} accessibilityRole="button"
+                            style={[styles.action, { backgroundColor: colors.primary }]}>
+                            <Ionicons name="add" size={20} color={chrome.onPrimary} />
+                            <Text style={[styles.actionText, { color: chrome.onPrimary }]}>Crear alarma</Text>
+                        </TouchableOpacity>
+                    </View>
                 </View>
             ) : (
                 <ScrollView
@@ -639,7 +628,10 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                         <AlarmListItem
                             key={alarm.id}
                             alarm={alarm}
-                            colors={colors}
+                            theme={currentTheme}
+                            upcoming={alarm.id === upcomingAlarm?.id}
+                            busy={busyIds.includes(alarm.id)}
+                            now={now}
                             onToggle={() => toggleAlarm(alarm.id)}
                             onPress={() => openEditForm(alarm)}
                             onDelete={() => handleDeleteAlarm(alarm.id)}
@@ -651,15 +643,19 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
     );
 
     // ======================== EDIT SCREEN ========================
-    const renderEditScreen = () => renderThemedContainer(
+    const renderEditScreen = () => (
         <>
-            {/* Top buttons */}
-            <View style={styles.topBar}>
-                <TouchableOpacity onPress={() => { dispatch({ type: 'RESET' }); setScreen('list'); }}>
-                    <Text style={[styles.topBarText, { color: colors.textSecondary }]}>Cancelar</Text>
+            <View style={[styles.listHeader, { backgroundColor: chrome.elevatedSurface }]}>
+                <TouchableOpacity style={styles.iconButton} accessibilityRole="button" accessibilityLabel="Cancelar"
+                    onPress={() => { dispatch({ type: 'RESET' }); setScreen('list'); }}>
+                    <Ionicons name="chevron-back" size={24} color={colors.text} />
                 </TouchableOpacity>
-                <TouchableOpacity onPress={handleSave}>
-                    <Text style={[styles.topBarText, { color: colors.primary }]}>Guardar</Text>
+                <Text accessibilityRole="header" style={[styles.editTitle, { color: colors.text }]}>
+                    {editingAlarmId ? 'Editar alarma' : 'Nueva alarma'}
+                </Text>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel={saving ? 'Guardando' : 'Guardar'}
+                    style={[styles.action, { backgroundColor: colors.primary }]} onPress={handleSave} disabled={saving}>
+                    <Text style={[styles.actionText, { color: chrome.onPrimary }]}>{saving ? 'Guardando…' : 'Guardar'}</Text>
                 </TouchableOpacity>
             </View>
 
@@ -676,15 +672,16 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                     contentInsetAdjustmentBehavior="never"
                 >
                     {/* Time Picker */}
-                    <View style={pickerStyles.timePickerArea}>
+                    <View style={[pickerStyles.timePickerArea, { backgroundColor: chrome.elevatedSurface, borderColor: chrome.border }]}>
+                        <Text style={[styles.nextLabel, { color: colors.textSecondary }]}>Hora de la alarma</Text>
                         <View style={pickerStyles.timePickerRow}>
                             <WheelPicker
                                 data={HOURS}
                                 selectedIndex={selectedHourIndex}
                                 onValueChange={setSelectedHourIndex}
                                 formatValue={(v) => v.toString()}
-                                primaryColor={colors.primary}
-                                textColor={colors.text}
+                                primaryColor={colors.text}
+                                label="Hora"
                                 textSecondaryColor={colors.textSecondary}
                             />
                             <Text style={[pickerStyles.colonText, { color: colors.text }]}>:</Text>
@@ -693,29 +690,29 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                                 selectedIndex={selectedMinuteIndex}
                                 onValueChange={setSelectedMinuteIndex}
                                 formatValue={(v) => v.toString().padStart(2, '0')}
-                                primaryColor={colors.primary}
-                                textColor={colors.text}
+                                primaryColor={colors.text}
+                                label="Minutos"
                                 textSecondaryColor={colors.textSecondary}
                             />
                             <View style={pickerStyles.ampmContainer}>
                                 <TouchableOpacity
-                                    style={[pickerStyles.ampmButton, isAM && { backgroundColor: colors.primary + '22' }]}
-                                    onPress={() => setIsAM(true)}
+                                    style={[pickerStyles.ampmButton, isAM && { backgroundColor: colors.primary }]}
+                                    accessibilityRole="button" accessibilityState={{ selected: isAM }} onPress={() => setIsAM(true)}
                                 >
-                                    <Text style={[pickerStyles.ampmText, { color: isAM ? colors.primary : colors.textSecondary }, isAM && pickerStyles.ampmTextActive]}>a.m.</Text>
+                                    <Text style={[pickerStyles.ampmText, { color: isAM ? chrome.onPrimary : colors.textSecondary }, isAM && pickerStyles.ampmTextActive]}>a.m.</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity
-                                    style={[pickerStyles.ampmButton, !isAM && { backgroundColor: colors.primary + '22' }]}
-                                    onPress={() => setIsAM(false)}
+                                    style={[pickerStyles.ampmButton, !isAM && { backgroundColor: colors.primary }]}
+                                    accessibilityRole="button" accessibilityState={{ selected: !isAM }} onPress={() => setIsAM(false)}
                                 >
-                                    <Text style={[pickerStyles.ampmText, { color: !isAM ? colors.primary : colors.textSecondary }, !isAM && pickerStyles.ampmTextActive]}>p.m.</Text>
+                                    <Text style={[pickerStyles.ampmText, { color: !isAM ? chrome.onPrimary : colors.textSecondary }, !isAM && pickerStyles.ampmTextActive]}>p.m.</Text>
                                 </TouchableOpacity>
                             </View>
                         </View>
                     </View>
 
                     {/* Settings Card */}
-                    <View style={[styles.settingsCard, { backgroundColor: colors.surface }]}>
+                    <View style={[styles.settingsCard, { backgroundColor: colors.surface, borderColor: chrome.border }]}>
                         {/* Days selector */}
                         <View style={styles.settingSection}>
                             <View style={styles.settingRowSpaced}>
@@ -727,10 +724,11 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                                     <TouchableOpacity
                                         key={index}
                                         style={[styles.dayChip, selectedDays[index] ? { backgroundColor: colors.primary } : { backgroundColor: 'transparent' }]}
+                                        accessibilityRole="button" accessibilityLabel={DAY_FULL_LABELS[index]} accessibilityState={{ selected: selectedDays[index] }}
                                         onPress={() => toggleDay(index)}
                                     >
                                         <Text style={[styles.dayChipText, {
-                                            color: selectedDays[index] ? colors.black : (index === 0 ? '#FF6B6B' : colors.textSecondary),
+                                            color: selectedDays[index] ? chrome.onPrimary : colors.textSecondary,
                                             fontWeight: selectedDays[index] ? '700' : '500',
                                         }]}>{label}</Text>
                                     </TouchableOpacity>
@@ -738,41 +736,41 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                             </View>
                         </View>
 
-                        <View style={[styles.divider, { backgroundColor: colors.black + '40' }]} />
+                        <View style={[styles.divider, { backgroundColor: chrome.border }]} />
 
                         {/* Name */}
                         <View style={styles.settingSection}>
                             <TextInput
-                                style={[styles.nameInput, { color: colors.text, borderBottomColor: colors.textSecondary + '40' }]}
-                                placeholder="Nombre de alarma"
+                                style={[styles.nameInput, { color: colors.text, borderBottomColor: chrome.border }]}
+                                accessibilityLabel="Nombre de la alarma" placeholder="Nombre de la alarma"
                                 placeholderTextColor={colors.textSecondary}
                                 value={alarmName}
                                 onChangeText={setAlarmName}
                             />
                         </View>
 
-                        <View style={[styles.divider, { backgroundColor: colors.black + '40' }]} />
+                        <View style={[styles.divider, { backgroundColor: chrome.border }]} />
 
                         {/* Music */}
                         <View style={styles.settingSection}>
                             <View style={styles.settingRowSpaced}>
                                 <View>
                                     <Text style={[styles.settingLabel, { color: colors.text }]}>Música de alarma</Text>
-                                    <Text style={[styles.settingSubLabel, { color: colors.primary }]}>{getModeLabel()}</Text>
+                                    <Text style={[styles.settingSubLabel, { color: colors.textSecondary }]}>{getModeLabel()}</Text>
                                 </View>
-                                <Switch value={soundEnabled} onValueChange={setSoundEnabled} thumbColor={soundEnabled ? colors.primary : '#888'} trackColor={{ false: '#555', true: colors.primary + '55' }} />
+                                <Switch accessibilityLabel="Música de alarma" value={soundEnabled} onValueChange={setSoundEnabled} thumbColor={soundEnabled ? colors.primary : colors.textSecondary} trackColor={{ false: chrome.border, true: chrome.primarySoft }} />
                             </View>
 
                             {soundEnabled && (
                                 <View style={styles.musicOptions}>
                                     <TouchableOpacity
                                         style={[styles.musicOptionRow, {
-                                            backgroundColor: selectedMode === 'all_random' ? colors.primary + '20' : 'transparent',
-                                            borderColor: selectedMode === 'all_random' ? colors.primary : colors.textSecondary + '30',
+                                            backgroundColor: selectedMode === 'all_random' ? chrome.primarySoft : 'transparent',
+                                            borderColor: selectedMode === 'all_random' ? colors.primary : chrome.border,
                                         }]}
                                         onPress={() => setSelectedMode('all_random')}
                                     >
-                                        <View style={[styles.musicOptionIcon, { backgroundColor: colors.primary + '22' }]}>
+                                        <View style={[styles.musicOptionIcon, { backgroundColor: chrome.primarySoft }]}>
                                             <Ionicons name="shuffle" size={20} color={colors.primary} />
                                         </View>
                                         <View style={styles.musicOptionInfo}>
@@ -790,12 +788,12 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
 
                                     <TouchableOpacity
                                         style={[styles.musicOptionRow, {
-                                            backgroundColor: selectedMode === 'playlist' ? colors.primary + '20' : 'transparent',
-                                            borderColor: selectedMode === 'playlist' ? colors.primary : colors.textSecondary + '30',
+                                            backgroundColor: selectedMode === 'playlist' ? chrome.primarySoft : 'transparent',
+                                            borderColor: selectedMode === 'playlist' ? colors.primary : chrome.border,
                                         }]}
                                         onPress={() => setSelectedMode('playlist')}
                                     >
-                                        <View style={[styles.musicOptionIcon, { backgroundColor: colors.primary + '22' }]}>
+                                        <View style={[styles.musicOptionIcon, { backgroundColor: chrome.primarySoft }]}>
                                             <Ionicons name="list" size={20} color={colors.primary} />
                                         </View>
                                         <View style={styles.musicOptionInfo}>
@@ -810,20 +808,20 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                                             {playlistOptions.map(pl => (
                                                 <TouchableOpacity
                                                     key={pl.id}
-                                                    style={[styles.playlistCard, { borderColor: selectedPlaylistId === pl.id ? colors.primary : 'transparent', backgroundColor: colors.black + '60' }]}
+                                                    style={[styles.playlistCard, { borderColor: selectedPlaylistId === pl.id ? colors.primary : 'transparent', backgroundColor: chrome.mutedSurface }]}
                                                     onPress={() => setSelectedPlaylistId(pl.id)}
                                                 >
                                                     {resolvePlaylistCoverUri(pl.id, customPlaylistImages[pl.id], pl.coverArt) ? (
                                                         <Image source={{ uri: resolvePlaylistCoverUri(pl.id, customPlaylistImages[pl.id], pl.coverArt) || '' }} style={styles.playlistCardImage} />
                                                     ) : (
-                                                        <View style={[styles.playlistCardPlaceholder, { backgroundColor: colors.primary + '20' }]}>
+                                                        <View style={[styles.playlistCardPlaceholder, { backgroundColor: chrome.primarySoft }]}>
                                                             <Ionicons name="musical-notes" size={24} color={colors.primary} />
                                                         </View>
                                                     )}
                                                     <Text style={[styles.playlistCardName, { color: selectedPlaylistId === pl.id ? colors.primary : colors.text }]} numberOfLines={2}>{pl.name}</Text>
                                                     {selectedPlaylistId === pl.id && (
                                                         <View style={[styles.playlistCardCheck, { backgroundColor: colors.primary }]}>
-                                                            <Ionicons name="checkmark" size={12} color={colors.black} />
+                                                            <Ionicons name="checkmark" size={12} color={chrome.onPrimary} />
                                                         </View>
                                                     )}
                                                 </TouchableOpacity>
@@ -834,34 +832,34 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                             )}
                         </View>
 
-                        <View style={[styles.divider, { backgroundColor: colors.black + '40' }]} />
+                        <View style={[styles.divider, { backgroundColor: chrome.border }]} />
 
                         {/* Vibration */}
                         <View style={styles.settingSection}>
                             <View style={styles.settingRowSpaced}>
                                 <Text style={[styles.settingLabel, { color: colors.text }]}>Vibración</Text>
-                                <Switch value={vibrationEnabled} onValueChange={setVibrationEnabled} thumbColor={vibrationEnabled ? colors.primary : '#888'} trackColor={{ false: '#555', true: colors.primary + '55' }} />
+                                <Switch accessibilityLabel="Vibración" value={vibrationEnabled} onValueChange={setVibrationEnabled} thumbColor={vibrationEnabled ? colors.primary : colors.textSecondary} trackColor={{ false: chrome.border, true: chrome.primarySoft }} />
                             </View>
                         </View>
 
-                        <View style={[styles.divider, { backgroundColor: colors.black + '40' }]} />
+                        <View style={[styles.divider, { backgroundColor: chrome.border }]} />
 
                         {/* Snooze */}
                         <View style={styles.settingSection}>
                             <View style={styles.settingRowSpaced}>
                                 <View>
-                                    <Text style={[styles.settingLabel, { color: colors.text }]}>Aplazar</Text>
-                                    <Text style={[styles.settingSubLabel, { color: colors.primary }]}>{snoozeMinutes} minutos</Text>
+                                    <Text style={[styles.settingLabel, { color: colors.text }]}>Posponer</Text>
+                                    <Text style={[styles.settingSubLabel, { color: colors.textSecondary }]}>{snoozeMinutes} minutos</Text>
                                 </View>
-                                <Switch value={snoozeEnabled} onValueChange={setSnoozeEnabled} thumbColor={snoozeEnabled ? colors.primary : '#888'} trackColor={{ false: '#555', true: colors.primary + '55' }} />
+                                <Switch accessibilityLabel="Posponer" value={snoozeEnabled} onValueChange={setSnoozeEnabled} thumbColor={snoozeEnabled ? colors.primary : colors.textSecondary} trackColor={{ false: chrome.border, true: chrome.primarySoft }} />
                             </View>
                             {snoozeEnabled && (
                                 <View style={styles.snoozeAdjust}>
-                                    <TouchableOpacity style={[styles.snoozeBtn, { borderColor: colors.textSecondary + '40' }]} onPress={() => setSnoozeMinutes(Math.max(1, snoozeMinutes - 1))}>
+                                    <TouchableOpacity style={[styles.snoozeBtn, { borderColor: chrome.border }]} accessibilityRole="button" accessibilityLabel="Restar un minuto" onPress={() => setSnoozeMinutes(Math.max(1, snoozeMinutes - 1))}>
                                         <Ionicons name="remove" size={18} color={colors.textSecondary} />
                                     </TouchableOpacity>
                                     <Text style={[styles.snoozeValue, { color: colors.text }]}>{snoozeMinutes} min</Text>
-                                    <TouchableOpacity style={[styles.snoozeBtn, { borderColor: colors.textSecondary + '40' }]} onPress={() => setSnoozeMinutes(Math.min(30, snoozeMinutes + 1))}>
+                                    <TouchableOpacity style={[styles.snoozeBtn, { borderColor: chrome.border }]} accessibilityRole="button" accessibilityLabel="Sumar un minuto" onPress={() => setSnoozeMinutes(Math.min(30, snoozeMinutes + 1))}>
                                         <Ionicons name="add" size={18} color={colors.textSecondary} />
                                     </TouchableOpacity>
                                 </View>
@@ -881,8 +879,8 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                                 }
                             }}
                         >
-                            <Ionicons name="trash-outline" size={18} color="#FF6B6B" />
-                            <Text style={styles.deleteButtonText}>Eliminar alarma</Text>
+                            <Ionicons name="trash-outline" size={18} color={chrome.danger} />
+                            <Text style={[styles.deleteButtonText, { color: chrome.danger }]}>Eliminar alarma</Text>
                         </TouchableOpacity>
                     )}
 
@@ -902,75 +900,47 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                 else onClose();
             }}
         >
-            {screen === 'list' ? renderListScreen() : renderEditScreen()}
+            {visible && <AlarmSurface theme={currentTheme}>{screen === 'list' ? renderListScreen() : renderEditScreen()}</AlarmSurface>}
         </Modal>
     );
 };
 
 // ======================== STYLES ========================
 const styles = StyleSheet.create({
-    fullScreenContainer: { flex: 1 },
-
-    // List screen
-    listHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        paddingTop: 56,
-        paddingBottom: 16,
-    },
-    listTitle: { fontSize: 24, fontWeight: 'bold' },
-    listHeaderBtn: { padding: 8 },
+    listHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 12 },
+    listTitle: { flex: 1, fontSize: 26, fontWeight: '700', letterSpacing: -0.7 },
+    editTitle: { flex: 1, fontSize: 20, fontWeight: '600' },
+    iconButton: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+    action: { minHeight: 48, paddingHorizontal: 18, borderRadius: 16, gap: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+    actionText: { fontSize: 16, fontWeight: '700' },
     alarmListScroll: { flex: 1 },
-    alarmListContent: { paddingHorizontal: 16, paddingBottom: 100, gap: 10 },
-
-    emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 32 },
-    emptyTitle: { fontSize: 20, fontWeight: 'bold', marginTop: 16 },
-    emptySubtitle: { fontSize: 14, marginTop: 8, textAlign: 'center' },
-
-    // Alarm list item
-    alarmItem: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingVertical: 18,
-        paddingHorizontal: 20,
-        borderRadius: 16,
-    },
-    alarmItemLeft: { flex: 1, marginRight: 16 },
-    alarmTimeRow: { flexDirection: 'row', alignItems: 'baseline' },
-    alarmTime: { fontSize: 42, fontWeight: '200', letterSpacing: 1 },
-    alarmAmPm: { fontSize: 16, fontWeight: '400', marginLeft: 6 },
-    alarmMetaRow: { flexDirection: 'row', alignItems: 'center', marginTop: 2, gap: 10 },
-    alarmName: { fontSize: 13, fontWeight: '400' },
-    alarmDays: { fontSize: 13, fontWeight: '400' },
-    daysDotsRow: { flexDirection: 'row', gap: 4 },
-    dayDot: { width: 5, height: 5, borderRadius: 2.5 },
-
-    // Edit screen - top bar
-    topBar: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        paddingTop: 52,
-        paddingBottom: 12,
-    },
-    topBarText: { fontSize: 17, fontWeight: '600' },
+    alarmListContent: { alignSelf: 'center', width: '100%', maxWidth: 620, padding: 16, gap: 12 },
+    emptyContainer: { flex: 1, justifyContent: 'flex-end', alignItems: 'center', padding: 20 },
+    emptyPanel: { width: '100%', maxWidth: 440, alignItems: 'center', borderRadius: 24, borderWidth: 1, padding: 24, gap: 14 },
+    emptyTitle: { fontSize: 24, fontWeight: '600' },
+    alarmItem: { flexDirection: 'row', alignItems: 'center', padding: 20, borderRadius: 20, borderWidth: 1 },
+    alarmItemLeft: { flex: 1, marginRight: 12, gap: 4 },
+    nextRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    nextLabel: { fontSize: 14, fontWeight: '600' },
+    alarmTimeRow: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap' },
+    alarmTime: { fontSize: 44, fontWeight: '400', letterSpacing: -1.5, fontVariant: ['tabular-nums'] },
+    alarmAmPm: { fontSize: 16, marginLeft: 6 },
+    alarmMetaRow: { flexDirection: 'row', alignItems: 'center' },
+    alarmName: { fontSize: 15, fontWeight: '600', flexShrink: 1 },
+    alarmDays: { fontSize: 14 },
     keyboardAvoider: { flex: 1 },
     scrollContainer: { flex: 1 },
-    scrollContentContainer: { paddingHorizontal: 16 },
+    scrollContentContainer: { alignSelf: 'center', width: '100%', maxWidth: 620, padding: 16, gap: 12 },
 
     // Settings Card
-    settingsCard: { borderRadius: 20, overflow: 'hidden' },
+    settingsCard: { borderRadius: 20, borderWidth: 1, overflow: 'hidden' },
     settingSection: { paddingHorizontal: 20, paddingVertical: 16 },
     settingRowSpaced: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     divider: { height: StyleSheet.hairlineWidth, marginHorizontal: 20 },
 
     daysText: { fontSize: 14, marginBottom: 12 },
-    daysRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-    dayChip: { width: 40, height: 40, borderRadius: 20, justifyContent: 'center', alignItems: 'center' },
+    daysRow: { flexDirection: 'row', gap: 4, justifyContent: 'space-between', alignItems: 'center' },
+    dayChip: { flex: 1, maxWidth: 46, minHeight: 44, borderRadius: 20, justifyContent: 'center', alignItems: 'center' },
     dayChipText: { fontSize: 14 },
 
     nameInput: { fontSize: 16, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
@@ -998,18 +968,18 @@ const styles = StyleSheet.create({
     snoozeValue: { fontSize: 16, fontWeight: '600', minWidth: 60, textAlign: 'center' },
 
     deleteButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 16, paddingVertical: 14, gap: 8 },
-    deleteButtonText: { color: '#FF6B6B', fontSize: 16, fontWeight: '500' },
+    deleteButtonText: { fontSize: 16, fontWeight: '500' },
 });
 
 const pickerStyles = StyleSheet.create({
-    timePickerArea: { alignItems: 'center', paddingVertical: 10, marginBottom: 10 },
+    timePickerArea: { borderRadius: 20, borderWidth: 1, padding: 16 },
     timePickerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-    wheelContainer: { width: 90, overflow: 'hidden' },
+    wheelContainer: { flexShrink: 1, width: 82, overflow: 'hidden' },
     wheelItem: { justifyContent: 'center', alignItems: 'center' },
     wheelItemText: { fontVariant: ['tabular-nums'] },
     colonText: { fontSize: 48, fontWeight: '200', marginHorizontal: 4, paddingBottom: 4 },
     ampmContainer: { marginLeft: 16, justifyContent: 'center', gap: 8 },
-    ampmButton: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 },
+    ampmButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
     ampmText: { fontSize: 18, fontWeight: '400' },
     ampmTextActive: { fontWeight: '600' },
 });

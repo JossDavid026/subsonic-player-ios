@@ -2,12 +2,14 @@ import { ThemeIcon } from '../components/ThemeIcon';
 import React, { useEffect, useCallback, useState, useMemo } from 'react';
 import {
   View,
+  AppState,
   Text,
   ScrollView,
   StyleSheet,
   RefreshControl,
   TouchableOpacity,
   InteractionManager,
+  ActivityIndicator,
 } from 'react-native';
 
 import { useIsTablet } from '../hooks/useIsTablet';
@@ -19,6 +21,9 @@ import { CacheManager } from '../services/CacheManager';
 import { HeaderIconButton, ScreenHeader } from '../components/ScreenHeader';
 import { getThemeChrome } from '../theme/chrome';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ContinueListeningCard } from '../components/ContinueListeningCard';
+import { InlineNotice } from '../components/InlineNotice';
+import { AnnualRecapCard } from '../components/AnnualRecapCard';
 
 /** Baraja y toma hasta `n` ítems (sin repetir). */
 function pickRandomSubset<T>(arr: T[], n: number): T[] {
@@ -70,15 +75,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     frequentAlbums,
     setFrequentAlbums,
   } = useLibraryStore();
-  const { playSong } = usePlayerStore();
+  const playSong = usePlayerStore(state => state.playSong);
   const lastPlaybackSession = usePlayerStore(state => state.lastPlaybackSession);
   const currentPlayerSong = usePlayerStore(state => state.player.currentSong);
-  const isPlayerPlaying = usePlayerStore(state => state.player.isPlaying);
-  const togglePlay = usePlayerStore(state => state.togglePlay);
 
   const { isConfigured, appMode, setAppMode, localLibraryPath } = useConfigStore();
   const startupHealth = useStartupStore(state => state.health);
   const [refreshing, setRefreshing] = React.useState(false);
+  const [quickPlayBusy, setQuickPlayBusy] = useState(false);
+  const [homeError, setHomeError] = useState<string | null>(null);
   const [artistSpotlightAlbums, setArtistSpotlightAlbums] = useState<Album[]>([]);
   const { currentTheme } = useThemeStore();
   const chrome = getThemeChrome(currentTheme);
@@ -99,10 +104,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   } = useDownloadStore();
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      setCurrentHour(new Date().getHours());
-    }, 60000); // Update every minute
-    return () => clearInterval(interval);
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const update = () => setCurrentHour(new Date().getHours());
+    const change = (state: string) => {
+      if (timer !== null) clearInterval(timer);
+      timer = null;
+      if (state === 'active') {
+        update();
+        timer = setInterval(update, 60000);
+      }
+    };
+    change(AppState.currentState);
+    const listener = AppState.addEventListener('change', change);
+    return () => { if (timer !== null) clearInterval(timer); listener.remove(); };
   }, []);
 
   const greeting = useMemo(() => {
@@ -121,8 +135,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const albumCardSize = getSize(150, 200);
   const artistCardSize = getSize(130, 160);
   const continueSong = currentPlayerSong || lastPlaybackSession?.currentSong || null;
-  const continuePosition = lastPlaybackSession?.position || 0;
-  const continueDuration = lastPlaybackSession?.duration || ((lastPlaybackSession?.currentSong?.duration || 0) * 1000);
 
   // Derived offline data
   const offlineSongs = useMemo(() => {
@@ -257,8 +269,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const onRefresh = useCallback(async () => {
     if (isOffline) return;
     setRefreshing(true);
-    await Promise.all([loadData(true), ...(appMode === 'cloud' ? [checkDeemixStatus()] : [])]);
-    setRefreshing(false);
+    setHomeError(null);
+    try {
+      await Promise.all([loadData(true), ...(appMode === 'cloud' ? [checkDeemixStatus()] : [])]);
+    } catch {
+      setHomeError('No se pudo actualizar la biblioteca. Desliza hacia abajo para reintentar.');
+    } finally {
+      setRefreshing(false);
+    }
   }, [isOffline, appMode, loadData, checkDeemixStatus]);
 
   const handleAlbumPress = (album: Album) => {
@@ -274,16 +292,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   };
 
   const handleQuickPlay = async () => {
-    const shouldPreferLocal = appMode === 'local' || isOffline || isCellular || isPoorConnection;
-    if (shouldPreferLocal && offlineSongs.length > 0) {
-      const shuffled = [...offlineSongs].sort(() => Math.random() - 0.5);
-      playSong(shuffled[0], shuffled);
-      return;
-    }
-    if (appMode === 'local' || isOffline) return;
-    const songs = await subsonicApi.getRandomSongs(20);
-    if (songs.length > 0) {
-      playSong(songs[0], songs);
+    if (quickPlayBusy) return;
+    setQuickPlayBusy(true);
+    setHomeError(null);
+    try {
+      const preferLocal = appMode === 'local' || isOffline || isCellular || isPoorConnection;
+      const songs = preferLocal && offlineSongs.length
+        ? pickRandomSubset(offlineSongs, offlineSongs.length)
+        : appMode === 'local' || isOffline ? [] : await subsonicApi.getRandomSongs(20);
+      if (!songs.length) {
+        setHomeError('No hay canciones disponibles. Añade música a tu biblioteca para empezar.');
+        return;
+      }
+      await playSong(songs[0], songs);
+      const playbackError = usePlayerStore.getState().player.lastError;
+      if (playbackError) setHomeError(playbackError);
+    } catch {
+      setHomeError('No se pudo iniciar la reproducción. Comprueba tu conexión e inténtalo de nuevo.');
+    } finally {
+      setQuickPlayBusy(false);
     }
   };
 
@@ -333,11 +360,39 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     );
   };
 
-  const formatProgressTime = (ms: number) => {
-    const totalSeconds = Math.floor(ms / 1000);
-    const mins = Math.floor(totalSeconds / 60);
-    const secs = totalSeconds % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
+  const renderHeroContent = (variant: 'online' | 'local') => {
+    if (continueSong) return <ContinueListeningCard song={continueSong} />;
+
+    const showLibrary = variant === 'online' || appMode === 'local';
+    return (
+      <>
+        <Text style={[styles.heroTitle, { color: currentTheme.colors.text }]}>{heroTitle}</Text>
+        <Text style={[styles.heroDescription, { color: currentTheme.colors.textSecondary }]}>{heroDescription}</Text>
+        <View style={styles.heroActions}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Reproducir una selección aleatoria"
+            accessibilityState={{ disabled: !canQuickPlay || quickPlayBusy, busy: quickPlayBusy }}
+            disabled={!canQuickPlay || quickPlayBusy}
+            style={[styles.heroPrimaryButton, { backgroundColor: currentTheme.colors.primary, opacity: canQuickPlay ? 1 : 0.45 }]}
+            onPress={handleQuickPlay}
+          >
+            {quickPlayBusy ? <ActivityIndicator size="small" color={chrome.onPrimary} /> : <ThemeIcon name="play" size={16} color={chrome.onPrimary} />}
+            <Text style={[styles.heroPrimaryButtonText, { color: chrome.onPrimary }]}>Reproducir algo</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            accessibilityRole="button"
+            style={[styles.heroSecondaryButton, { borderColor: chrome.border, backgroundColor: currentTheme.colors.background }]}
+            onPress={() => navigation?.navigate(showLibrary ? 'Library' : 'Downloads')}
+          >
+            <ThemeIcon name={showLibrary ? 'library-outline' : 'download-outline'} size={16} color={currentTheme.colors.text} />
+            <Text style={[styles.heroSecondaryButtonText, { color: currentTheme.colors.text }]}>
+              {showLibrary ? 'Ver biblioteca' : 'Ver descargas'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </>
+    );
   };
 
   if (!isConfigured) {
@@ -414,61 +469,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         />
 
         <View style={[styles.heroCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}>
-          <View style={styles.heroTopRow}>
+          {!continueSong && <View style={styles.heroTopRow}>
             <View style={[styles.heroBadge, { backgroundColor: currentTheme.colors.background }]}>
               <ThemeIcon name={isOffline ? 'cloud-offline-outline' : appMode === 'local' ? 'folder-outline' : 'sparkles-outline'} size={14} color={currentTheme.colors.primary} />
               <Text style={[styles.heroBadgeText, { color: currentTheme.colors.textSecondary }]}>
                 {isOffline ? 'Sin conexión' : appMode === 'local' ? 'Colección local' : 'Escucha offline'}
               </Text>
             </View>
-          </View>
-          <Text style={[styles.heroTitle, { color: currentTheme.colors.text }]}>{heroTitle}</Text>
-          <Text style={[styles.heroDescription, { color: currentTheme.colors.textSecondary }]}>{heroDescription}</Text>
-          <View style={styles.heroActions}>
-            <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: !canQuickPlay }} disabled={!canQuickPlay} style={[styles.heroPrimaryButton, { backgroundColor: currentTheme.colors.primary, opacity: canQuickPlay ? 1 : 0.45 }]} onPress={handleQuickPlay}>
-              <ThemeIcon name="play" size={16} color={chrome.onPrimary} />
-              <Text style={[styles.heroPrimaryButtonText, { color: chrome.onPrimary }]}>Reproducir algo</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              accessibilityRole="button"
-              style={[styles.heroSecondaryButton, { borderColor: chrome.border, backgroundColor: currentTheme.colors.background }]}
-              onPress={() => navigation?.navigate(appMode === 'local' ? 'Library' : 'Downloads')}
-            >
-              <ThemeIcon name={appMode === 'local' ? 'library-outline' : 'download-outline'} size={16} color={currentTheme.colors.text} />
-              <Text style={[styles.heroSecondaryButtonText, { color: currentTheme.colors.text }]}>
-                {appMode === 'local' ? 'Ver biblioteca' : 'Ver descargas'}
-              </Text>
-            </TouchableOpacity>
-          </View>
+          </View>}
+          {renderHeroContent('local')}
+          {homeError && <InlineNotice tone="error">{homeError}</InlineNotice>}
         </View>
 
-        {continueSong && lastPlaybackSession ? (
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={`${isPlayerPlaying ? 'Pausar' : 'Continuar'} ${continueSong.title}`}
-            style={[styles.continueCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
-            onPress={() => togglePlay()}
-            activeOpacity={0.8}
-          >
-            <AlbumArt
-              localUri={continueSong.id.startsWith('local-') ? continueSong.path : undefined}
-              coverArtId={continueSong.id.startsWith('local-') ? undefined : continueSong.coverArt}
-              size={72}
-              borderRadius={18}
-              iconSize={26}
-            />
-            <View style={styles.continueCopy}>
-              <Text style={[styles.continueEyebrow, { color: currentTheme.colors.textSecondary }]}>Sigue escuchando</Text>
-              <Text style={[styles.continueTitle, { color: currentTheme.colors.text }]} numberOfLines={1}>{continueSong.title}</Text>
-              <Text style={[styles.continueMeta, { color: currentTheme.colors.textSecondary }]} numberOfLines={1}>
-                {continueSong.artist} · {formatProgressTime(continuePosition)} / {formatProgressTime(continueDuration)}
-              </Text>
-            </View>
-            <View style={[styles.continueButton, { backgroundColor: currentTheme.colors.primary }]}>
-              <ThemeIcon name={isPlayerPlaying ? 'pause' : 'play'} size={18} color={chrome.onPrimary} />
-            </View>
-          </TouchableOpacity>
-        ) : null}
+        <AnnualRecapCard onPress={year => navigation?.navigate('AnnualRecap', { year })} />
 
         {/* Offline Banner - Only show if actually offline, not just in local mode */}
         {isOffline && (
@@ -662,48 +675,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         />
 
       <View style={[styles.heroCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}>
-        <View style={styles.heroTopRow}>
+        {!continueSong && <View style={styles.heroTopRow}>
           <View style={[styles.heroBadge, { backgroundColor: currentTheme.colors.background }]}>
             <ThemeIcon name="cloud-done-outline" size={14} color={currentTheme.colors.primary} />
             <Text style={[styles.heroBadgeText, { color: currentTheme.colors.textSecondary }]}>
               Servidor activo
             </Text>
           </View>
-        </View>
-        <Text style={[styles.heroTitle, { color: currentTheme.colors.text }]}>{heroTitle}</Text>
-        <Text style={[styles.heroDescription, { color: currentTheme.colors.textSecondary }]}>{heroDescription}</Text>
-        <View style={styles.heroStatsRow}>
-          <View style={[styles.heroStatChip, { backgroundColor: currentTheme.colors.background }]}>
-            <Text style={[styles.heroStatValue, { color: currentTheme.colors.text }]}>{playlists.length}</Text>
-            <Text style={[styles.heroStatLabel, { color: currentTheme.colors.textSecondary }]}>playlists</Text>
-          </View>
-          <View style={[styles.heroStatChip, { backgroundColor: currentTheme.colors.background }]}>
-            <Text style={[styles.heroStatValue, { color: currentTheme.colors.text }]}>{topSongsForHome.length}</Text>
-            <Text style={[styles.heroStatLabel, { color: currentTheme.colors.textSecondary }]}>tu historial</Text>
-          </View>
-          <View style={[styles.heroStatChip, { backgroundColor: currentTheme.colors.background }]}>
-            <Text style={[styles.heroStatValue, { color: currentTheme.colors.text }]}>{frequentAlbums.length}</Text>
-            <Text style={[styles.heroStatLabel, { color: currentTheme.colors.textSecondary }]}>
-              destacados
-            </Text>
-          </View>
-        </View>
-        <View style={styles.heroActions}>
-          <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: !canQuickPlay }} disabled={!canQuickPlay} style={[styles.heroPrimaryButton, { backgroundColor: currentTheme.colors.primary, opacity: canQuickPlay ? 1 : 0.45 }]} onPress={handleQuickPlay}>
-            <ThemeIcon name="play" size={16} color={chrome.onPrimary} />
-            <Text style={[styles.heroPrimaryButtonText, { color: chrome.onPrimary }]}>
-              Reproducir
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            accessibilityRole="button"
-              style={[styles.heroSecondaryButton, { borderColor: chrome.border, backgroundColor: currentTheme.colors.background }]}
-            onPress={() => navigation?.navigate('Library')}
-          >
-            <ThemeIcon name="library-outline" size={16} color={currentTheme.colors.text} />
-            <Text style={[styles.heroSecondaryButtonText, { color: currentTheme.colors.text }]}>Ir a biblioteca</Text>
-          </TouchableOpacity>
-        </View>
+        </View>}
+        {renderHeroContent('online')}
+        {homeError && <InlineNotice tone="error">{homeError}</InlineNotice>}
       </View>
 
       {(networkQuality !== 'good' || isCellular) && (
@@ -715,33 +696,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         </View>
       )}
 
-      {continueSong && lastPlaybackSession ? (
-        <TouchableOpacity
-          accessibilityRole="button"
-            accessibilityLabel={`${isPlayerPlaying ? 'Pausar' : 'Continuar'} ${continueSong.title}`}
-            style={[styles.continueCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
-          onPress={() => togglePlay()}
-          activeOpacity={0.8}
-        >
-          <AlbumArt
-            localUri={continueSong.id.startsWith('local-') ? continueSong.path : undefined}
-            coverArtId={continueSong.id.startsWith('local-') ? undefined : continueSong.coverArt}
-            size={72}
-            borderRadius={18}
-            iconSize={26}
-          />
-          <View style={styles.continueCopy}>
-            <Text style={[styles.continueEyebrow, { color: currentTheme.colors.textSecondary }]}>Sigue escuchando</Text>
-            <Text style={[styles.continueTitle, { color: currentTheme.colors.text }]} numberOfLines={1}>{continueSong.title}</Text>
-            <Text style={[styles.continueMeta, { color: currentTheme.colors.textSecondary }]} numberOfLines={1}>
-              {continueSong.artist} · {formatProgressTime(continuePosition)} / {formatProgressTime(continueDuration)}
-            </Text>
-          </View>
-          <View style={[styles.continueButton, { backgroundColor: currentTheme.colors.primary }]}>
-            <ThemeIcon name={isPlayerPlaying ? 'pause' : 'play'} size={18} color={chrome.onPrimary} />
-          </View>
-        </TouchableOpacity>
-      ) : null}
+      <AnnualRecapCard onPress={year => navigation?.navigate('AnnualRecap', { year })} />
 
       {/* Quick Actions */}
       <View style={styles.quickActionsContainer}>
@@ -767,32 +722,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           </TouchableOpacity>
 
           <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Abrir descargas"
             style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
-            onPress={() => navigation?.navigate('Library')}
+            onPress={() => navigation?.navigate('Downloads')}
           >
-            <View
-              style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}
-            >
-              <ThemeIcon name="library" size={24} color={currentTheme.colors.text} />
+            <View style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}>
+              <ThemeIcon name="download-outline" size={24} color={currentTheme.colors.text} />
             </View>
             <View style={styles.quickActionCopy}>
-              <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Mi biblioteca</Text>
-              <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>Álbumes y playlists</Text>
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
-            onPress={() => navigation?.navigate('Search')}
-          >
-            <View
-              style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}
-            >
-              <ThemeIcon name="search" size={24} color={currentTheme.colors.text} />
-            </View>
-            <View style={styles.quickActionCopy}>
-              <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Buscar</Text>
-              <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>Encuentra algo nuevo</Text>
+              <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Descargas</Text>
+              <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>Música disponible offline</Text>
             </View>
           </TouchableOpacity>
 
@@ -973,7 +913,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
       {/* Most Played Albums (servidor en cloud) */}
       {
-        frequentAlbums.length > 0 && (
+        topSongsForHome.length === 0 && frequentAlbums.length > 0 && (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
               <View style={styles.sectionHeadingCopy}>
@@ -1077,25 +1017,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 21,
   },
-  heroStatsRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 18,
-  },
-  heroStatChip: {
-    flex: 1,
-    borderRadius: 18,
-    paddingVertical: 12,
-    paddingHorizontal: 10,
-  },
-  heroStatValue: {
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  heroStatLabel: {
-    fontSize: 12,
-    marginTop: 2,
-  },
   heroActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -1130,42 +1051,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  continueCard: {
-    marginHorizontal: 20,
-    marginBottom: 24,
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  continueCopy: {
-    flex: 1,
-    marginLeft: 12,
-    marginRight: 12,
-  },
-  continueEyebrow: {
-    fontSize: 11,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.7,
-    marginBottom: 4,
-  },
-  continueTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  continueMeta: {
-    fontSize: 12,
-    marginTop: 4,
-  },
-  continueButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   networkHintCard: {
     marginHorizontal: 20,
     marginTop: -8,

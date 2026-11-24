@@ -29,6 +29,7 @@ import {
 import { MiniPlayer, FullPlayer, SongOptionsModal, PlaylistSelectModal, AnimatedBackground, AlarmRingingScreen, LocalMetadataEditModal, ThemedDialogs } from '../components';
 import { usePlayerStore, useThemeStore, useModalStore, useAuthStore, useStartupStore, useConfigStore, useLibraryStore } from '../store';
 import { getThemeChrome } from '../theme/chrome';
+import { AnnualRecapScreen } from '../screens/AnnualRecapScreen';
 
 // Type definitions
 export type RootStackParamList = {
@@ -44,6 +45,7 @@ export type RootStackParamList = {
   Jam: { code?: string } | undefined;
   Downloads: undefined;
   Deemix: undefined;
+  AnnualRecap: { year?: number } | undefined;
 };
 
 export type MainTabParamList = {
@@ -194,7 +196,7 @@ export const MobileNavigator: React.FC = () => {
   const { isReady: isAuthReady, user, skippedLocalOnly } = useAuthStore();
   const startupReady = useStartupStore(state => state.isReady);
   const appMode = useConfigStore(state => state.appMode);
-  const player = usePlayerStore(state => state.player);
+  const hasCurrentSong = usePlayerStore(state => Boolean(state.player.currentSong));
   const { currentTheme } = useThemeStore();
   const shouldUseAnimatedBackground = Boolean(currentTheme.flags?.animatedBackground);
 
@@ -221,6 +223,7 @@ export const MobileNavigator: React.FC = () => {
           <Stack.Screen name="Auth" component={AuthScreen} />
         ) : null}
         <Stack.Screen name="MainTabs" component={MainTabNavigator} />
+        <Stack.Screen name="AnnualRecap" component={AnnualRecapScreen} options={{ animation: 'slide_from_right' }} />
         <Stack.Screen
           name="AlbumDetail"
           component={AlbumDetailScreen}
@@ -289,7 +292,7 @@ export const MobileNavigator: React.FC = () => {
       </Stack.Navigator>
 
       {/* Mini Player */}
-      {player.currentSong && (
+      {hasCurrentSong && (
         <MiniPlayer onPress={() => setPlayerVisible(true)} />
       )}
 

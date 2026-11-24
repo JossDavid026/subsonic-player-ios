@@ -1,3 +1,4 @@
+import { SongQualityBadge } from './SongQualityBadge';
 import { getThemeBackgroundImageSource } from '../utils/themeBackgroundSource';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import {
@@ -11,6 +12,8 @@ import {
   Image,
   Modal,
   Pressable,
+  ScrollView,
+  AccessibilityInfo,
 } from 'react-native';
 import { GestureHandlerRootView, Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
@@ -19,7 +22,7 @@ import DraggableFlatList, {
   ScaleDecorator,
   RenderItemParams,
 } from 'react-native-draggable-flatlist';
-import { Ionicons, MaterialIcons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import { CustomSlider } from './CustomSlider';
 import { usePlayerStore, useThemeStore } from '../store';
 import { useSleepTimerStore } from '../store/sleepTimerStore';
@@ -30,17 +33,27 @@ import { AnimatedBackground } from './AnimatedBackground';
 import { SleepTimerModal } from './SleepTimerModal';
 import { LyricsModal } from './LyricsModal';
 import { EqualizerModal } from './EqualizerModal';
+import { AutoMixPanel } from '../features/automix/AutoMixPanel';
+import { SoundEnhancementPanel } from '../features/automix/SoundEnhancementPanel';
+import { soundEnhancement } from '../features/automix/soundNative';
+import { autoMix } from '../features/automix/native';
+import { useRadio } from '../features/radio/runtime';
+import { radioSongKey } from '../features/radio/identity';
 import { useAudioFxStore } from '../store/audioFxStore';
 import { useIsTablet } from '../hooks/useIsTablet';
 import { useLandscape } from '../hooks/useLandscape';
 import { subsonicApi } from '../api/subsonic';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Song } from '../types';
-import { getOnPrimaryColor } from '../theme/chrome';
+import { getOnPrimaryColor, getThemeChrome } from '../theme/chrome';
+import { PlaybackOutputButton } from './PlaybackOutputButton';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 
 interface FullPlayerProps {
   onClose?: () => void;
 }
+
+const RadioScreen = React.lazy(() => import('../features/radio/RadioScreen').then(module => ({ default: module.RadioScreen })));
 
 const formatTime = (milliseconds: number): string => {
   const totalSeconds = Math.floor(milliseconds / 1000);
@@ -53,38 +66,6 @@ const formatTime = (milliseconds: number): string => {
 const SEEK_BACK_MS = 10_000;
 const SEEK_FORWARD_MS = 30_000;
 
-// ─── Compact quick-seek controls (live inside the progress time row) ─────────
-
-interface SkipControlsProps {
-  color: string;
-  onSeekBy: (deltaMs: number) => void;
-  style?: any;
-}
-
-const SkipControls: React.FC<SkipControlsProps> = ({ color, onSeekBy, style }) => (
-  <View style={[skipStyles.row, style]}>
-    <TouchableOpacity
-      onPress={() => onSeekBy(-SEEK_BACK_MS)}
-      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-      style={skipStyles.btn}
-    >
-      <MaterialIcons name="replay-10" size={26} color={color} />
-    </TouchableOpacity>
-    <TouchableOpacity
-      onPress={() => onSeekBy(SEEK_FORWARD_MS)}
-      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-      style={skipStyles.btn}
-    >
-      <MaterialIcons name="forward-30" size={26} color={color} />
-    </TouchableOpacity>
-  </View>
-);
-
-const skipStyles = StyleSheet.create({
-  row: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 18 },
-  btn: { paddingHorizontal: 5, paddingVertical: 1 },
-});
-
 // ─── Immersive Fullscreen View ───────────────────────────────────────────────
 
 interface ImmersiveViewProps {
@@ -95,6 +76,8 @@ interface ImmersiveViewProps {
   onPrevious: () => void;
   onClose?: () => void;
   onToggleStar: () => void;
+  isStarred: boolean;
+  starLabel: string;
   onToggleShuffle: () => void;
   onSetRepeatMode: () => void;
   shuffleMode: boolean;
@@ -102,7 +85,6 @@ interface ImmersiveViewProps {
   position: number;
   duration: number;
   onSeek: (value: number) => void;
-  onSeekBy: (deltaMs: number) => void;
   screenWidth: number;
   screenHeight: number;
   currentTheme: any;
@@ -116,6 +98,8 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
   onPrevious,
   onClose,
   onToggleStar,
+  isStarred,
+  starLabel,
   onToggleShuffle,
   onSetRepeatMode,
   shuffleMode,
@@ -123,12 +107,12 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
   position,
   duration,
   onSeek,
-  onSeekBy,
   screenWidth,
   screenHeight,
   currentTheme,
 }) => {
   const [showControls, setShowControls] = useState(false);
+  const [screenReaderEnabled, setScreenReaderEnabled] = useState(false);
   const fadeAnim = useRef(new RNAnimated.Value(0)).current;
   const heartScaleAnim = useRef(new RNAnimated.Value(0)).current;
   const heartOpacityAnim = useRef(new RNAnimated.Value(0)).current;
@@ -138,46 +122,54 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
 
   const isLandscapeMode = screenWidth > screenHeight;
   const artSize = isLandscapeMode ? screenHeight - 10 : Math.min(screenWidth, screenHeight) * 0.55;
-  const isStarred = !!currentSong.starred;
   const primaryColor = currentTheme.colors.primary;
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const safeBottom = Math.max(insets.bottom, 16);
 
+  useEffect(() => {
+    let active = true;
+    const update = (enabled: boolean) => { if (active) setScreenReaderEnabled(enabled); };
+    const subscription = AccessibilityInfo.addEventListener('screenReaderChanged', update);
+    void AccessibilityInfo.isScreenReaderEnabled().then(update).catch(() => undefined);
+    return () => { active = false; subscription.remove(); };
+  }, []);
+
   const scheduleHide = useCallback(() => {
-    if (isLandscapeMode) return; // In landscape split view, controls don't hide
+    if (isLandscapeMode || screenReaderEnabled) return;
     if (hideTimer.current) clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(() => {
       RNAnimated.timing(fadeAnim, {
         toValue: 0,
-        duration: 400,
+        duration: reducedMotion ? 0 : 400,
         useNativeDriver: true,
       }).start(() => setShowControls(false));
     }, 4000);
-  }, [fadeAnim, isLandscapeMode]);
+  }, [fadeAnim, isLandscapeMode, reducedMotion, screenReaderEnabled]);
 
   const toggleControls = useCallback(() => {
-    if (isLandscapeMode) return; // Tap to toggle disabled in landscape
+    if (isLandscapeMode || screenReaderEnabled) return;
     if (hideTimer.current) clearTimeout(hideTimer.current);
 
     if (showControls) {
       RNAnimated.timing(fadeAnim, {
         toValue: 0,
-        duration: 250,
+        duration: reducedMotion ? 0 : 250,
         useNativeDriver: true,
       }).start(() => setShowControls(false));
     } else {
       setShowControls(true);
       RNAnimated.timing(fadeAnim, {
         toValue: 1,
-        duration: 250,
+        duration: reducedMotion ? 0 : 250,
         useNativeDriver: true,
       }).start();
       scheduleHide();
     }
-  }, [showControls, fadeAnim, scheduleHide, isLandscapeMode]);
+  }, [showControls, fadeAnim, scheduleHide, isLandscapeMode, reducedMotion, screenReaderEnabled]);
 
   const handleToggleStar = useCallback(() => {
-    if (!isLandscapeMode) {
+    if (!isLandscapeMode && !reducedMotion) {
       // Giant heart animation only in portrait
       heartScaleAnim.setValue(0);
       heartOpacityAnim.setValue(1);
@@ -197,7 +189,7 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
       scheduleHide();
     }
     onToggleStar();
-  }, [onToggleStar, heartScaleAnim, heartOpacityAnim, scheduleHide, isLandscapeMode]);
+  }, [onToggleStar, heartScaleAnim, heartOpacityAnim, scheduleHide, isLandscapeMode, reducedMotion]);
 
   const handleSeekStart = useCallback((value: number) => {
     setIsSeeking(true);
@@ -216,14 +208,14 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (isLandscapeMode) {
+    if (isLandscapeMode || screenReaderEnabled) {
       setShowControls(true);
       fadeAnim.setValue(1);
     }
     return () => {
       if (hideTimer.current) clearTimeout(hideTimer.current);
     };
-  }, [isLandscapeMode, fadeAnim]);
+  }, [isLandscapeMode, fadeAnim, screenReaderEnabled]);
 
   const displayPosition = isSeeking ? seekPos : position;
   const displayDuration = duration || currentSong.duration * 1000;
@@ -252,7 +244,7 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
     <>
       {/* Song info */}
       <View style={isLandscapeMode ? { alignItems: 'center', marginBottom: 24 } : immersiveStyles.songInfoOverlay}>
-        <Text style={immersiveStyles.songTitleOverlay} numberOfLines={1}>{currentSong.title}</Text>
+        <Text style={immersiveStyles.songTitleOverlay} numberOfLines={2}>{currentSong.title}</Text>
         <Text style={immersiveStyles.songArtistOverlay} numberOfLines={1}>{currentSong.artist} • {currentSong.album}</Text>
       </View>
 
@@ -272,10 +264,6 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
         />
         <View style={immersiveStyles.timeRow}>
           <Text style={immersiveStyles.timeText}>{formatTime(displayPosition)}</Text>
-          <SkipControls
-            color="rgba(255,255,255,0.62)"
-            onSeekBy={(delta) => { onSeekBy(delta); scheduleHide(); }}
-          />
           <Text style={immersiveStyles.timeText}>{formatTime(displayDuration)}</Text>
         </View>
       </View>
@@ -283,6 +271,8 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
       {/* Playback controls */}
       <View style={immersiveStyles.playbackRow}>
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={shuffleMode ? 'Desactivar reproducción aleatoria' : 'Activar reproducción aleatoria'}
           onPress={() => { onToggleShuffle(); scheduleHide(); }}
           style={immersiveStyles.secondaryBtn}
         >
@@ -294,6 +284,8 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
         </TouchableOpacity>
 
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Canción anterior"
           onPress={() => { onPrevious(); scheduleHide(); }}
           style={immersiveStyles.controlBtn}
         >
@@ -301,6 +293,8 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
         </TouchableOpacity>
 
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={isPlaying ? 'Pausar' : 'Reproducir'}
           onPress={() => { onTogglePlay(); scheduleHide(); }}
           style={[immersiveStyles.playBtn, { backgroundColor: primaryColor, width: isLandscapeMode ? 72 : 64, height: isLandscapeMode ? 72 : 64, borderRadius: 36 }]}
         >
@@ -313,6 +307,8 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
         </TouchableOpacity>
 
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Canción siguiente"
           onPress={() => { onNext(); scheduleHide(); }}
           style={immersiveStyles.controlBtn}
         >
@@ -320,6 +316,8 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
         </TouchableOpacity>
 
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={`Modo de repetición: ${repeatMode === 'none' ? 'desactivado' : repeatMode === 'all' ? 'toda la cola' : 'una canción'}`}
           onPress={() => { onSetRepeatMode(); scheduleHide(); }}
           style={immersiveStyles.secondaryBtn}
         >
@@ -340,6 +338,9 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
 
   return (
     <TouchableOpacity
+      accessible={!showControls && !isLandscapeMode}
+      accessibilityRole={!showControls && !isLandscapeMode ? 'button' : undefined}
+      accessibilityLabel={!showControls && !isLandscapeMode ? 'Mostrar controles de reproducción' : undefined}
       activeOpacity={1}
       style={immersiveStyles.container}
       onPress={toggleControls}
@@ -354,11 +355,11 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
       {isLandscapeMode ? (
         <View style={{ flex: 1, flexDirection: 'row', width: '100%' }}>
           {/* Left panel: Vinyl */}
-          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 5 }}>
+          <View style={{ width: screenWidth * 0.38, justifyContent: 'center', alignItems: 'center', padding: 8 }}>
             <View style={immersiveStyles.artWrapper}>
               <VinylDisc
                 coverArtId={currentSong.coverArt}
-                size={artSize}
+                size={Math.min(artSize, screenWidth * 0.38 - 16)}
                 isPlaying={isPlaying}
                 primaryColor={primaryColor}
               />
@@ -366,9 +367,11 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
           </View>
 
           {/* Right panel: Controls */}
-          <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 32, backgroundColor: 'rgba(0,0,0,0.3)' }}>
-            <View style={[immersiveStyles.topBar, { position: 'absolute', top: 0, left: 0, right: 0 }]}>
+          <View style={{ flex: 1, paddingHorizontal: 16, paddingRight: Math.max(insets.right, 16), backgroundColor: 'rgba(0,0,0,0.3)' }}>
+            <View style={immersiveStyles.topBar}>
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Cerrar pantalla completa"
                 style={immersiveStyles.closeBtn}
                 onPress={onClose}
                 hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
@@ -377,6 +380,8 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
               </TouchableOpacity>
               <View style={{ flex: 1 }} />
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={starLabel}
                 onPress={handleToggleStar}
                 style={immersiveStyles.closeBtn}
               >
@@ -388,7 +393,9 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
               </TouchableOpacity>
             </View>
 
-            {renderPlaybackControls()}
+            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingBottom: safeBottom }}>
+              {renderPlaybackControls()}
+            </ScrollView>
           </View>
         </View>
       ) : (
@@ -404,7 +411,7 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
           </View>
 
           <View style={[immersiveStyles.songInfoMinimal, { bottom: safeBottom + 8 }]}>
-            <Text style={immersiveStyles.songTitleMinimal} numberOfLines={1}>{currentSong.title}</Text>
+            <Text style={immersiveStyles.songTitleMinimal} numberOfLines={2}>{currentSong.title}</Text>
             <Text style={immersiveStyles.songArtistMinimal} numberOfLines={1}>{currentSong.artist}</Text>
           </View>
 
@@ -429,6 +436,8 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
             <RNAnimated.View style={[immersiveStyles.controlsOverlay, { opacity: fadeAnim }]}>
               <View style={immersiveStyles.topBar}>
                 <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Cerrar pantalla completa"
                   style={immersiveStyles.closeBtn}
                   onPress={onClose}
                   hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
@@ -439,6 +448,8 @@ const ImmersiveView: React.FC<ImmersiveViewProps> = ({
 
               <View style={immersiveStyles.heartSection}>
                 <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={starLabel}
                   onPress={handleToggleStar}
                   activeOpacity={0.7}
                   style={immersiveStyles.heartButton}
@@ -569,13 +580,19 @@ const immersiveStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 20,
+    gap: 8,
   },
   secondaryBtn: {
-    padding: 10,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   controlBtn: {
-    padding: 10,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   playBtn: {
     width: 64,
@@ -583,7 +600,7 @@ const immersiveStyles = StyleSheet.create({
     borderRadius: 32,
     justifyContent: 'center',
     alignItems: 'center',
-    marginHorizontal: 8,
+    marginHorizontal: 0,
   },
   repeatBadge: {
     position: 'absolute',
@@ -654,16 +671,19 @@ const QueueItem: React.FC<QueueItemProps> = React.memo(({
 
         <AlbumArt coverArtId={item.coverArt} size={48} borderRadius={4} iconSize={24} />
         <View style={styles.queueItemInfo}>
-          <Text
-            style={[
-              styles.queueItemTitle,
-              { color: currentTheme.colors.text },
-              index === currentIndex && { color: currentTheme.colors.primary },
-            ]}
-            numberOfLines={1}
-          >
-            {item.title}
-          </Text>
+          <View style={styles.queueTitleRow}>
+            <Text
+              style={[
+                styles.queueItemTitle,
+                { color: currentTheme.colors.text },
+                index === currentIndex && { color: currentTheme.colors.primary },
+              ]}
+              numberOfLines={1}
+            >
+              {item.title}
+            </Text>
+            <SongQualityBadge song={item} />
+          </View>
           <Text
             style={[
               styles.queueItemArtist,
@@ -686,29 +706,47 @@ const QueueItem: React.FC<QueueItemProps> = React.memo(({
 // ─── Main FullPlayer Component ──────────────────────────────────────────────
 
 export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
-  const {
-    player,
-    togglePlay,
-    playNext,
-    playPrevious,
-    setRepeatMode,
-    toggleShuffle,
-    seekTo,
-    playSong,
-    reorderQueue,
-  } = usePlayerStore();
-
-  const { currentSong, isPlaying, position, duration, repeatMode, shuffleMode, queue, currentIndex } = player;
-  const [isSeeking, setIsSeeking] = useState(false);
-  const [seekPosition, setSeekPosition] = useState(0);
   const [showQueue, setShowQueue] = useState(false);
   const [showLyrics, setShowLyrics] = useState(false);
+  const [showRadio, setShowRadio] = useState(false);
+  const currentSong = usePlayerStore(state => state.player.currentSong);
+  const privateRadio = usePlayerStore(state => state.player.radioPrivate);
+  const songKey = currentSong && radioSongKey(currentSong);
+  const radioLiked = useRadio(state => Boolean(privateRadio && songKey && state.likedSongIds.includes(songKey)));
+  const isStarred = privateRadio ? radioLiked : !!currentSong?.starred;
+  const starLabel = privateRadio ? (isStarred ? 'Quitar me gusta de Radio' : 'Me gusta en Radio')
+    : (isStarred ? 'Quitar de favoritos' : 'Añadir a favoritos');
+  const toggleCurrentStar = () => {
+    if (privateRadio) void useRadio.getState().like(!radioLiked);
+    else if (currentSong) void usePlayerStore.getState().toggleStar(currentSong.id, 'song', !!currentSong.starred);
+  };
+  const isPlaying = usePlayerStore(state => state.player.isPlaying);
+  const position = usePlayerStore(state => showQueue || showLyrics || showRadio ? 0 : state.player.position);
+  const duration = usePlayerStore(state => state.player.duration);
+  const repeatMode = usePlayerStore(state => state.player.repeatMode);
+  const shuffleMode = usePlayerStore(state => state.player.shuffleMode);
+  const queue = usePlayerStore(state => state.player.queue);
+  const currentIndex = usePlayerStore(state => state.player.currentIndex);
+  const togglePlay = usePlayerStore(state => state.togglePlay);
+  const playNext = usePlayerStore(state => state.playNext);
+  const playPrevious = usePlayerStore(state => state.playPrevious);
+  const setRepeatMode = usePlayerStore(state => state.setRepeatMode);
+  const toggleShuffle = usePlayerStore(state => state.toggleShuffle);
+  const seekTo = usePlayerStore(state => state.seekTo);
+  const playSong = usePlayerStore(state => state.playSong);
+  const reorderQueue = usePlayerStore(state => state.reorderQueue);
+
+  const [isSeeking, setIsSeeking] = useState(false);
+  const [seekPosition, setSeekPosition] = useState(0);
   const [isImmersive, setIsImmersive] = useState(false);
   const [showSleepTimer, setShowSleepTimer] = useState(false);
   const [showEqualizer, setShowEqualizer] = useState(false);
+  const [showAutoMix, setShowAutoMix] = useState(false);
+  const [showSoundEnhancement, setShowSoundEnhancement] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const eqActive = useAudioFxStore((s) => s.eqMode !== 'off');
   const { currentTheme } = useThemeStore();
+  const chrome = getThemeChrome(currentTheme);
   const playControlColor = getOnPrimaryColor(currentTheme.colors.text);
   const sleepTimerActive = useSleepTimerStore((s) => s.isActive);
   const { isTablet, screenWidth } = useIsTablet();
@@ -730,7 +768,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
 
   // Letras compartidas: se obtienen una sola vez aquí y se pasan tanto a la
   // tarjeta que asoma abajo (línea actual) como a la pantalla completa.
-  const lyricsState = useSyncedLyrics(currentSong, !!currentSong);
+  const lyricsState = useSyncedLyrics(currentSong, !!currentSong && !showQueue && !isImmersive);
   const openLyrics = useCallback(() => { setShowLyrics(true); setShowQueue(false); }, []);
   // Tarjeta de letras: se abre a pantalla completa al tocarla o al deslizar hacia arriba.
   const lyricsCardGesture = React.useMemo(() => {
@@ -804,7 +842,9 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
             onClose();
           }
         }}
-        onToggleStar={() => usePlayerStore.getState().toggleStar(currentSong.id, 'song', !!currentSong.starred)}
+        onToggleStar={toggleCurrentStar}
+        isStarred={isStarred}
+        starLabel={starLabel}
         onToggleShuffle={toggleShuffle}
         onSetRepeatMode={() => setRepeatMode(repeatMode === 'none' ? 'all' : repeatMode === 'all' ? 'one' : 'none')}
         shuffleMode={shuffleMode}
@@ -812,7 +852,6 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
         position={position}
         duration={duration || currentSong.duration * 1000}
         onSeek={seekTo}
-        onSeekBy={handleSeekBy}
         screenWidth={lsWidth}
         screenHeight={lsHeight}
         currentTheme={currentTheme}
@@ -845,17 +884,17 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
 
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
-        <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Cerrar reproductor" onPress={onClose} style={styles.closeButton}>
           <Ionicons name="chevron-down" size={32} color={currentTheme.colors.text} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: currentTheme.colors.text }]} numberOfLines={1}>{showLyrics ? 'LETRAS' : (showQueue ? 'COLA' : 'REPRODUCIENDO')}</Text>
         {/* Header derecha: X para cerrar letras/cola, o menú ⋮ (Spotify style). */}
         {showLyrics || showQueue ? (
-          <TouchableOpacity style={styles.closeButton} onPress={() => { setShowLyrics(false); setShowQueue(false); }}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Cerrar panel" style={styles.closeButton} onPress={() => { setShowLyrics(false); setShowQueue(false); }}>
             <Ionicons name="close" size={28} color={currentTheme.colors.text} />
           </TouchableOpacity>
         ) : (
-          <TouchableOpacity style={styles.closeButton} onPress={() => setShowMenu(true)}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Más opciones" style={styles.closeButton} onPress={() => setShowMenu(true)}>
             <Ionicons name="ellipsis-vertical" size={24} color={currentTheme.colors.text} />
             {(eqActive || sleepTimerActive) && (
               <View style={[styles.menuIndicatorDot, { backgroundColor: currentTheme.colors.primary }]} />
@@ -892,11 +931,12 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
             <View style={[styles.infoContainer, { marginTop: 16 }]}>
               <View style={styles.titleRow}>
                 <View style={styles.titleInfo}>
-                  <Text style={[styles.title, { color: currentTheme.colors.text }]} numberOfLines={1}>{currentSong.title}</Text>
+                  <Text style={[styles.title, { color: currentTheme.colors.text }]} numberOfLines={2}>{currentSong.title}</Text>
                   <Text style={[styles.artist, { color: currentTheme.colors.textSecondary }]} numberOfLines={1}>{currentSong.artist} • {currentSong.album}</Text>
+                  <PlaybackOutputButton />
                 </View>
-                <TouchableOpacity style={styles.starButton} onPress={() => usePlayerStore.getState().toggleStar(currentSong.id, 'song', !!currentSong.starred)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                  <Ionicons name={currentSong.starred ? "heart" : "heart-outline"} size={28} color={currentSong.starred ? currentTheme.colors.primary : currentTheme.colors.text} />
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel={starLabel} style={styles.starButton} onPress={toggleCurrentStar} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                  <Ionicons name={isStarred ? "heart" : "heart-outline"} size={28} color={currentSong.starred ? currentTheme.colors.primary : currentTheme.colors.text} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -906,26 +946,25 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
               <CustomSlider style={styles.slider} minimumValue={0} maximumValue={displayDuration} value={displayPosition} onSlidingStart={handleSlidingStart} onSlidingComplete={handleSlidingComplete} onValueChange={handleValueChange} minimumTrackTintColor={currentTheme.colors.primary} maximumTrackTintColor={currentTheme.colors.surface} thumbTintColor={currentTheme.colors.text} />
               <View style={styles.timeContainer}>
                 <Text style={[styles.timeText, { color: currentTheme.colors.textSecondary }]}>{formatTime(displayPosition)}</Text>
-                <SkipControls color={currentTheme.colors.textSecondary} onSeekBy={handleSeekBy} />
                 <Text style={[styles.timeText, { color: currentTheme.colors.textSecondary }]}>{formatTime(displayDuration)}</Text>
               </View>
             </View>
             <View style={styles.controlsContainer}>
-              <TouchableOpacity style={styles.secondaryControl} onPress={toggleShuffle}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={shuffleMode ? 'Desactivar reproducción aleatoria' : 'Activar reproducción aleatoria'} style={styles.secondaryControl} onPress={toggleShuffle}>
                 <ThemeIcon name="shuffle" size={24} color={shuffleMode ? currentTheme.colors.primary : currentTheme.colors.textSecondary} />
               </TouchableOpacity>
-              <TouchableOpacity style={styles.mainControl} onPress={playPrevious}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Canción anterior" style={styles.mainControl} onPress={playPrevious}>
                 <ThemeIcon name="play-skip-back" size={35} color={currentTheme.colors.text} />
               </TouchableOpacity>
-              <TouchableOpacity style={styles.playButton} onPress={togglePlay}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={isPlaying ? 'Pausar' : 'Reproducir'} style={styles.playButton} onPress={togglePlay}>
                 <View style={[styles.playButtonBackground, { backgroundColor: currentTheme.colors.text }]}>
                   <ThemeIcon name={isPlaying ? 'pause' : 'play'} size={40} color={playControlColor} style={isPlaying ? {} : { marginLeft: 4 }} />
                 </View>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.mainControl} onPress={playNext}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Canción siguiente" style={styles.mainControl} onPress={playNext}>
                 <ThemeIcon name="play-skip-forward" size={35} color={currentTheme.colors.text} />
               </TouchableOpacity>
-              <TouchableOpacity style={styles.secondaryControl} onPress={() => setRepeatMode(repeatMode === 'none' ? 'all' : repeatMode === 'all' ? 'one' : 'none')}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Cambiar modo de repetición" style={styles.secondaryControl} onPress={() => setRepeatMode(repeatMode === 'none' ? 'all' : repeatMode === 'all' ? 'one' : 'none')}>
                 <ThemeIcon name="repeat" size={24} color={repeatMode !== 'none' ? currentTheme.colors.primary : currentTheme.colors.textSecondary} />
                 {repeatMode === 'one' && (
                   <View style={[styles.repeatOneBadge, { backgroundColor: currentTheme.colors.primary }]}>
@@ -954,9 +993,9 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
           </View>
         </View>
       ) : (
-        <>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingBottom: bottomPadding }} showsVerticalScrollIndicator={false}>
           {/* Phone: vertical layout */}
-          <View style={styles.artContainer}>
+          <View style={[styles.artContainer, { minHeight: artSize + 24 }]}>
             <VinylDisc
               coverArtId={currentSong.coverArt}
               size={artSize}
@@ -968,11 +1007,12 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
           <View style={styles.infoContainer}>
             <View style={styles.titleRow}>
               <View style={styles.titleInfo}>
-                <Text style={[styles.title, { color: currentTheme.colors.text }]} numberOfLines={1} ellipsizeMode="tail">{currentSong.title}</Text>
+                <Text style={[styles.title, { color: currentTheme.colors.text }]} numberOfLines={2} ellipsizeMode="tail">{currentSong.title}</Text>
                 <Text style={[styles.artist, { color: currentTheme.colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">{currentSong.artist} • {currentSong.album}</Text>
+                <PlaybackOutputButton />
               </View>
-              <TouchableOpacity style={styles.starButton} onPress={() => usePlayerStore.getState().toggleStar(currentSong.id, 'song', !!currentSong.starred)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-                <Ionicons name={currentSong.starred ? "heart" : "heart-outline"} size={28} color={currentSong.starred ? currentTheme.colors.primary : currentTheme.colors.text} />
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={starLabel} style={styles.starButton} onPress={toggleCurrentStar} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <Ionicons name={isStarred ? "heart" : "heart-outline"} size={28} color={currentSong.starred ? currentTheme.colors.primary : currentTheme.colors.text} />
               </TouchableOpacity>
             </View>
           </View>
@@ -981,27 +1021,26 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
             <CustomSlider style={styles.slider} minimumValue={0} maximumValue={displayDuration} value={displayPosition} onSlidingStart={handleSlidingStart} onSlidingComplete={handleSlidingComplete} onValueChange={handleValueChange} minimumTrackTintColor={currentTheme.colors.primary} maximumTrackTintColor={currentTheme.colors.surface} thumbTintColor={currentTheme.colors.text} />
             <View style={styles.timeContainer}>
               <Text style={[styles.timeText, { color: currentTheme.colors.textSecondary }]}>{formatTime(displayPosition)}</Text>
-              <SkipControls color={currentTheme.colors.textSecondary} onSeekBy={handleSeekBy} />
               <Text style={[styles.timeText, { color: currentTheme.colors.textSecondary }]}>{formatTime(displayDuration)}</Text>
             </View>
           </View>
 
           <View style={styles.controlsContainer}>
-            <TouchableOpacity style={styles.secondaryControl} onPress={toggleShuffle}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel={shuffleMode ? 'Desactivar reproducción aleatoria' : 'Activar reproducción aleatoria'} style={styles.secondaryControl} onPress={toggleShuffle}>
               <ThemeIcon name="shuffle" size={24} color={shuffleMode ? currentTheme.colors.primary : currentTheme.colors.textSecondary} />
             </TouchableOpacity>
-            <TouchableOpacity style={styles.mainControl} onPress={playPrevious}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Canción anterior" style={styles.mainControl} onPress={playPrevious}>
               <ThemeIcon name="play-skip-back" size={35} color={currentTheme.colors.text} />
             </TouchableOpacity>
-            <TouchableOpacity style={styles.playButton} onPress={togglePlay}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel={isPlaying ? 'Pausar' : 'Reproducir'} style={styles.playButton} onPress={togglePlay}>
               <View style={[styles.playButtonBackground, { backgroundColor: currentTheme.colors.text }]}>
                 <ThemeIcon name={isPlaying ? 'pause' : 'play'} size={40} color={playControlColor} style={isPlaying ? {} : { marginLeft: 4 }} />
               </View>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.mainControl} onPress={playNext}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Canción siguiente" style={styles.mainControl} onPress={playNext}>
               <ThemeIcon name="play-skip-forward" size={35} color={currentTheme.colors.text} />
             </TouchableOpacity>
-            <TouchableOpacity style={styles.secondaryControl} onPress={() => setRepeatMode(repeatMode === 'none' ? 'all' : repeatMode === 'all' ? 'one' : 'none')}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Cambiar modo de repetición" style={styles.secondaryControl} onPress={() => setRepeatMode(repeatMode === 'none' ? 'all' : repeatMode === 'all' ? 'one' : 'none')}>
               <ThemeIcon name="repeat" size={24} color={repeatMode !== 'none' ? currentTheme.colors.primary : currentTheme.colors.textSecondary} />
               {repeatMode === 'one' && (
                 <View style={[styles.repeatOneBadge, { backgroundColor: currentTheme.colors.primary }]}>
@@ -1032,7 +1071,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
               </Text>
             </View>
           </GestureDetector>
-        </>
+        </ScrollView>
       )}
 
       {/* Sleep Timer Modal */}
@@ -1048,10 +1087,43 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
       />
 
       {/* Menú ⋮ estilo Spotify: ecualizador, pantalla completa y temporizador. */}
+      {autoMix && <AutoMixPanel visible={showAutoMix} onClose={() => setShowAutoMix(false)} songId={currentSong.id} song={currentSong} />}
+      {soundEnhancement && <SoundEnhancementPanel visible={showSoundEnhancement} onClose={() => setShowSoundEnhancement(false)} song={currentSong} />}
+      {showRadio && (
+        <React.Suspense fallback={null}>
+          <RadioScreen onClose={() => setShowRadio(false)} />
+        </React.Suspense>
+      )}
+
       <Modal visible={showMenu} transparent animationType="fade" onRequestClose={() => setShowMenu(false)}>
-        <Pressable style={styles.menuBackdrop} onPress={() => setShowMenu(false)}>
-          <Pressable style={[styles.menuSheet, { paddingBottom: bottomPadding + 8 }]}>
+        <Pressable style={[styles.menuBackdrop, { backgroundColor: chrome.scrim }]} onPress={() => setShowMenu(false)}>
+          <ScrollView style={[styles.menuSheet, { backgroundColor: chrome.sheetSurface, maxHeight: '85%' }]} contentContainerStyle={{ paddingBottom: bottomPadding + 8 }}>
             <View style={styles.menuHandle} />
+            <MenuRow
+              icon="radio-outline"
+              iconColor={currentTheme.colors.text}
+              textColor={currentTheme.colors.text}
+              label="Radio"
+              onPress={() => { setShowMenu(false); setShowRadio(true); }}
+            />
+            {autoMix && (
+              <MenuRow
+                icon="shuffle"
+                iconColor={currentTheme.colors.text}
+                textColor={currentTheme.colors.text}
+                label="AutoMix"
+                onPress={() => { setShowMenu(false); setShowAutoMix(true); }}
+              />
+            )}
+            {soundEnhancement && (
+              <MenuRow
+                icon="headset-outline"
+                iconColor={currentTheme.colors.text}
+                textColor={currentTheme.colors.text}
+                label="Mejora de sonido"
+                onPress={() => { setShowMenu(false); setShowSoundEnhancement(true); }}
+              />
+            )}
             <MenuRow
               icon={eqActive ? 'options' : 'options-outline'}
               iconColor={eqActive ? currentTheme.colors.primary : currentTheme.colors.text}
@@ -1073,7 +1145,21 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
               label={sleepTimerActive ? 'Temporizador (activo)' : 'Temporizador de apagado'}
               onPress={() => { setShowMenu(false); setShowSleepTimer(true); }}
             />
-          </Pressable>
+            <MenuRow
+              icon="play-back-outline"
+              iconColor={currentTheme.colors.text}
+              textColor={currentTheme.colors.text}
+              label="Retroceder 10 segundos"
+              onPress={() => { setShowMenu(false); handleSeekBy(-SEEK_BACK_MS); }}
+            />
+            <MenuRow
+              icon="play-forward-outline"
+              iconColor={currentTheme.colors.text}
+              textColor={currentTheme.colors.text}
+              label="Avanzar 30 segundos"
+              onPress={() => { setShowMenu(false); handleSeekBy(SEEK_FORWARD_MS); }}
+            />
+          </ScrollView>
         </Pressable>
       </Modal>
     </GestureHandlerRootView>
@@ -1088,7 +1174,7 @@ const MenuRow: React.FC<{
   label: string;
   onPress: () => void;
 }> = ({ icon, iconColor, textColor, label, onPress }) => (
-  <TouchableOpacity style={styles.menuRow} onPress={onPress}>
+  <TouchableOpacity accessibilityRole="button" accessibilityLabel={label} style={styles.menuRow} onPress={onPress}>
     <Ionicons name={icon} size={24} color={iconColor} style={styles.menuRowIcon} />
     <Text style={[styles.menuRowLabel, { color: textColor }]}>{label}</Text>
   </TouchableOpacity>
@@ -1113,6 +1199,10 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
   },
   closeButton: {
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
     padding: 8,
   },
   headerTitle: {
@@ -1131,6 +1221,10 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   moreButton: {
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
     padding: 8,
   },
   headerActions: {
@@ -1162,10 +1256,15 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 20,
+    lineHeight: 25,
     fontWeight: 'bold',
     marginBottom: 4,
   },
   starButton: {
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
     padding: 8,
   },
   artist: {
@@ -1191,18 +1290,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 32,
-    marginBottom: 32,
+    paddingHorizontal: 16,
+    gap: 4,
+    marginBottom: 16,
   },
   secondaryControl: {
-    padding: 16,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   mainControl: {
-    padding: 16,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   playButton: {
-    padding: 16,
-    marginHorizontal: 16,
+    width: 80,
+    height: 80,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   playButtonBackground: {
     width: 64,
@@ -1224,6 +1332,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingVertical: 6,
+    minHeight: 48,
   },
   bottomBarLabel: {
     fontSize: 13,
@@ -1261,9 +1370,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   menuSheet: {
-    // Fondo sólido (independiente del tema, cuyo `surface` puede ser translúcido)
-    // para que no se transparenten los controles del reproductor detrás.
-    backgroundColor: '#1e1e1e',
+    flexGrow: 0,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     paddingTop: 8,
@@ -1287,7 +1394,9 @@ const styles = StyleSheet.create({
     width: 32,
   },
   menuRowLabel: {
+    flex: 1,
     fontSize: 16,
+    lineHeight: 22,
     fontWeight: '500',
   },
   repeatOneBadge: {
@@ -1330,10 +1439,11 @@ const styles = StyleSheet.create({
     flex: 1,
     marginLeft: 12,
   },
+  queueTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
   queueItemTitle: {
+    flexShrink: 1,
     fontSize: 16,
     fontWeight: '500',
-    marginBottom: 4,
   },
   queueItemArtist: {
     fontSize: 14,

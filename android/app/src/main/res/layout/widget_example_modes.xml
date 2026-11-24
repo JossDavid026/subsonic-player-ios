@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_modes" android:layout_width="wrap_content" android:layout_height="48dp"
+    android:orientation="horizontal" android:gravity="center">
+    <ImageButton android:id="@+id/widget_btn_repeat" style="@style/WidgetExampleMode"
+        android:src="@drawable/ic_widget_repeat" android:contentDescription="@string/widget_repeat_off" />
+    <ImageButton android:id="@+id/widget_btn_shuffle" style="@style/WidgetExampleMode"
+        android:src="@drawable/ic_widget_shuffle" android:contentDescription="@string/widget_shuffle_off" />
+</LinearLayout>

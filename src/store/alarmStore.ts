@@ -1,34 +1,11 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { NativeModules } from 'react-native';
-import TrackPlayer from 'react-native-track-player';
-import { useLibraryStore } from './libraryStore';
+import { Alert, NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import { usePlayerStore } from './playerStore';
-import { subsonicApi } from '../api/subsonic';
+import { AlarmPlayback, withAlarmPlayerLock } from '../services/AlarmPlayback';
 
 const { AlarmModule } = NativeModules;
-
-function buildAlarmTrack(song: any, uri: string, artwork?: string | null) {
-    const track: any = {
-        id: song.id,
-        url: uri,
-        title: song.title,
-        artist: song.artist,
-        album: song.album,
-        duration: song.duration,
-        artwork: artwork || undefined,
-    };
-
-    const lowered = String(uri || '').toLowerCase();
-    if (lowered.includes('.m3u8') || lowered.includes('manifesttype=hls') || lowered.includes('format=m3u8')) {
-        track.type = 'hls';
-    } else if (lowered.includes('.mpd') || lowered.includes('manifesttype=mpeg_dash') || lowered.includes('format=mpd')) {
-        track.type = 'dash';
-    }
-
-    return track;
-}
 
 export type AlarmMode = 'all_random' | 'playlist' | 'song';
 
@@ -46,23 +23,41 @@ export interface Alarm {
     snoozeMinutes: number;
     vibrationEnabled: boolean;
     createdAt: number;
+    soundEnabled?: boolean; // Old definitions default to music on.
+    maxRingMinutes?: number; // 0 = unlimited, until David chooses a default.
+    nextFireTime?: number;
+    snoozeAt?: number;
+    schedulingError?: string | null;
+}
+
+export interface AlarmSession {
+    sessionId: string;
+    alarmId: string;
+    alarm: Alarm;
+    startedAt: number;
+    muted: boolean;
+    music: boolean;
+    legacy?: boolean;
 }
 
 interface AlarmStore {
     alarms: Alarm[];
     isRinging: boolean;
     triggeredAlarmId: string | null;
-
-    // CRUD
-    addAlarm: (alarm: Omit<Alarm, 'id' | 'createdAt'>) => void;
-    updateAlarm: (id: string, updates: Partial<Alarm>) => void;
-    deleteAlarm: (id: string) => void;
-    toggleAlarm: (id: string) => void;
-
-    // Ringing
-    dismissAlarm: () => void;
-    snoozeAlarm: (minutes?: number) => void;
-    checkPendingAlarm: () => Promise<void>;
+    session: AlarmSession | null;
+    audio: 'tone' | 'music';
+    busyIds: string[];
+    addAlarm: (alarm: Omit<Alarm, 'id' | 'createdAt'>) => Promise<boolean>;
+    updateAlarm: (id: string, updates: Partial<Alarm>) => Promise<boolean>;
+    deleteAlarm: (id: string) => Promise<boolean>;
+    toggleAlarm: (id: string) => Promise<boolean>;
+    dismissAlarm: () => Promise<boolean>;
+    snoozeAlarm: (minutes?: number) => Promise<boolean>;
+    setMuted: (muted: boolean) => Promise<void>;
+    checkPendingAlarm: () => Promise<boolean>;
+    reconcileAlarms: () => Promise<boolean>;
+    restorePlaybackIfIdle: () => Promise<void>;
+    startListening: () => () => void;
 }
 
 // Generate a unique ID
@@ -70,112 +65,77 @@ const generateId = (): string => {
     return Date.now().toString(36) + Math.random().toString(36).substring(2, 8);
 };
 
-// Hash alarm ID to a stable integer for PendingIntent request codes
-const alarmIdToRequestCode = (id: string): number => {
-    let hash = 0;
-    for (let i = 0; i < id.length; i++) {
-        const char = id.charCodeAt(i);
-        hash = ((hash << 5) - hash) + char;
-        hash |= 0; // Convert to 32bit integer
-    }
-    return Math.abs(hash) % 1_000_000 + 100_000; // Range: 100000-1099999
-};
-
-/**
- * Calculate the next epoch ms for an alarm to fire.
- * If it has days set (recurring), find the next matching day.
- * If no days set (one-time), use today or tomorrow.
- */
-const calculateNextFireTime = (alarm: Alarm): number => {
-    const now = new Date();
-    const hasDaysSet = alarm.days.some(d => d);
-
-    if (!hasDaysSet) {
-        // One-time alarm: today if time hasn't passed, tomorrow otherwise
-        const target = new Date();
+/** Calendar days, not multiples of 24 h: the native scheduler uses the same wall-clock rule. */
+export const calculateNextFireTime = (alarm: Pick<Alarm, 'hour' | 'minute' | 'days'>, now = new Date()): number => {
+    const recurring = alarm.days.some(Boolean);
+    for (let offset = 0; offset <= 7; offset++) {
+        const target = new Date(now);
+        target.setDate(target.getDate() + offset);
         target.setHours(alarm.hour, alarm.minute, 0, 0);
-        if (target.getTime() <= now.getTime()) {
-            target.setDate(target.getDate() + 1);
-        }
-        return target.getTime();
+        if ((!recurring || alarm.days[target.getDay()]) && target.getTime() > now.getTime()) return target.getTime();
     }
-
-    // Recurring alarm: find the next matching day
-    const currentDay = now.getDay(); // 0=Sun, 1=Mon, ...
-    const currentMinutes = now.getHours() * 60 + now.getMinutes();
-    const alarmMinutes = alarm.hour * 60 + alarm.minute;
-
-    // Check each day starting from today, up to 7 days ahead
-    for (let offset = 0; offset < 7; offset++) {
-        const dayIndex = (currentDay + offset) % 7;
-        if (alarm.days[dayIndex]) {
-            // If it's today, check if the time hasn't passed yet
-            if (offset === 0 && currentMinutes >= alarmMinutes) {
-                continue; // Time already passed today, check next
-            }
-            const target = new Date();
-            target.setDate(target.getDate() + offset);
-            target.setHours(alarm.hour, alarm.minute, 0, 0);
-            return target.getTime();
-        }
-    }
-
-    // Fallback (shouldn't reach here if days are set correctly)
-    // Try the first enabled day next week
-    for (let offset = 7; offset < 14; offset++) {
-        const dayIndex = (currentDay + offset) % 7;
-        if (alarm.days[dayIndex]) {
-            const target = new Date();
-            target.setDate(target.getDate() + offset);
-            target.setHours(alarm.hour, alarm.minute, 0, 0);
-            return target.getTime();
-        }
-    }
-
-    // Absolute fallback
-    const target = new Date();
-    target.setHours(alarm.hour, alarm.minute, 0, 0);
-    if (target.getTime() <= now.getTime()) {
-        target.setDate(target.getDate() + 1);
-    }
-    return target.getTime();
+    throw new Error('No hay una fecha válida para la alarma');
 };
 
-/**
- * Schedule a native alarm for a given Alarm object.
- */
-const scheduleNativeAlarm = async (alarm: Alarm): Promise<boolean> => {
-    try {
-        const fireTime = calculateNextFireTime(alarm);
-        const requestCode = alarmIdToRequestCode(alarm.id);
-        await AlarmModule?.setAlarmWithId(
-            fireTime,
-            alarm.id,
-            requestCode,
-            alarm.name || 'Alarma musical',
-            alarm.snoozeMinutes || 5,
-            alarm.vibrationEnabled,
-        );
-        console.log(`[Alarm] Scheduled "${alarm.name || 'Sin nombre'}" (${alarm.id}) for ${new Date(fireTime).toLocaleString()}, code=${requestCode}`);
-        return true;
-    } catch (e: any) {
-        console.error(`[Alarm] Error scheduling alarm ${alarm.id}:`, e);
-        return false;
-    }
-};
+export function formatAlarmCountdown(at: number, now = Date.now()): string {
+    const minutes = Math.max(0, Math.ceil((at - now) / 60_000));
+    if (!minutes) return 'Sonará ahora';
+    return `Sonará en ${Math.floor(minutes / 60) ? `${Math.floor(minutes / 60)} h ` : ''}${minutes % 60} min`;
+}
 
-/**
- * Cancel a native alarm.
- */
-const cancelNativeAlarm = async (alarmId: string): Promise<void> => {
-    try {
-        const requestCode = alarmIdToRequestCode(alarmId);
-        await AlarmModule?.cancelAlarmWithId(alarmId, requestCode);
-        console.log(`[Alarm] Cancelled native alarm ${alarmId}, code=${requestCode}`);
-    } catch (e: any) {
-        console.error(`[Alarm] Error cancelling alarm ${alarmId}:`, e);
+function normalize(alarm: Alarm): Alarm {
+    return { ...alarm, soundEnabled: alarm.soundEnabled !== false, maxRingMinutes: alarm.maxRingMinutes ?? 0,
+        enabled: alarm.enabled && !alarm.schedulingError,
+        nextFireTime: alarm.schedulingError ? undefined : alarm.nextFireTime,
+        snoozeAt: alarm.schedulingError ? 0 : alarm.snoozeAt };
+}
+
+function native(): any {
+    if (!AlarmModule?.reconcileAlarms) throw new Error('Las alarmas requieren la versión Android con agenda nativa');
+    return AlarmModule;
+}
+
+function report(error: unknown): false {
+    Alert.alert('No se pudo completar la alarma', error instanceof Error ? error.message : String(error));
+    return false;
+}
+
+let agendaWork: Promise<unknown> = Promise.resolve();
+function serializeAgenda<T>(work: () => Promise<T>): Promise<T> {
+    const result = agendaWork.then(work, work);
+    agendaWork = result.catch(() => {});
+    return result;
+}
+let initialized = false;
+let playback: AlarmPlayback | null = null;
+let checks: Promise<boolean> = Promise.resolve(false);
+let storageReady = false;
+let hydrationError: unknown;
+let finishHydration: () => void;
+const hydrated = new Promise<void>(resolve => { finishHydration = resolve; });
+
+async function waitForHydration(): Promise<void> {
+    await hydrated;
+    if (hydrationError) throw new Error('No se pudieron leer las alarmas guardadas. Vuelve a abrir la aplicación.');
+}
+
+async function reconcile(): Promise<void> {
+    await waitForHydration();
+    const result: Alarm[] = JSON.parse(await native().reconcileAlarms(JSON.stringify(useAlarmStore.getState().alarms)));
+    useAlarmStore.setState({ alarms: result.map(normalize) });
+    initialized = true;
+    const failed = result.find(alarm => alarm.schedulingError);
+    if (failed) throw new Error(failed.schedulingError!);
+}
+
+async function save(alarm: Alarm): Promise<Alarm> {
+    if (alarm.enabled) {
+        const permissions = await native().checkAllAlarmPermissions();
+        if (!permissions.canScheduleExactAlarms) throw new Error('Permite Alarmas y recordatorios en Ajustes y vuelve a activar la alarma.');
+        if (!permissions.areNotificationsEnabled) throw new Error('Activa las notificaciones para conservar los controles de la alarma.');
     }
-};
+    return normalize(JSON.parse(await native().upsertAlarm(JSON.stringify(alarm))));
+}
 
 export const useAlarmStore = create<AlarmStore>()(
     persist(
@@ -184,280 +144,167 @@ export const useAlarmStore = create<AlarmStore>()(
             isRinging: false,
             triggeredAlarmId: null,
 
-            addAlarm: (alarmData) => {
-                const alarm: Alarm = {
-                    ...alarmData,
-                    id: generateId(),
-                    createdAt: Date.now(),
-                };
+            session: null,
+            audio: 'tone',
+            busyIds: [],
 
-                set((state) => ({
-                    alarms: [...state.alarms, alarm],
-                }));
-
-                if (alarm.enabled) {
-                    scheduleNativeAlarm(alarm);
-                }
-            },
-
-            updateAlarm: (id, updates) => {
-                const { alarms } = get();
-                const existing = alarms.find(a => a.id === id);
-                if (!existing) return;
-
-                const updatedAlarm = { ...existing, ...updates };
-
-                set((state) => ({
-                    alarms: state.alarms.map(a => a.id === id ? updatedAlarm : a),
-                }));
-
-                // Re-schedule if enabled, cancel if disabled
-                if (updatedAlarm.enabled) {
-                    scheduleNativeAlarm(updatedAlarm);
-                } else {
-                    cancelNativeAlarm(id);
-                }
-            },
-
-            deleteAlarm: (id) => {
-                cancelNativeAlarm(id);
-                set((state) => ({
-                    alarms: state.alarms.filter(a => a.id !== id),
-                }));
-            },
-
-            toggleAlarm: (id) => {
-                const { alarms } = get();
-                const alarm = alarms.find(a => a.id === id);
-                if (!alarm) return;
-
-                const newEnabled = !alarm.enabled;
-                const updatedAlarm = { ...alarm, enabled: newEnabled };
-
-                set((state) => ({
-                    alarms: state.alarms.map(a => a.id === id ? updatedAlarm : a),
-                }));
-
-                if (newEnabled) {
-                    scheduleNativeAlarm(updatedAlarm);
-                } else {
-                    cancelNativeAlarm(id);
-                }
-            },
-
-            dismissAlarm: () => {
-                const { triggeredAlarmId, alarms } = get();
-
-                set({ isRinging: false, triggeredAlarmId: null });
-                TrackPlayer.pause().catch(console.error);
-
-                // Clear lock screen overlay
-                AlarmModule?.dismissAlarmScreen()
-                    .then(() => console.log('[Alarm] Lock screen overlay cleared'))
-                    .catch((e: any) => console.warn('[Alarm] Error clearing lock screen overlay', e));
-
-                // If it was a recurring alarm, schedule the next occurrence
-                if (triggeredAlarmId) {
-                    const alarm = alarms.find(a => a.id === triggeredAlarmId);
-                    if (alarm && alarm.days.some(d => d)) {
-                        // Recurring: schedule next occurrence
-                        console.log(`[Alarm] Recurring alarm "${alarm.name}", scheduling next occurrence...`);
-                        scheduleNativeAlarm(alarm);
-                    } else if (alarm) {
-                        // One-time: disable the alarm
-                        set((state) => ({
-                            alarms: state.alarms.map(a =>
-                                a.id === triggeredAlarmId ? { ...a, enabled: false } : a
-                            ),
-                        }));
-                    }
-                }
-            },
-
-            snoozeAlarm: (minutes) => {
-                const { triggeredAlarmId, alarms } = get();
-
-                set({ isRinging: false });
-                TrackPlayer.pause().catch(console.error);
-
-                // Clear lock screen overlay
-                AlarmModule?.dismissAlarmScreen()
-                    .then(() => console.log('[Alarm] Lock screen overlay cleared for snooze'))
-                    .catch(console.warn);
-
-                if (triggeredAlarmId) {
-                    const alarm = alarms.find(a => a.id === triggeredAlarmId);
-                    const effectiveMinutes = Math.max(1, Math.min(30, minutes ?? alarm?.snoozeMinutes ?? 5));
-                    const snoozeMs = effectiveMinutes * 60 * 1000;
-                    const snoozeTime = Date.now() + snoozeMs;
-
-                    console.log(`[Alarm] Snoozing alarm "${alarm?.name}" for ${effectiveMinutes} minutes until ${new Date(snoozeTime).toLocaleTimeString()}`);
-
-                    // Schedule a snooze via the native module
-                    const requestCode = alarmIdToRequestCode(triggeredAlarmId);
-                    AlarmModule?.setAlarmWithId(
-                        snoozeTime,
-                        triggeredAlarmId,
-                        requestCode,
-                        alarm?.name || 'Alarma musical',
-                        effectiveMinutes,
-                        alarm?.vibrationEnabled !== false,
-                    )
-                        .then(() => console.log('[Alarm] Snooze scheduled'))
-                        .catch((e: any) => console.error('[Alarm] Error scheduling snooze', e));
-                }
-
-                set({ triggeredAlarmId: null });
-            },
-
-            checkPendingAlarm: async () => {
+            addAlarm: (alarmData) => serializeAgenda(async () => {
                 try {
-                    const result = await AlarmModule?.checkPendingAlarm();
-                    // result can be: false (no alarm), true (legacy), or a string (alarm ID)
-                    if (!result) return;
+                    if (!initialized) await reconcile();
+                    const alarm = await save({ ...alarmData, soundEnabled: alarmData.soundEnabled !== false,
+                        maxRingMinutes: alarmData.maxRingMinutes ?? 0, id: generateId(), createdAt: Date.now() });
+                    set(state => ({ alarms: [...state.alarms, alarm] }));
+                    return true;
+                } catch (error) { return report(error); }
+            }),
 
-                    const triggeredAlarmId = typeof result === 'string' ? result : null;
-                    console.log(`[Alarm] Triggered! alarmId=${triggeredAlarmId}`);
+            updateAlarm: (id, updates) => serializeAgenda(async () => {
+                set(state => ({ busyIds: [...state.busyIds, id] }));
+                try {
+                    if (!initialized) await reconcile();
+                    const existing = get().alarms.find(a => a.id === id);
+                    if (!existing) return false;
+                    const alarm = await save({ ...existing, ...updates, id });
+                    set(state => ({ alarms: state.alarms.map(a => a.id === id ? alarm : a) }));
+                    return true;
+                } catch (error) { return report(error); }
+                finally { set(state => ({ busyIds: state.busyIds.filter(value => value !== id) })); }
+            }),
 
-                    const { alarms } = get();
-                    const alarm = triggeredAlarmId
-                        ? alarms.find(a => a.id === triggeredAlarmId)
-                        : null;
+            deleteAlarm: (id) => serializeAgenda(async () => {
+                try {
+                    if (!initialized) await reconcile();
+                    await native().removeAlarm(id);
+                    set(state => ({ alarms: state.alarms.filter(a => a.id !== id) }));
+                    return true;
+                } catch (error) { return report(error); }
+            }),
 
-                    // Determine which mode/playlist to use
-                    const mode = alarm?.mode || 'all_random';
-                    const playlistId = alarm?.playlistId;
+            toggleAlarm: async (id) => {
+                if (get().busyIds.includes(id)) return false;
+                const alarm = get().alarms.find(a => a.id === id);
+                if (!alarm) return false;
+                return get().updateAlarm(id, { enabled: !alarm.enabled });
+            },
 
-                    set({
-                        isRinging: true,
-                        triggeredAlarmId: triggeredAlarmId,
+            dismissAlarm: async () => {
+                const session = get().session;
+                if (!session) return false;
+                try {
+                    // Invalidate JS immediately; even a delayed native acknowledgement cannot resume it.
+                    const stopped = playback?.stop();
+                    await native().finishSession(session.sessionId);
+                    await stopped;
+                    await get().checkPendingAlarm();
+                    await get().reconcileAlarms();
+                    return true;
+                } catch (error) { return report(error); }
+            },
+
+            snoozeAlarm: async (minutes) => {
+                const session = get().session;
+                if (!session || !session.alarm.snoozeEnabled) return false;
+                try {
+                    // Native commits the new alarm before ending this session or silencing anything.
+                    await native().snoozeSession(session.sessionId, Math.max(1, Math.min(30, minutes ?? session.alarm.snoozeMinutes)));
+                    if (playback?.session.sessionId === session.sessionId) await playback.stop();
+                    await get().checkPendingAlarm();
+                    await get().reconcileAlarms();
+                    return true;
+                } catch (error) { return report(error); }
+            },
+
+            setMuted: async (muted) => {
+                const current = playback;
+                if (!current) return;
+                try {
+                    await current.setMuted(muted);
+                    if (get().session?.sessionId === current.session.sessionId) {
+                        set(state => ({ session: state.session ? { ...state.session, muted } : null }));
+                    }
+                } catch (error) { report(error); }
+            },
+
+            checkPendingAlarm: () => {
+                checks = checks.catch(() => false).then(async () => {
+                    if (!AlarmModule?.checkPendingAlarm) return false;
+                    const raw = await AlarmModule.checkPendingAlarm();
+                    const session: AlarmSession | null = raw ? JSON.parse(raw) : null;
+                    if (session?.sessionId === get().session?.sessionId && !(get().session?.legacy && !session?.legacy)) {
+                        if (session) set({ session, audio: session.music ? 'music' : 'tone' });
+                        return Boolean(session);
+                    }
+                    const previous = playback;
+                    playback = null;
+                    if (previous) await previous.stop();
+                    set({ session: null, isRinging: false, triggeredAlarmId: null, audio: 'tone' });
+                    if (!session || !await AlarmModule.isSessionActive(session.sessionId)) return false;
+                    // The native snapshot works even while AsyncStorage is still hydrating.
+                    set({ session, isRinging: true, triggeredAlarmId: session.alarmId, audio: session.music ? 'music' : 'tone' });
+                    const current = new AlarmPlayback(session, audio => {
+                        if (get().session?.sessionId === session.sessionId) set({ audio });
                     });
+                    playback = current;
+                    void current.start();
+                    return true;
+                }).catch(error => {
+                    console.warn('[Alarm] Pending session read failed; native tone retained', error);
+                    return get().isRinging;
+                });
+                return checks;
+            },
 
-                    console.log('⏰ PASO 5/8: Iniciando TrackPlayer después del despertar nativo...');
-                    const { initTrackPlayer } = usePlayerStore.getState();
-                    await initTrackPlayer();
-                    // Ensure native queue exists so play/pause/skip don't hang after cold boot
-                    await usePlayerStore.getState().ensureNativeQueueSynced();
-                    await TrackPlayer.setVolume(1.0);
-                    console.log('⏰ PASO 6/8: TrackPlayer listo y volumen al 100%.');
+            reconcileAlarms: () => serializeAgenda(async () => {
+                if (!AlarmModule) return false;
+                try { await reconcile(); await get().checkPendingAlarm(); return true; }
+                catch (error) { return report(error); }
+            }),
 
-                    // Load server config if needed (cold boot)
-                    const { useConfigStore } = await import('./configStore');
-                    let configState = useConfigStore.getState();
-                    if (!configState.serverConfig) {
-                        console.log('⏰ INFO: Config vacía, leyendo desde SecureStore...');
-                        await configState.loadConfig();
-                        configState = useConfigStore.getState();
+            restorePlaybackIfIdle: async () => {
+                await withAlarmPlayerLock(async () => {
+                    const pending = await AlarmModule?.checkPendingAlarm();
+                    if (pending || get().isRinging) return;
+                    await usePlayerStore.getState().initTrackPlayer();
+                    // Native audio may begin while restoration runs. Its JS takeover waits for this lock.
+                    if (await AlarmModule?.checkPendingAlarm()) return;
+                    if (Platform?.OS === 'android' && !Platform.isTV) {
+                        const { useRadio } = await import('../features/radio/runtime');
+                        await useRadio.getState().initialize();
+                        if (useRadio.getState().active || await AlarmModule?.checkPendingAlarm()) return;
                     }
+                    await usePlayerStore.getState().restorePlaybackSession();
+                });
+                await get().checkPendingAlarm();
+            },
 
-                    if (configState.serverConfig) {
-                        console.log(`⏰ PASO 7/8: Config cargada: ${configState.serverConfig.url}`);
-                        subsonicApi.setConfig(configState.serverConfig);
-                    } else if (configState.appMode === 'cloud') {
-                        console.warn('⏰ ERROR: No se pudo cargar la config del servidor.');
+            startListening: () => {
+                if (!AlarmModule) return () => {};
+                const subscription = new NativeEventEmitter(AlarmModule).addListener('AlarmSessionChanged', event => {
+                    if (event.reason === 'ended' && get().session?.sessionId === event.sessionId) {
+                        void playback?.stop();
+                        set({ session: null, isRinging: false, triggeredAlarmId: null, audio: 'tone' });
                     }
-
-                    let songsToPlay: any[] = [];
-                    console.log(`⏰ PASO 8/8: Obteniendo música... [Modo: ${mode}] [AppMode: ${configState.appMode}]`);
-
-                    if (configState.appMode === 'local') {
-                        const libraryState = useLibraryStore.getState();
-                        if (libraryState.localSongs.length === 0 && configState.localLibraryPath) {
-                            await libraryState.scanLocalLibrary(configState.localLibraryPath);
-                        }
-
-                        if (mode === 'all_random') {
-                            songsToPlay = [...useLibraryStore.getState().localSongs];
-                        } else if (mode === 'playlist' && playlistId) {
-                            const { useLocalPlaylistStore } = await import('./localPlaylistStore');
-                            await useLocalPlaylistStore.getState().loadPlaylists();
-                            songsToPlay = useLocalPlaylistStore.getState().getPlaylist(playlistId)?.songs || [];
-                        } else if (mode === 'song' && alarm?.songId) {
-                            const localSong = useLibraryStore.getState().localSongs.find((song) => song.id === alarm.songId);
-                            if (localSong) songsToPlay = [localSong];
-                        }
-                    } else if (mode === 'all_random') {
-                        songsToPlay = await subsonicApi.getRandomSongs(30);
-                    } else if (mode === 'playlist' && playlistId) {
-                        const details = await subsonicApi.getPlaylist(playlistId);
-                        songsToPlay = details.songs || [];
-                    } else if (mode === 'song' && alarm?.songId) {
-                        const track = await subsonicApi.getSong(alarm.songId);
-                        if (track) songsToPlay = [track];
+                    void get().checkPendingAlarm();
+                    if ((event.reason === 'started' || event.reason === 'ended') && useAlarmStore.persist.hasHydrated()) {
+                        void get().reconcileAlarms();
                     }
-
-                    if (songsToPlay.length > 0) {
-                        if (mode === 'playlist' || mode === 'all_random') {
-                            songsToPlay.sort(() => 0.5 - Math.random());
-                        }
-                        console.log('⏰ 🔥 ¡Música maestro! Reproduciendo...');
-
-                        const firstSong = songsToPlay[0];
-                        const { CacheManager } = await import('../services/CacheManager');
-                        const remoteUrl = subsonicApi.getStreamUrl(firstSong.id);
-                        const firstUri = await CacheManager.getPlaybackUri(firstSong, remoteUrl, true);
-                        const remoteArtworkUrl = subsonicApi.getCoverArtUrl(firstSong.coverArt, 600);
-                        const artworkUrl = CacheManager.getCoverArtUri(firstSong.coverArt, remoteArtworkUrl);
-
-                        await TrackPlayer.reset();
-                        await TrackPlayer.add(buildAlarmTrack(firstSong, firstUri, artworkUrl));
-                        await TrackPlayer.play();
-                        await AlarmModule?.stopNativeRinging().catch(() => {});
-                        console.log(`⏰ ▶️ Reproduciendo: ${firstSong.title}`);
-
-                        usePlayerStore.setState((state) => ({
-                            player: {
-                                ...state.player,
-                                queue: songsToPlay,
-                                originalQueue: songsToPlay,
-                                currentIndex: 0,
-                                currentSong: firstSong,
-                                shuffleMode: false,
-                            },
-                        }));
-
-                        // Background: add remaining songs
-                        const BATCH_SIZE = 5;
-                        const nextBatch = songsToPlay.slice(1, 1 + BATCH_SIZE);
-                        (async () => {
-                            for (const song of nextBatch) {
-                                try {
-                                    const streamUrl = subsonicApi.getStreamUrl(song.id);
-                                    const uri = await CacheManager.getPlaybackUri(song, streamUrl, false);
-                                    const art = subsonicApi.getCoverArtUrl(song.coverArt, 600);
-                                    const cachedArt = CacheManager.getCoverArtUri(song.coverArt, art);
-                                    await TrackPlayer.add(buildAlarmTrack(song, uri, cachedArt));
-                                } catch (err) {
-                                    console.warn(`⏰ Error adding song: ${song.title}`, err);
-                                }
-                            }
-
-                            const remaining = songsToPlay.slice(1 + BATCH_SIZE);
-                            for (let i = 0; i < remaining.length; i += 10) {
-                                const batch = remaining.slice(i, i + 10);
-                                await Promise.all(batch.map(async (song) => {
-                                    try {
-                                        const streamUrl = subsonicApi.getStreamUrl(song.id);
-                                        const uri = await CacheManager.getPlaybackUri(song, streamUrl, false);
-                                        const art = subsonicApi.getCoverArtUrl(song.coverArt, 600);
-                                        const cachedArt = CacheManager.getCoverArtUri(song.coverArt, art);
-                                        await TrackPlayer.add(buildAlarmTrack(song, uri, cachedArt));
-                                    } catch { }
-                                }));
-                            }
-                            console.log(`⏰ ✅ Cola completa (${songsToPlay.length} canciones).`);
-                        })();
-                    } else {
-                        console.log('⏰ ❌ No se encontraron canciones para la alarma.');
-                    }
-                } catch (e) {
-                    console.error('[Alarm] Check pending alarm error:', e);
-                }
+                });
+                return () => subscription.remove();
             },
         }),
         {
             name: 'alarm-storage-v2',
-            storage: createJSONStorage(() => AsyncStorage),
+            storage: createJSONStorage(() => ({
+                getItem: key => AsyncStorage.getItem(key),
+                removeItem: key => AsyncStorage.removeItem(key),
+                // Ringing state may be published before hydration. Do not persist its empty list.
+                setItem: (key, value) => storageReady ? AsyncStorage.setItem(key, value) : Promise.resolve(),
+            })),
+            onRehydrateStorage: () => (_state, error) => {
+                hydrationError = error;
+                storageReady = !error;
+                finishHydration();
+            },
             partialize: (state) => ({
                 alarms: state.alarms,
             }),

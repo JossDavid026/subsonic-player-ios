@@ -1,6 +1,6 @@
 import { create } from 'zustand/react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as SecureStore from 'expo-secure-store';
+import { accountStorage as AsyncStorage } from '../services/tvAccountStorage';
+import { accountSecureStorage as SecureStore } from '../services/tvAccountSecureStorage';
 import NetInfo from '@react-native-community/netinfo';
 import { authApi, type AuthUser } from '../api/auth';
 import { useConfigStore } from './configStore';
@@ -146,7 +146,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   skipToLocalOnly: async () => {
     await AsyncStorage.setItem(AUTH_SKIP_KEY, '1');
+    await AsyncStorage.removeItem(AUTH_USER_KEY);
+    await SecureStore.deleteItemAsync(AUTH_TOKEN_KEY);
     await useConfigStore.getState().setAppMode('local');
+    await (await import('./listeningStatsStore')).useListeningStatsStore.getState().load();
     set({ skippedLocalOnly: true, token: null, user: null });
   },
 
@@ -166,4 +169,3 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   isAdmin: () => get().user?.role === 'admin',
 }));
-

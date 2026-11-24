@@ -14,6 +14,10 @@ import { StorageAccessFramework } from 'expo-file-system/legacy';
 import { useAuthStore, useConfigStore, useThemeStore, useDialogStore } from '../store';
 import type { ServerConfig } from '../types';
 import { ServerConfigService } from '../services/ServerConfigService';
+import { showQualityPreference } from '../components/downloadQualityDialog';
+import { qualityLabel } from '../services/downloadQuality';
+import { downloadAudioNative } from '../services/downloadAudioNative';
+import { offlineStems } from '../features/automix/stemsNative';
 
 interface ServerConfigScreenProps {
   navigation?: any;
@@ -76,6 +80,8 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
 
     localLibraryPath,
     downloadLyricsForOffline,
+    defaultSongQuality,
+    defaultStemQuality,
     saveConfig,
     testConnection,
     isLoading,
@@ -414,9 +420,19 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
         <SettingsSectionCard
           icon="download-outline"
           title="Descargas"
-          description="Controla las letras offline y entra rápido al centro de descargas."
+          description="Elige la calidad que se usa al descargar y qué guardar sin conexión."
           currentTheme={currentTheme}
         >
+        {downloadAudioNative && (
+          <SettingsNavRow icon="musical-note-outline" title="Calidad de canciones"
+            subtitle={defaultSongQuality ? qualityLabel(defaultSongQuality) : 'Preguntar siempre'}
+            onPress={() => showQualityPreference('song', defaultSongQuality)} currentTheme={currentTheme} />
+        )}
+        {offlineStems?.enqueueQuality && (
+          <SettingsNavRow icon="options-outline" title="Calidad de stems"
+            subtitle={defaultStemQuality ? qualityLabel(defaultStemQuality) : 'Preguntar siempre'}
+            onPress={() => showQualityPreference('stems', defaultStemQuality)} currentTheme={currentTheme} />
+        )}
         <View style={[styles.localContainer, { backgroundColor: currentTheme.colors.background }]}>
           <View style={styles.switchContainer}>
             <View style={styles.switchLabel}>
@@ -610,7 +626,7 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
           />
           <SettingsNavRow
             icon="tv-outline"
-            title="Dispositivos"
+            title="Conexiones"
             subtitle="Vincula la app con otros dispositivos como la TV."
             onPress={() => navigation?.navigate('Devices')}
             currentTheme={currentTheme}

@@ -13,14 +13,16 @@ interface MiniPlayerProps {
 }
 
 export const MiniPlayer: React.FC<MiniPlayerProps> = ({ onPress }) => {
-  const { player, togglePlay, playNext } = usePlayerStore();
+  const currentSong = usePlayerStore(state => state.player.currentSong);
+  const isPlaying = usePlayerStore(state => state.player.isPlaying);
+  const togglePlay = usePlayerStore(state => state.togglePlay);
+  const playNext = usePlayerStore(state => state.playNext);
   const { currentTheme } = useThemeStore();
   const chrome = getThemeChrome(currentTheme);
   const sleepTimerActive = useSleepTimerStore((s) => s.isActive);
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const isCompact = width > height && height < 500;
-  const { currentSong, isPlaying } = player;
 
   if (!currentSong) {
     return null;
@@ -91,23 +93,31 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ onPress }) => {
         </View>
 
         {/* Progress bar */}
-        <View style={[styles.progressBar, { backgroundColor: chrome.mutedSurface }]}>
+        <MiniPlayerProgress primary={currentTheme.colors.primary} surface={chrome.mutedSurface} />
+      </View>
+    </View>
+  );
+};
+
+const MiniPlayerProgress = React.memo(({ primary, surface }: { primary: string; surface: string }) => {
+  const position = usePlayerStore(state => state.player.position);
+  const duration = usePlayerStore(state => state.player.duration);
+  return (
+        <View style={[styles.progressBar, { backgroundColor: surface }]}>
           <View
             style={[
               styles.progressFill,
               {
-                backgroundColor: currentTheme.colors.primary,
-                width: player.duration > 0
-                  ? `${Math.min(100, Math.max(0, (player.position / player.duration) * 100))}%`
+                backgroundColor: primary,
+                width: duration > 0
+                  ? `${Math.min(100, Math.max(0, (position / duration) * 100))}%`
                   : '0%',
               },
             ]}
           />
         </View>
-      </View>
-    </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

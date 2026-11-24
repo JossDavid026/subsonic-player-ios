@@ -1,7 +1,7 @@
 import { create } from 'zustand/react';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as SecureStore from 'expo-secure-store';
+import { accountStorage as AsyncStorage } from '../services/tvAccountStorage';
+import { accountSecureStorage as SecureStore } from '../services/tvAccountSecureStorage';
 import { readAsStringAsync, StorageAccessFramework } from 'expo-file-system/legacy';
 import type { Artist, Album, Playlist, Song, SearchResult, GlobalSearchSnapshot, GlobalSearchResults, GlobalSearchPlaylist } from '../types';
 import { getPlaylistDuplicateIndices } from '../utils/playlistDedupe';
@@ -13,6 +13,7 @@ import { useLocalMetadataStore } from './localMetadataStore';
 import { useLocalPlaylistStore } from './localPlaylistStore';
 import { useNetworkStore } from './networkStore';
 import { usePlayerStore } from './playerStore';
+import { usePersonalLibraryStore } from './personalLibraryStore';
 
 /** Encode local gallery URIs as data URLs so playlist-cloud can store a portable cover (Postgres TEXT). */
 async function playlistCoverUriForCloud(uri: string | null): Promise<string | null> {
@@ -256,6 +257,7 @@ export const useLibraryStore = create<LibraryStore>()(
     },
 
     fetchPlaylists: async () => {
+        const connection = usePersonalLibraryStore.getState().connectionKey;
         set({ isLoadingPlaylists: true });
         try {
             const playlists = await withTimeout(
@@ -263,6 +265,7 @@ export const useLibraryStore = create<LibraryStore>()(
                 PLAYLIST_FETCH_TIMEOUT_MS,
                 'playlists_fetch'
             );
+            if (usePersonalLibraryStore.getState().connectionKey !== connection) return;
             const safePlaylists = Array.isArray(playlists) ? playlists : [];
             set({ playlists: safePlaylists });
 
@@ -282,7 +285,7 @@ export const useLibraryStore = create<LibraryStore>()(
         } catch (error) {
             console.error('Error fetching playlists:', error);
         } finally {
-            set({ isLoadingPlaylists: false });
+            if (usePersonalLibraryStore.getState().connectionKey === connection) set({ isLoadingPlaylists: false });
         }
     },
 
@@ -322,6 +325,7 @@ export const useLibraryStore = create<LibraryStore>()(
         const localPlaylists = useLocalPlaylistStore.getState().playlists;
         const playbackHistory = usePlayerStore.getState().playbackHistory;
         const current = get();
+        const connection = usePersonalLibraryStore.getState().connectionKey;
 
         const recentSongs = uniqueSongs(
             playbackHistory
@@ -356,15 +360,10 @@ export const useLibraryStore = create<LibraryStore>()(
             localPlaylists: includeLocalCatalog ? uniquePlaylists(matchedLocalPlaylists) : [],
         };
 
-        const remotePlaylistSource: GlobalSearchPlaylist['source'] = 'navidrome';
-        const remotePlaylists = current.playlists
-            .filter((playlist) => includesSearchValue([playlist.name, playlist.comment, playlist.owner], normalizedQuery))
-            .map((playlist) => ({ playlist, source: remotePlaylistSource }));
-
         const initialSnapshot: GlobalSearchSnapshot = {
             results: {
                 ...baseResults,
-                remotePlaylists: includeRemoteCatalog && !isOffline ? remotePlaylists : [],
+                remotePlaylists: [],
             },
             meta: {
                 query,
@@ -401,13 +400,30 @@ export const useLibraryStore = create<LibraryStore>()(
         }
 
         try {
+            const playlists = subsonicApi.getSharedPlaylists().catch(() => []);
             const remote = await subsonicApi.search(query.trim(), 20);
-            return {
+            if (usePersonalLibraryStore.getState().connectionKey !== connection) {
+                return { ...initialSnapshot, results: buildEmptyGlobalResults() };
+            }
+            const musicSnapshot: GlobalSearchSnapshot = {
+                ...initialSnapshot,
                 results: {
                     ...initialSnapshot.results,
                     remoteSongs: uniqueSongs(remote.song || []),
                     remoteAlbums: uniqueAlbums(remote.album || []),
                     remoteArtists: uniqueArtists(remote.artist || []),
+                },
+            };
+            options?.onUpdate?.(musicSnapshot);
+            const remotePlaylists: GlobalSearchPlaylist[] = (await playlists)
+                .filter(playlist => includesSearchValue([playlist.name, playlist.comment, playlist.owner], normalizedQuery))
+                .map(playlist => ({ playlist, source: 'navidrome' }));
+            if (usePersonalLibraryStore.getState().connectionKey !== connection) {
+                return { ...initialSnapshot, results: buildEmptyGlobalResults() };
+            }
+            return {
+                results: {
+                    ...musicSnapshot.results,
                     remotePlaylists,
                 },
                 meta: {
@@ -795,14 +811,19 @@ export const useLibraryStore = create<LibraryStore>()(
         {
             name: 'subsonic-library-cache',
             storage: createJSONStorage(() => AsyncStorage),
+            merge: (persisted, current) => ({ ...current, ...(persisted as Partial<LibraryStore>), playlists: [] }),
             partialize: (state) => ({
                 artists: state.artists,
                 albums: state.albums,
-                playlists: state.playlists,
                 frequentAlbums: state.frequentAlbums,
             }),
         }
     )
 );
+
+usePersonalLibraryStore.subscribe((state, previous) => {
+    if (state.connectionKey === previous.connectionKey) return;
+    useLibraryStore.setState({ playlists: [], isLoadingPlaylists: false });
+});
 
 export default useLibraryStore;

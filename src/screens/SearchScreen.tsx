@@ -1,3 +1,4 @@
+import { usePersonalLibraryStore } from '../store/personalLibraryStore';
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   View,
@@ -38,6 +39,14 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
   const [hasSearched, setHasSearched] = useState(false);
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
   const activeSearchIdRef = useRef(0);
+  const connectionKey = usePersonalLibraryStore(state => state.connectionKey);
+  useEffect(() => {
+    activeSearchIdRef.current += 1;
+    setQuery('');
+    setSearchSnapshot(null);
+    setIsSearching(false);
+    setHasSearched(false);
+  }, [connectionKey]);
 
   const { searchGlobal } = useLibraryStore();
   const { playSong } = usePlayerStore();

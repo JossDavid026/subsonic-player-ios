@@ -12,7 +12,8 @@ import {
     ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useThemeStore, Theme, defaultTheme, useWidgetStore, WidgetStyle } from '../store';
+import { useThemeStore, Theme, defaultTheme } from '../store';
+import { WidgetPicker } from '../components/WidgetPicker';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { ThemePreview } from '../components/ThemePreview';
 import { getThemeChrome } from '../theme/chrome';
@@ -24,49 +25,11 @@ interface ThemesScreenProps {
 
 export const ThemesScreen: React.FC<ThemesScreenProps> = ({ navigation }) => {
     const { currentTheme, installedThemes, setTheme, installTheme, deleteTheme } = useThemeStore();
-    const { widgetStyle, setWidgetStyle } = useWidgetStore();
     const [themeUrl, setThemeUrl] = useState('');
     const [isDownloading, setIsDownloading] = useState(false);
     const chrome = getThemeChrome(currentTheme);
     const insets = useSafeAreaInsets();
     const [urlFocused, setUrlFocused] = useState(false);
-
-    const renderWidgetOption = (
-        label: string,
-        value: WidgetStyle,
-        selected: WidgetStyle,
-        onSelect: (style: WidgetStyle) => void,
-        colors: Theme['colors'],
-    ) => {
-        const isActive = value === selected;
-        return (
-            <TouchableOpacity
-                style={[
-                    styles.widgetCard,
-                    {
-                        backgroundColor: colors.surface,
-                        borderColor: isActive ? colors.primary : chrome.border,
-                    },
-                ]}
-                onPress={() => onSelect(value)}
-                activeOpacity={0.9}
-                accessibilityRole="radio"
-                accessibilityLabel={`Widget, estilo ${label}`}
-                accessibilityState={{ checked: isActive }}
-                aria-checked={isActive}
-            >
-                <View style={[styles.widgetPreview, { backgroundColor: colors.background }]}>
-                    <View style={[styles.widgetPreviewBar, { backgroundColor: colors.primary }]} />
-                    <View style={[styles.widgetPreviewText, { backgroundColor: colors.text }]} />
-                    <View style={[styles.widgetPreviewText, { backgroundColor: colors.textSecondary, width: '60%' }]} />
-                </View>
-                <View style={styles.widgetLabelRow}>
-                    <Text style={[styles.widgetLabel, { color: colors.text }]}>Estilo {label}</Text>
-                    {isActive && <Ionicons name="checkmark-circle" size={20} color={colors.primary} />}
-                </View>
-            </TouchableOpacity>
-        );
-    };
 
     const handleDownloadTheme = async () => {
         if (!themeUrl.trim()) return;
@@ -176,20 +139,7 @@ export const ThemesScreen: React.FC<ThemesScreenProps> = ({ navigation }) => {
                 }
                 ListFooterComponent={
                     <>
-                        <View style={[styles.widgetSection, { borderTopColor: chrome.border }]}>
-                            <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Widget</Text>
-                            <Text style={[styles.widgetSubtitle, { color: currentTheme.colors.textSecondary }]}>
-                                Elige el diseño que usará tu widget. Se aplica a todas las instancias.
-                            </Text>
-                            <View style={styles.widgetCardRow}>
-                                {renderWidgetOption('A', 'style_a', widgetStyle, setWidgetStyle, currentTheme.colors)}
-                                {renderWidgetOption('B', 'style_b', widgetStyle, setWidgetStyle, currentTheme.colors)}
-                            </View>
-                            <View style={styles.widgetCardRow}>
-                                {renderWidgetOption('C', 'style_c', widgetStyle, setWidgetStyle, currentTheme.colors)}
-                                {renderWidgetOption('D', 'style_d', widgetStyle, setWidgetStyle, currentTheme.colors)}
-                            </View>
-                        </View>
+                        <WidgetPicker />
                         <View style={[styles.downloadContainer, { borderTopColor: chrome.border }]}>
                             <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>
                                 Añadir un tema
@@ -252,15 +202,6 @@ const styles = StyleSheet.create({
     themeActions: { flexDirection: 'row', alignItems: 'center' },
     selectionMark: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
     deleteButton: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center' },
-    widgetSection: { marginTop: 24, paddingTop: 24, gap: 12, borderTopWidth: 1 },
-    widgetSubtitle: { fontSize: 14, lineHeight: 21, marginBottom: 4 },
-    widgetCardRow: { flexDirection: 'row', gap: 12 },
-    widgetCard: { flex: 1, borderRadius: 18, padding: 12, borderWidth: 2 },
-    widgetPreview: { borderRadius: 10, padding: 10, gap: 6 },
-    widgetPreviewBar: { height: 16, borderRadius: 8, width: '50%' },
-    widgetPreviewText: { height: 8, borderRadius: 4, width: '80%' },
-    widgetLabelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10 },
-    widgetLabel: { fontSize: 14, fontWeight: '600' },
     downloadContainer: { marginTop: 32, borderTopWidth: 1, paddingTop: 24, gap: 12 },
     downloadDescription: { fontSize: 14, lineHeight: 21 },
     inputLabel: { fontSize: 13, fontWeight: '600', marginTop: 4 },

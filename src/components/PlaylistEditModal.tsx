@@ -1,3 +1,4 @@
+import { requestSongDownload } from './downloadQualityDialog';
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, TextInput, Alert, Image, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -106,13 +107,13 @@ export const PlaylistEditModal: React.FC<Props> = ({ visible, playlist, onClose,
             try {
                 const { songs: playlistSongs } = await subsonicApi.getPlaylist(playlist.id);
                 onClose();
-                await downloadPlaylist(playlist, playlistSongs);
+                await requestSongDownload(playlistSongs, quality => downloadPlaylist(playlist, playlistSongs, { quality }));
             } catch (error) {
                 console.error('Error fetching playlist songs for download:', error);
             }
         } else {
             onClose();
-            await downloadPlaylist(playlist, songs);
+            await requestSongDownload(songs, quality => downloadPlaylist(playlist, songs, { quality }));
         }
     };
 

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
 
-function fixture() {
+function fixture(mocks = {}) {
   const cache = new Map();
   function load(filename) {
     filename = path.resolve(filename);
@@ -12,9 +12,11 @@ function fixture() {
     const module = { exports: {} };
     cache.set(filename, module);
     const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+      fileName: filename,
+      compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
     }).outputText;
     const localRequire = name => {
+      if (Object.hasOwn(mocks, name)) return mocks[name];
       const target = path.resolve(path.dirname(filename), name);
       if (/\.(webp|svg|png|jpg)$/.test(name)) {
         assert.ok(fs.existsSync(target), `Falta el recurso ${target}`);
@@ -26,7 +28,7 @@ function fixture() {
     new Function('require', 'module', 'exports', code)(localRequire, module, module.exports);
     return module.exports;
   }
-  return { assets: load('src/utils/identityAssets.ts'), backgrounds: load('src/utils/themeBackgroundSource.ts') };
+  return { load, assets: load('src/utils/identityAssets.ts'), backgrounds: load('src/utils/themeBackgroundSource.ts') };
 }
 
 test('cada identidad tiene fondos separados, emblema y control de avance propios', () => {
@@ -68,4 +70,36 @@ test('los temas y símbolos existentes conservan su alternativa estándar', () =
   assert.equal(assets.getIdentityIconSource('somnia', 'settings-outline'), null);
   assert.equal(assets.getIdentityIconSource('personalizado', 'play'), null);
   assert.ok(backgrounds.getThemeBackgroundImageSource(undefined, false).uri.endsWith('fondo.jpg'));
+});
+
+test('la superficie de alarmas aplica el tema activo en las dos orientaciones', () => {
+  const size = { width: 390, height: 844 };
+  const { assets, load } = fixture({
+    'react-native': { ImageBackground: 'ImageBackground', View: 'View', StyleSheet: { create: s => s }, useWindowDimensions: () => size },
+    'react-native-safe-area-context': { SafeAreaProvider: 'Provider', SafeAreaView: 'SafeArea' },
+    './AnimatedBackground': { AnimatedBackground: 'Animation' },
+  });
+  const { AlarmSurface } = load('src/components/AlarmSurface.tsx');
+  const { dvgTheme, somniaTheme } = load('src/store/identityThemes.ts');
+  function backdrop(theme) {
+    const screen = AlarmSurface({ theme, children: 'contenido' });
+    return screen.props.children[0].props.children;
+  }
+  for (const theme of [dvgTheme, somniaTheme]) {
+    for (const width of [390, 900]) {
+      size.width = width;
+      const [image, overlay] = backdrop(theme);
+      const pack = assets.getIdentityAssets(theme.flags.assetPack);
+      assert.equal(image.type, 'ImageBackground');
+      assert.equal(image.props.source, width > size.height ? pack.wallpaperWide : pack.wallpaperPortrait);
+      assert.equal(overlay.props.style.at(-1).backgroundColor, theme.flags.wallpaperOverlay);
+    }
+  }
+  const animatedBackground = { type: 'starry', topColor: '#000', bottomColor: '#123', starColor: '#fff' };
+  const [animation] = backdrop({ colors: {}, flags: { animatedBackground } });
+  assert.equal(animation.type, 'Animation');
+  assert.deepEqual(animation.props, animatedBackground);
+  const [legacy] = backdrop({ colors: {}, flags: { useBackgroundImage: true } });
+  assert.ok(legacy.props.source.uri.endsWith('fondo.jpg'));
+  assert.equal(backdrop({ colors: { background: '#121212' } })[0], null);
 });

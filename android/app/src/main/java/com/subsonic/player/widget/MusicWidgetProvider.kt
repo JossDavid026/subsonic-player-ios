@@ -13,7 +13,6 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
-import android.view.KeyEvent
 import android.widget.RemoteViews
 import com.subsonic.player.R
 import java.io.File
@@ -24,6 +23,19 @@ class MusicWidgetProvider : AppWidgetProvider() {
         for (appWidgetId in appWidgetIds) {
             renderWidget(context, appWidgetManager, appWidgetId)
         }
+        WidgetModule.notifyConsumers(context)
+    }
+
+    override fun onEnabled(context: Context) {
+        WidgetModule.notifyConsumers(context)
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        WidgetModule.notifyConsumers(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        WidgetModule.notifyConsumers(context)
     }
 
     /** Al redimensionar hay que rehacer el fondo: se genera al tamaño real del widget. */
@@ -39,19 +51,16 @@ class MusicWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val action = intent.action
-        if (action == ACTION_PLAY_PAUSE || action == ACTION_NEXT || action == ACTION_PREV) {
+        if (action == ACTION_VOLUME_DOWN || action == ACTION_VOLUME_UP) {
             try {
                 val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                val keyCode = when (action) {
-                    ACTION_PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                    ACTION_NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
-                    else -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-                }
-                audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-                audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                    if (action == ACTION_VOLUME_UP) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, 0)
             } catch (e: Exception) {
-                Log.e(TAG, "Error dispatching media event", e)
+                Log.e(TAG, "No se pudo ajustar el volumen", e)
             }
+        } else if (action in setOf(ACTION_PLAY_PAUSE, ACTION_NEXT, ACTION_PREV, ACTION_REPEAT, ACTION_SHUFFLE)) {
+            WidgetModule.dispatchControl(context, action!!)
         }
     }
 
@@ -61,6 +70,10 @@ class MusicWidgetProvider : AppWidgetProvider() {
         const val ACTION_PLAY_PAUSE = "ACTION_WIDGET_PLAY_PAUSE"
         const val ACTION_NEXT = "ACTION_WIDGET_NEXT"
         const val ACTION_PREV = "ACTION_WIDGET_PREV"
+        const val ACTION_REPEAT = "ACTION_WIDGET_REPEAT"
+        const val ACTION_SHUFFLE = "ACTION_WIDGET_SHUFFLE"
+        const val ACTION_VOLUME_DOWN = "ACTION_WIDGET_VOLUME_DOWN"
+        const val ACTION_VOLUME_UP = "ACTION_WIDGET_VOLUME_UP"
 
         const val PREFS = "WidgetPrefs"
 
@@ -75,6 +88,15 @@ class MusicWidgetProvider : AppWidgetProvider() {
             for (id in ids) renderWidget(context, manager, id)
         }
 
+        fun refreshProgress(context: Context) {
+            val style = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("style", null)
+            if (!ExampleWidgetRenderer.supports(style)) return
+            val manager = AppWidgetManager.getInstance(context)
+            for (id in manager.getAppWidgetIds(ComponentName(context, MusicWidgetProvider::class.java))) {
+                manager.partiallyUpdateAppWidget(id, ExampleWidgetRenderer.forOptions(context, style!!, manager.getAppWidgetOptions(id), true))
+            }
+        }
+
         fun renderWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val title = prefs.getString("title", null) ?: "Subsonic Player"
@@ -82,6 +104,12 @@ class MusicWidgetProvider : AppWidgetProvider() {
             val isPlaying = prefs.getBoolean("isPlaying", false)
             val coverPath = prefs.getString("coverSourcePath", null)
             val style = prefs.getString("style", null)
+
+            if (ExampleWidgetRenderer.supports(style)) {
+                appWidgetManager.updateAppWidget(appWidgetId,
+                    ExampleWidgetRenderer.forOptions(context, style!!, appWidgetManager.getAppWidgetOptions(appWidgetId)))
+                return
+            }
 
             val layoutId = layoutFor(style, appWidgetId)
             val views = RemoteViews(context.packageName, layoutId)
@@ -92,6 +120,7 @@ class MusicWidgetProvider : AppWidgetProvider() {
                 R.id.widget_btn_play,
                 if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
             )
+            views.setContentDescription(R.id.widget_btn_play, context.getString(if (isPlaying) R.string.widget_pause else R.string.widget_play))
 
             applyArtwork(context, appWidgetManager, appWidgetId, views, layoutId, coverPath)
             applyAccent(context, views, prefs.getString("primaryColor", null))
@@ -100,6 +129,12 @@ class MusicWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_btn_next, controlIntent(context, ACTION_NEXT))
             views.setOnClickPendingIntent(R.id.widget_btn_prev, controlIntent(context, ACTION_PREV))
 
+            bindOpenApp(context, views)
+
+            appWidgetManager.updateAppWidget(appWidgetId, views)
+        }
+
+        internal fun bindOpenApp(context: Context, views: RemoteViews) {
             context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launchIntent ->
                 views.setOnClickPendingIntent(
                     R.id.widget_container,
@@ -110,7 +145,6 @@ class MusicWidgetProvider : AppWidgetProvider() {
                 )
             }
 
-            appWidgetManager.updateAppWidget(appWidgetId, views)
         }
 
         /**
@@ -155,7 +189,7 @@ class MusicWidgetProvider : AppWidgetProvider() {
                 widthPx = (widthDp * density).toInt(),
                 heightPx = (heightDp * density).toInt(),
                 cornerPx = cornerPx,
-                blurDivisor = if (fullBleed) 3 else 8,
+                blurRadius = if (fullBleed) 3 else 8,
                 dimColor = if (fullBleed) 0x40000000 else 0x73000000,
                 gradientColor = if (fullBleed) 0xCC000000.toInt() else 0x66000000
             )
@@ -228,7 +262,7 @@ class MusicWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun controlIntent(context: Context, action: String): PendingIntent {
+        internal fun controlIntent(context: Context, action: String): PendingIntent {
             val intent = Intent(context, MusicWidgetProvider::class.java).setAction(action)
             return PendingIntent.getBroadcast(
                 context,

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content" android:layout_height="56dp"
+    android:orientation="horizontal" android:gravity="center">
+    <ImageButton android:id="@+id/widget_btn_prev" style="@style/WidgetExampleControl"
+        android:src="@drawable/ic_widget_prev" android:contentDescription="@string/widget_previous" />
+    <ImageButton android:id="@+id/widget_btn_play" style="@style/WidgetExampleControl"
+        android:layout_width="56dp" android:layout_height="56dp"
+        android:src="@drawable/ic_widget_play" android:contentDescription="@string/widget_play" />
+    <ImageButton android:id="@+id/widget_btn_next" style="@style/WidgetExampleControl"
+        android:src="@drawable/ic_widget_next" android:contentDescription="@string/widget_next" />
+</LinearLayout>

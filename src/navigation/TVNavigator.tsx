@@ -1,11 +1,15 @@
 import React, { useEffect } from 'react';
-import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
+import { NavigationContainer, DarkTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { View, StyleSheet, ImageBackground, Text } from 'react-native';
+import { Image, NativeModules, StyleSheet, Text, View } from 'react-native';
+import { State, usePlaybackState, usePlayWhenReady } from 'react-native-track-player';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-
-import { useThemeStore, useConfigStore, useStartupStore } from '../store';
-import { AnimatedBackground } from '../components';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useConfigStore } from '../store/configStore';
+import { useStartupStore } from '../store/startupStore';
+import { useThemeStore } from '../store/themeStore';
+import { getIdentityAssets } from '../utils/identityAssets';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 import { TVHomeScreen } from '../screens/tv/TVHomeScreen';
 import { TVPlayerScreen } from '../screens/tv/TVPlayerScreen';
 import { TVSearchScreen } from '../screens/tv/TVSearchScreen';
@@ -15,101 +19,107 @@ import { TVArtistDetailScreen } from '../screens/tv/TVArtistDetailScreen';
 import { TVPlaylistDetailScreen } from '../screens/tv/TVPlaylistDetailScreen';
 import { TVLibraryScreen } from '../screens/tv/TVLibraryScreen';
 import { TVSettingsScreen } from '../screens/tv/TVSettingsScreen';
+import { TVDownloadsScreen } from '../screens/tv/TVDownloadsScreen';
+import { TVQueueScreen } from '../screens/tv/TVQueueScreen';
+import { TVSoundScreen } from '../screens/tv/TVSoundScreen';
+import { TVStemsScreen, TVPlaylistStemsScreen } from '../screens/tv/TVStemsScreens';
+import { TVTrackOptionsScreen } from '../screens/tv/TVTrackOptionsScreen';
+import { TVRecapScreen } from '../screens/tv/TVRecapScreen';
+import { TVDeemixScreen } from '../screens/tv/TVDeemixScreen';
+import { TVDialogs } from '../screens/tv/TVDialogs';
+import { JamScreen } from '../screens/JamScreen';
+import { tv } from '../theme/tv';
+import type { TVRoutes, TVScreenProps } from './tvRoutes';
 
-const Stack = createNativeStackNavigator();
-
-export const TVNavigator: React.FC = () => {
-    const { currentTheme } = useThemeStore();
-    const { isConfigured } = useConfigStore();
-    const startupReady = useStartupStore(state => state.isReady);
-    const startupStatus = useStartupStore(state => state.status);
-
-    const navTheme = {
-        ...DefaultTheme,
-        colors: {
-            ...DefaultTheme.colors,
-            background: 'transparent',
-        },
-    };
-
-    const NavigatorContent = (
-        <Stack.Navigator
-            screenOptions={{
-                headerShown: false,
-                animation: 'fade',
-            }}
-        >
-            {!startupReady ? (
-                <Stack.Screen
-                    name="TVBoot"
-                    component={() => (
-                        <View style={styles.loadingContainer}>
-                            <Text style={[styles.loadingText, { color: currentTheme.colors.textSecondary }]}>
-                                {startupStatus === 'hydrating_config' ? 'Cargando configuracion...' : 'Preparando la app...'}
-                            </Text>
-                        </View>
-                    )}
-                />
-            ) : isConfigured ? (
-                <>
-                    <Stack.Screen name="TVHome" component={TVHomeScreen} />
-                    <Stack.Screen name="TVSearch" component={TVSearchScreen} />
-                    <Stack.Screen name="TVPlayer" component={TVPlayerScreen} />
-                    <Stack.Screen name="TVLibrary" component={TVLibraryScreen} />
-                    <Stack.Screen name="TVAlbumDetail" component={TVAlbumDetailScreen} />
-                    <Stack.Screen name="TVArtistDetail" component={TVArtistDetailScreen} />
-                    <Stack.Screen name="TVPlaylistDetail" component={TVPlaylistDetailScreen} />
-                    <Stack.Screen name="TVSettings" component={TVSettingsScreen} />
-                </>
-            ) : (
-                <Stack.Screen name="TVConnect" component={TVConnectScreen} />
-            )}
-        </Stack.Navigator>
-    );
-
-    return (
-        <SafeAreaProvider>
-            <NavigationContainer theme={navTheme}>
-                {currentTheme.flags?.animatedBackground ? (
-                    <View style={styles.container}>
-                        <AnimatedBackground {...currentTheme.flags.animatedBackground} />
-                        {NavigatorContent}
-                    </View>
-                ) : currentTheme.flags?.useBackgroundImage ? (
-                    <ImageBackground
-                        source={
-                            currentTheme.flags.backgroundImageName === 'spicetify-cat'
-                                ? require('../../assets/SpicetifyCat/assets/Purple/background.png')
-                                : require('../../assets/fondo.jpg')
-                        }
-                        style={styles.container}
-                        resizeMode="cover"
-                    >
-                        {NavigatorContent}
-                    </ImageBackground>
-                ) : (
-                    <View style={[styles.container, { backgroundColor: currentTheme.colors.background }]}>
-                        {NavigatorContent}
-                    </View>
-                )}
-            </NavigationContainer>
-        </SafeAreaProvider>
-    );
+const Stack = createNativeStackNavigator<TVRoutes>();
+const navTheme = {
+    ...DarkTheme,
+    colors: { ...DarkTheme.colors, background: 'transparent', primary: tv.accent, text: tv.text },
 };
 
+function TVBootScreen() {
+    return <View style={styles.boot}>
+        <Text accessibilityRole="header" style={styles.brand}>Subsonic Player</Text>
+        <Text style={styles.message}>Preparando tu biblioteca…</Text>
+    </View>;
+}
+
+function TVJamScreen({ navigation, route }: TVScreenProps<'TVJam'>) {
+    return <JamScreen navigation={navigation} route={route} television
+        onConfigure={() => navigation.push('TVConnect', { edit: true })} />;
+}
+
+function TVPlaybackKeepAwake() {
+    const { state } = usePlaybackState();
+    const playWhenReady = usePlayWhenReady();
+    const playing = state === State.Playing && playWhenReady === true;
+
+    useEffect(() => {
+        if (!playing) return;
+        const keepAwake = NativeModules.TVPlaybackKeepAwake;
+        keepAwake?.setPlaying(true);
+        return () => keepAwake?.setPlaying(false);
+    }, [playing]);
+
+    return null;
+}
+
+export function TVNavigator() {
+    const configured = useConfigStore(state => state.isConfigured);
+    const ready = useStartupStore(state => state.isReady);
+    const theme = useThemeStore(state => state.currentTheme);
+    const reducedMotion = useReducedMotion();
+    const assets = getIdentityAssets(theme.flags?.assetPack);
+    const photo = assets?.wallpaperWide ?? (theme.flags?.useBackgroundImage
+        ? theme.flags.backgroundImageName === 'spicetify-cat'
+            ? require('../../assets/SpicetifyCat/assets/Purple/background.png') : require('../../assets/fondo.jpg')
+        : null);
+
+    return <SafeAreaProvider>
+        <TVPlaybackKeepAwake />
+        <View style={styles.root}>
+            {photo && <Image source={photo} resizeMode="cover" style={[StyleSheet.absoluteFill, styles.wallpaper]} accessibilityIgnoresInvertColors />}
+            {theme.id !== 'default-red' && /^#[\da-f]{6}$/i.test(theme.colors.primary) && <LinearGradient pointerEvents="none"
+                colors={[`${theme.colors.primary}26`, 'transparent']} style={StyleSheet.absoluteFill}
+                start={{ x: 1, y: 0 }} end={{ x: 0, y: 1 }} />}
+            <NavigationContainer theme={navTheme}>
+                <Stack.Navigator screenOptions={{ headerShown: false, animation: reducedMotion ? 'none' : 'fade',
+                    contentStyle: styles.transparent }}>
+                    {!ready ? <Stack.Screen name="TVBoot" component={TVBootScreen} />
+                        : configured ? <Stack.Group navigationKey="configured">
+                            <Stack.Screen name="TVHome" component={TVHomeScreen} />
+                            <Stack.Screen name="TVSearch" component={TVSearchScreen} />
+                            <Stack.Screen name="TVLibrary" component={TVLibraryScreen} />
+                            <Stack.Screen name="TVDownloads" component={TVDownloadsScreen} />
+                            <Stack.Screen name="TVPlayer" component={TVPlayerScreen} />
+                            <Stack.Screen name="TVQueue" component={TVQueueScreen} />
+                            <Stack.Screen name="TVSound" component={TVSoundScreen} />
+                            <Stack.Screen name="TVStems" component={TVStemsScreen} />
+                            <Stack.Screen name="TVPlaylistStems" component={TVPlaylistStemsScreen} />
+                            <Stack.Screen name="TVTrackOptions" component={TVTrackOptionsScreen} />
+                            <Stack.Screen name="TVAlbumDetail" component={TVAlbumDetailScreen} />
+                            <Stack.Screen name="TVArtistDetail" component={TVArtistDetailScreen} />
+                            <Stack.Screen name="TVPlaylistDetail" component={TVPlaylistDetailScreen} />
+                            <Stack.Screen name="TVSettings" component={TVSettingsScreen} />
+                            <Stack.Screen name="TVRecap" component={TVRecapScreen} />
+                            <Stack.Screen name="TVDeemix" component={TVDeemixScreen} />
+                            <Stack.Screen name="TVJam" component={TVJamScreen} />
+                            <Stack.Screen name="TVConnect" component={TVConnectScreen} />
+                        </Stack.Group> : <Stack.Screen navigationKey="connect" name="TVConnect" component={TVConnectScreen} />}
+                </Stack.Navigator>
+            </NavigationContainer>
+            <TVDialogs />
+        </View>
+    </SafeAreaProvider>;
+}
+
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-    },
-    loadingContainer: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    loadingText: {
-        fontSize: 20,
-        fontWeight: '600',
-    },
+    root: { flex: 1, backgroundColor: tv.background },
+    transparent: { backgroundColor: 'transparent' },
+    wallpaper: { width: '100%', height: '100%', opacity: 0.22 },
+    boot: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 8 },
+    brand: { color: tv.text, fontSize: 42, fontFamily: tv.display },
+    message: { color: tv.muted, fontSize: 18 },
 });
 
 export default TVNavigator;

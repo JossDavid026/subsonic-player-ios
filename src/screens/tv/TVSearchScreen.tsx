@@ -1,169 +1,79 @@
-import React, { useState, useCallback, useRef, memo, useEffect } from 'react';
-import { View, Text, TextInput, StyleSheet, ScrollView, findNodeHandle } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { useLibraryStore, useThemeStore, useConfigStore, usePlayerStore } from '../../store';
-import { AlbumCard, ArtistCard, TVFocusable, TVSidebar } from '../../components';
-const FocusableCard = memo(({ children, onPress, colors, nextFocusLeft }: any) => (
-    <TVFocusable
-        onPress={onPress}
-        primaryColor={colors.primary}
-        borderRadius={12}
-        borderWidth={4}
-        nextFocusLeft={nextFocusLeft}
-        style={styles.cardWrapper}
-    >
-        {children}
-    </TVFocusable>
-));
+import React, { useEffect, useRef, useState } from 'react';
+import { Keyboard, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useLibraryStore } from '../../store/libraryStore';
+import type { TVScreenProps } from '../../navigation/tvRoutes';
+import type { GlobalSearchSnapshot } from '../../types';
+import { TVAction, TVFeedback, TVHeading, TVPage, TVSongs, TVTiles, tv, tvStyles } from './TVUI';
+import { albumTile, artistTile, playlistTile, playTVTrack } from './tvMedia';
 
-const FocusableSongCard = memo(({ song, onPress, colors, nextFocusLeft }: any) => (
-    <TVFocusable
-        onPress={onPress}
-        primaryColor={colors.primary}
-        borderRadius={12}
-        borderWidth={3}
-        nextFocusLeft={nextFocusLeft}
-        solidHighlight
-        style={[styles.songCard, { backgroundColor: colors.surface }]}
-    >
-        <Text style={[styles.songTitle, { color: colors.text }]} numberOfLines={1}>{song.title}</Text>
-        <Text style={[styles.songArtist, { color: colors.textSecondary }]} numberOfLines={1}>{song.artist}</Text>
-    </TVFocusable>
-));
+function unique<T>(items: T[], key: (item: T) => string): T[] {
+    return [...new Map(items.map(item => [key(item), item])).values()];
+}
 
-export const TVSearchScreen = ({ navigation }: any) => {
+export function TVSearchScreen({ navigation }: TVScreenProps<'TVSearch'>) {
     const [query, setQuery] = useState('');
-    const [isSearching, setIsSearching] = useState(false);
-    const [searchResults, setSearchResults] = useState<{ artists: any[]; albums: any[]; songs: any[] }>({
-        artists: [], albums: [], songs: []
-    });
+    const [requested, setRequested] = useState('');
+    const [search, setSearch] = useState<GlobalSearchSnapshot | null>(null);
+    const [focused, setFocused] = useState(false);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState(false);
+    const generation = useRef(0);
+    const input = useRef<TextInput>(null);
+    useEffect(() => () => { generation.current++; }, []);
 
-    const { currentTheme } = useThemeStore();
-    const { search } = useLibraryStore();
-    const { playSong } = usePlayerStore();
-    const { isConfigured } = useConfigStore();
-    const colors = currentTheme.colors;
-
-    const inputRef = useRef<TextInput>(null);
-    const homeButtonRef = useRef<any>(null);
-    const [homeNodeHandle, setHomeNodeHandle] = useState<number | undefined>(undefined);
-    const [inputNodeHandle, setInputNodeHandle] = useState<number | undefined>(undefined);
-
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            if (homeButtonRef.current) setHomeNodeHandle(findNodeHandle(homeButtonRef.current) ?? undefined);
-            if (inputRef.current) setInputNodeHandle(findNodeHandle(inputRef.current) ?? undefined);
-        }, 400);
-        return () => clearTimeout(timer);
-    }, []);
-
-    const handleSearch = useCallback(async () => {
-        if (!query.trim() || !isConfigured) return;
-        setIsSearching(true);
+    const submit = async () => {
+        const term = query.trim();
+        if (!term) { input.current?.focus(); return; }
+        Keyboard.dismiss();
+        const request = ++generation.current;
+        setRequested(term);
+        setSearch(null);
+        setError(false);
+        setLoading(true);
         try {
-            const results = await search(query.trim());
-            setSearchResults({
-                artists: results.artist || [],
-                albums: results.album || [],
-                songs: results.song || [],
+            const snapshot = await useLibraryStore.getState().searchGlobal(term, {
+                onUpdate: partial => { if (request === generation.current) setSearch(partial); },
             });
-        } catch (error) {
-            console.error('Search failed', error);
+            if (request === generation.current) setSearch(snapshot);
+        } catch {
+            if (request === generation.current) setError(true);
         } finally {
-            setIsSearching(false);
+            if (request === generation.current) setLoading(false);
         }
-    }, [query, isConfigured, search]);
+    };
 
-    return (
-        <View style={styles.container}>
-            <TVSidebar homeButtonRef={homeButtonRef} firstContentNodeHandle={inputNodeHandle} />
+    const results = search?.results;
+    const songs = results ? unique([...results.remoteSongs, ...results.recentSongs, ...results.localSongs], item => item.id) : [];
+    const albums = results ? unique([...results.localAlbums, ...results.remoteAlbums], item => item.id) : [];
+    const artists = results ? unique([...results.localArtists, ...results.remoteArtists], item => item.id) : [];
+    const playlists = results ? unique([...results.localPlaylists, ...results.remotePlaylists.map(item => item.playlist)], item => item.id) : [];
+    const found = songs.length + albums.length + artists.length + playlists.length;
 
-            <View style={styles.mainContent}>
-                <View style={[styles.searchHeader, { borderBottomColor: 'rgba(255,255,255,0.1)' }]}>
-                    <Ionicons name="search" size={24} color={colors.textSecondary} style={{ marginRight: 10 }} />
-                    <TextInput
-                        ref={inputRef}
-                        style={[styles.searchInput, { color: colors.text }]}
-                        placeholder="Buscar artistas, álbumes o canciones..."
-                        placeholderTextColor={colors.textSecondary}
-                        value={query}
-                        onChangeText={setQuery}
-                        onSubmitEditing={handleSearch}
-                        returnKeyType="search"
-                    />
-                </View>
-
-                {isSearching ? (
-                    <Text style={[styles.message, { color: colors.textSecondary }]}>Buscando...</Text>
-                ) : (
-                    <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
-                        {searchResults.songs.length > 0 && (
-                            <>
-                                <Text style={[styles.sectionTitle, { color: colors.text }]}>Canciones</Text>
-                                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalRow}>
-                                    {searchResults.songs.map((song) => (
-                                        <FocusableSongCard key={song.id} song={song} colors={colors}
-                                            onPress={() => playSong(song, searchResults.songs)}
-                                            nextFocusLeft={homeNodeHandle} />
-                                    ))}
-                                </ScrollView>
-                            </>
-                        )}
-                        {searchResults.albums.length > 0 && (
-                            <>
-                                <Text style={[styles.sectionTitle, { color: colors.text }]}>Álbumes</Text>
-                                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalRow}>
-                                    {searchResults.albums.map((album) => (
-                                        <FocusableCard key={album.id} colors={colors}
-                                            onPress={() => navigation.navigate('TVAlbumDetail', { albumId: album.id, albumName: album.name })}
-                                            nextFocusLeft={homeNodeHandle}>
-                                            <View pointerEvents="none">
-                                                <AlbumCard album={album} size={90} onPress={() => { }} />
-                                            </View>
-                                        </FocusableCard>
-                                    ))}
-                                </ScrollView>
-                            </>
-                        )}
-                        {searchResults.artists.length > 0 && (
-                            <>
-                                <Text style={[styles.sectionTitle, { color: colors.text }]}>Artistas</Text>
-                                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalRow}>
-                                    {searchResults.artists.map((artist) => (
-                                        <FocusableCard key={artist.id} colors={colors}
-                                            onPress={() => navigation.navigate('TVArtistDetail', { artistId: artist.id, artistName: artist.name })}
-                                            nextFocusLeft={homeNodeHandle}>
-                                            <View pointerEvents="none">
-                                                <ArtistCard artist={artist} size={80} onPress={() => { }} />
-                                            </View>
-                                        </FocusableCard>
-                                    ))}
-                                </ScrollView>
-                            </>
-                        )}
-                        <View style={{ height: 100 }} />
-                    </ScrollView>
-                )}
-            </View>
+    return <TVPage preferred="search">
+        <TVHeading title="Buscar" detail="Encuentra canciones, álbumes, artistas y playlists." />
+        <Text nativeID="tv-search-label" style={tvStyles.fieldLabel}>Nombre o título</Text>
+        <View style={tvStyles.row}>
+            <TextInput ref={input} accessibilityLabel="Nombre o título" style={[tvStyles.input, styles.input, focused && styles.focus]}
+                value={query} onChangeText={setQuery} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+                placeholder="Escribe para buscar" placeholderTextColor={tv.muted} returnKeyType="search"
+                autoCapitalize="none" onSubmitEditing={() => void submit()} />
+            <TVAction label="Buscar" focusKey="search" icon="search-outline" filled onPress={() => void submit()} />
         </View>
-    );
-};
+        {loading && !found && <TVFeedback title={`Buscando «${requested}»…`} busy />}
+        {error && <TVFeedback title="No se pudo completar la búsqueda" detail="Vuelve a intentarlo." />}
+        {!loading && !error && requested && !found && <TVFeedback title={`Sin resultados para «${requested}»`}
+            detail={search?.meta.isOffline ? 'Solo se consultaron los datos disponibles sin conexión.' : 'Prueba con otro nombre o título.'} />}
+        <TVTiles title="Álbumes" namespace="search/album" rail items={albums.map(item => albumTile(item, navigation))} />
+        <TVTiles title="Artistas" namespace="search/artist" rail items={artists.map(item => artistTile(item, navigation))} />
+        <TVTiles title="Playlists" namespace="search/playlist" rail items={playlists.map(playlist => playlistTile(playlist, navigation))} />
+        {songs.length > 0 && <View style={tvStyles.section}>
+            <Text style={tvStyles.sectionTitle}>Canciones</Text>
+            <TVSongs songs={songs} onPlay={song => void playTVTrack(song, songs, navigation)} />
+        </View>}
+    </TVPage>;
+}
 
 const styles = StyleSheet.create({
-    container: { flex: 1, flexDirection: 'row', padding: 27, overflow: 'hidden' },
-    mainContent: { flex: 1, padding: 30, paddingLeft: 40 },
-    searchHeader: {
-        flexDirection: 'row', alignItems: 'center',
-        marginBottom: 20, borderBottomWidth: 2, paddingBottom: 10,
-    },
-    searchInput: { flex: 1, fontSize: 18, fontWeight: 'bold' },
-    message: { fontSize: 18, marginTop: 40, textAlign: 'center' },
-    sectionTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 15, marginTop: 10 },
-    horizontalRow: { marginBottom: 30, paddingBottom: 15, paddingTop: 5, paddingLeft: 4 },
-    cardWrapper: { marginRight: 15, borderRadius: 12 },
-    songCard: { width: 160, padding: 12, borderRadius: 12, justifyContent: 'center', marginRight: 15 },
-    songTitle: { fontSize: 14, fontWeight: 'bold', marginBottom: 4 },
-    songArtist: { fontSize: 12 },
+    input: { flex: 1, minWidth: 160 },
+    focus: { borderColor: tv.accent },
 });
-
-export default TVSearchScreen;

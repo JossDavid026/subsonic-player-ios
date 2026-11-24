@@ -1,16 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- minHeight 40dp dejaba encoger el widget hasta aplastar el contenido. Los
-     cuatro estilos necesitan unos 60dp para la píldora y ~110dp para el resto,
-     que es lo que pide targetCellHeight. -->
+<!-- Los nuevos diseños cambian a una variante compacta al reducir el tamaño.
+     68dp deja sitio para los controles de 56dp y los márgenes. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_music_description"
     android:initialLayout="@layout/widget_music_style_a"
-    android:minHeight="60dp"
-    android:minResizeHeight="60dp"
+    android:minHeight="110dp"
+    android:minResizeHeight="68dp"
     android:minResizeWidth="180dp"
     android:minWidth="180dp"
-    android:maxResizeHeight="240dp"
-    android:maxResizeWidth="480dp"
+    android:maxResizeHeight="480dp"
+    android:maxResizeWidth="720dp"
     android:previewLayout="@layout/widget_music_style_a"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"

@@ -53,6 +53,9 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, curr
     activeIndex,
     reload,
     forceRefresh: handleForceRefresh,
+    warning,
+    instrumental,
+    provider,
   } = lyricsState;
 
   const scrollViewRef = useRef<ScrollView>(null);
@@ -83,6 +86,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, curr
   }, [lyrics]);
 
   const statusPills = [
+    provider ? { icon: 'musical-notes-outline' as const, text: provider } : null,
     lyricsFormat === 'synced'
       ? { icon: 'pulse-outline' as const, text: 'Sincronizada' }
       : lyricsFormat === 'plain'
@@ -127,7 +131,11 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, curr
     <View style={styles.container}>
       {isLoading ? (
         <View style={styles.center}>
-          <Text style={{ color: currentTheme.colors.textSecondary, fontSize: 16 }}>Buscando letras sincronizadas...</Text>
+          <Text style={{ color: currentTheme.colors.textSecondary, fontSize: 16 }}>Buscando letras...</Text>
+        </View>
+      ) : instrumental ? (
+        <View style={styles.center}>
+          <EmptyStateCard icon="musical-notes-outline" title="Pista instrumental" description="El proveedor identifica esta grabación como instrumental." actionLabel={!isOffline ? 'Buscar de nuevo' : undefined} onAction={!isOffline ? handleForceRefresh : undefined} />
         </View>
       ) : error ? (
         <View style={styles.center}>
@@ -154,6 +162,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, curr
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.topStatusArea}>
+            {warning ? <Text accessibilityRole="alert" style={[styles.helperText, { color: currentTheme.colors.textSecondary }]}>{warning}</Text> : null}
             <View style={styles.pillsWrap}>
               {statusPills.map((pill) => (
                 <View key={pill.text} style={[styles.sourceBadge, { backgroundColor: currentTheme.colors.surface }]}>
@@ -173,7 +182,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, curr
                 >
                   <Ionicons name="refresh-outline" size={14} color={currentTheme.colors.text} />
                   <Text style={[styles.refreshButtonText, { color: currentTheme.colors.text }]}>
-                    {isRefreshingCache ? 'Actualizando...' : 'Forzar recache'}
+                    {isRefreshingCache ? 'Actualizando...' : 'Actualizar letra'}
                   </Text>
                 </TouchableOpacity>
               ) : null}
@@ -196,7 +205,7 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, curr
             ) : null}
           </View>
           {lyrics?.map((line, index) => {
-            const isPlain = lyrics!.length === 1 && line.time === 0;
+            const isPlain = lyricsFormat !== 'synced';
             const isSynced = !isPlain;
             const isActive = isSynced && activeIndex >= 0 && index === activeIndex;
             const distance =

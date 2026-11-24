@@ -104,6 +104,24 @@ concluyentes —es admin, no lo es, no hay credenciales— mantienen los cinco m
 Es el mismo patrón que el `AbortError` que daba jobs por fallidos: tratar un
 tropiezo momentáneo como un veredicto.
 
+## «Existe» no es lo mismo que «sirve»
+
+La tarjeta para pegar el ARL se mostraba sólo cuando el estado decía que **no
+había** ninguno guardado. Parecía correcto: puesto uno, el formulario sobra.
+
+No lo es, porque el ARL caduca sin dejar de existir. En cuanto la sesión de Deezer
+se cayó, deemix empezó a contestar «no tiene sesión de Deezer activa; vuelve a
+guardar el ARL» y el usuario se encontró con que **la app no tenía dónde pegarlo**:
+el estado seguía diciendo `hasArl: true`, así que el único campo capaz de arreglarlo
+estaba oculto precisamente por la condición que el fallo hacía cierta. El endpoint
+de borrado (`DELETE /v1/deemix/arl`) existía en el cliente desde el principio, pero
+ninguna pantalla lo llamaba.
+
+Ahora la tarjeta está siempre: con ARL guardado muestra la cuenta y ofrece
+**Cambiar** y **Quitar**; el ARL compartido del servidor sólo se puede reemplazar,
+no borrar. La regla general es que un indicador de presencia no debe gobernar el
+acceso a la única acción que repara la ausencia de validez.
+
 ## Decisiones y alternativas descartadas
 
 **No se tocan los ajustes globales de deemix.** La opción evidente para dirigir cada
@@ -202,6 +220,11 @@ Lo que cambia respecto a la web no es la lógica, sino el entorno:
 - **El sondeo se suspende en segundo plano.** Las descargas corren en el servidor;
   seguir preguntando desde el teléfono mientras la app no está visible sólo gasta
   batería y datos. `AppState` corta el temporizador al salir y lo reanuda al volver.
+  Desde el 2026-11-12 también se exige foco de pantalla. Cada suspensión o reinicio
+  invalida el ciclo anterior: una respuesta tardía no consulta importaciones ni
+  programa otro timeout. Las descargas del servidor continúan. En una hora
+  simulada, los 180 sondeos en reposo o 1.440 con trabajos activos pasan a cero
+  fuera de primer plano; con pantalla activa se conserva la frecuencia.
 - **`FlatList` en vez de lista completa**, con los controles como cabecera y la cola
   como pie, para no renderizar resultados fuera de pantalla.
 - **`KeyboardAvoidingView`** y `Keyboard.dismiss()` al buscar o guardar el ARL: el
@@ -224,7 +247,7 @@ versiones con Git**: `playlist-cloud/api/src/deemix.js` (módulo y worker) y
 ## Limitaciones conocidas
 
 - **El ARL caduca** (meses, o al cambiar la contraseña de Deezer o cerrar sesiones).
-  Cuando ocurre, el estado deja de considerarlo válido y hay que pegarlo de nuevo.
+  Cuando ocurre hay que pegarlo de nuevo desde la tarjeta «Cuenta de Deezer».
 - **No se descargan artistas completos**; hay que elegir álbumes o canciones.
 - **Sin notificación al terminar.** Si la app está cerrada, el usuario se entera al
   volver a abrirla. La infraestructura de notificaciones de

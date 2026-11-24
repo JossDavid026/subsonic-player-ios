@@ -1,20 +1,34 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, ScrollView, Share } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, TextInput, ScrollView, Share, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import QRCode from 'react-native-qrcode-svg';
+import { useIsFocused } from '@react-navigation/native';
+import { TVFocusable } from '../components/TVFocusable';
+import { TVBack, TVHeading, TVPage, tv, tvStyles } from './tv/TVUI';
+import { createJamPublisher, startJamSync } from '../services/JamSync';
 import { authApi, type JamMember, type JamSession } from '../api/auth';
 import { useAuthStore, useConfigStore, useThemeStore, usePlayerStore, useDialogStore } from '../store';
 
 interface JamScreenProps {
   navigation?: any;
   route?: { params?: { code?: string } };
+  television?: boolean;
+  onConfigure?: () => void;
 }
 
 const JAM_WS_BASE = 'wss://playlists.dvguzman.com/ws/jam';
 const STATUS_GREEN = '#1DB954';
 const STATUS_AMBER = '#f5b041';
 
-export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
+function JamButton({ television, label, disabled, style, onPress, children }: {
+  television: boolean; label: string; disabled?: boolean; style: StyleProp<ViewStyle>; onPress: () => void; children: React.ReactNode;
+}) {
+  if (!television) return <TouchableOpacity style={style} onPress={onPress} disabled={disabled}>{children}</TouchableOpacity>;
+  return <TVFocusable style={[style, disabled && styles.tvDisabled]} focusKey={`jam/${label}`}
+    label={label} primaryColor={tv.accent} focusable={!disabled} onPress={onPress}>{children}</TVFocusable>;
+}
+
+export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route, television = false, onConfigure }) => {
   const { currentTheme } = useThemeStore();
   const { token, user } = useAuthStore();
   const { appMode, getCloudFingerprint } = useConfigStore();
@@ -31,28 +45,18 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
   const [liveSyncEnabled, setLiveSyncEnabled] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [isWsReconnecting, setIsWsReconnecting] = useState(false);
-  const playerRef = useRef(player);
+  const focused = useIsFocused();
   const suppressPushUntilRef = useRef(0);
-  const lastPushedRef = useRef<{ key: string; at: number } | null>(null);
-  const lastImmediateStateRef = useRef('');
   const lastRemoteSeekAtRef = useRef(0);
   const lastRemoteToggleAtRef = useRef(0);
   const autoJoinDoneRef = useRef(false);
-  const jamWsRef = useRef<WebSocket | null>(null);
   const queueRevisionRef = useRef(queueRevision);
-  const wsReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const wsReconnectAttemptRef = useRef(0);
-  const wsShouldReconnectRef = useRef(true);
   const deepLinkCode = String(route?.params?.code || '').trim().toUpperCase();
 
   const cloudFingerprint = useMemo(() => getCloudFingerprint(), [appMode, getCloudFingerprint]);
   const canUseJam = Boolean(token && user && appMode === 'cloud' && cloudFingerprint);
   const isHost = Boolean(session && user?.email && session.hostEmail?.toLowerCase() === user.email.toLowerCase());
   const inviteDeepLink = session ? `subsonic-player://jam?code=${encodeURIComponent(session.code)}` : '';
-
-  useEffect(() => {
-    playerRef.current = player;
-  }, [player]);
 
   useEffect(() => {
     queueRevisionRef.current = queueRevision;
@@ -112,7 +116,8 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
     return { label: 'En espera', color: currentTheme.colors.textSecondary };
   };
 
-  const applyRemoteQueueUpdate = async (queue: any, now: number) => {
+  const applyRemoteQueueUpdate = async (queue: any, now: number, current = () => true) => {
+    if (!current()) return;
     const remoteSongs = Array.isArray(queue?.songs) ? queue.songs : [];
     if (remoteSongs.length === 0) return;
     const remoteCurrentSongId = queue?.currentSongId || remoteSongs[0]?.id;
@@ -122,7 +127,11 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
     const expectedRemotePos = remotePlaying
       ? remotePos + Math.max(0, now - remoteUpdatedAtMs)
       : remotePos;
-    const local = playerRef.current;
+    const local = usePlayerStore.getState().player;
+    if (local.radioPrivate) {
+      setHasRemoteQueueUpdate(true);
+      return;
+    }
     const localIds = (local.queue || []).map((s: any) => s.id).join('|');
     const remoteIds = remoteSongs.map((s: any) => s.id).join('|');
     const needQueueReload = localIds !== remoteIds;
@@ -131,6 +140,7 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
       const target = remoteSongs.find((s: any) => s.id === remoteCurrentSongId) || remoteSongs[0];
       await playSong(target, remoteSongs);
     }
+    if (!current()) return;
     const refreshed = usePlayerStore.getState().player;
     const nowAfterApply = Date.now();
     const driftMs = Math.abs(Number(refreshed.position || 0) - expectedRemotePos);
@@ -138,6 +148,7 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
       await usePlayerStore.getState().seekTo(expectedRemotePos);
       lastRemoteSeekAtRef.current = nowAfterApply;
     }
+    if (!current()) return;
     if (
       remotePlaying !== refreshed.isPlaying &&
       nowAfterApply - lastRemoteToggleAtRef.current > 3000
@@ -145,6 +156,7 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
       await usePlayerStore.getState().togglePlay();
       lastRemoteToggleAtRef.current = nowAfterApply;
     }
+    if (!current()) return;
     suppressPushUntilRef.current = Date.now() + 2200;
     setHasRemoteQueueUpdate(false);
   };
@@ -156,142 +168,62 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
   }, [deepLinkCode]);
 
   useEffect(() => {
-    if (!session || !token) return;
-    const id = setInterval(async () => {
-      try {
-        const now = Date.now();
+    if (!session?.code || !token) return;
+    let disposed = false;
+    const currentAccount = () => !disposed && useAuthStore.getState().token === token;
+    const receiveQueue = async (queue: any, current: () => boolean) => {
+      if (!current() || !currentAccount()) return;
+      const revision = Number(queue?.revision || 1);
+      if (revision <= queueRevisionRef.current) return;
+      queueRevisionRef.current = revision;
+      setQueueRevision(revision);
+      const updatedBy = queue?.updatedByEmail || null;
+      setQueueUpdatedBy(updatedBy);
+      if (updatedBy && updatedBy !== user?.email) {
+        if (liveSyncEnabled) await applyRemoteQueueUpdate(queue, Date.now(), () => current() && currentAccount());
+        else setHasRemoteQueueUpdate(true);
+      }
+    };
+    const publish = createJamPublisher(async payload => {
+      const saved = await authApi.setJamQueue(token, session.code, payload);
+      if (!currentAccount()) return;
+      const revision = Number(saved.queue?.revision || queueRevisionRef.current);
+      queueRevisionRef.current = Math.max(queueRevisionRef.current, revision);
+      setQueueRevision(queueRevisionRef.current);
+      setQueueUpdatedBy(saved.queue?.updatedByEmail || user?.email || null);
+    }, currentAccount);
+    const publishLocal = async () => {
+      if (!currentAccount() || !liveSyncEnabled || !isHost || Date.now() < suppressPushUntilRef.current) return;
+      const local = usePlayerStore.getState().player;
+      if (local.radioPrivate || !local.queue?.length) return;
+      await publish({ songs: local.queue, currentSongId: local.currentSong?.id || local.queue[0]?.id || null,
+        positionMs: Math.max(0, Math.floor(Number(local.position || 0))), isPlaying: Boolean(local.isPlaying) });
+    };
+    const stop = startJamSync({
+      live: liveSyncEnabled, focused,
+      url: `${JAM_WS_BASE}?code=${encodeURIComponent(session.code)}&token=${encodeURIComponent(token)}`,
+      onConnection: (connected, reconnecting) => { setWsConnected(connected); setIsWsReconnecting(reconnecting); },
+      onQueue: receiveQueue,
+      refresh: async current => {
+        if (!currentAccount()) return;
         const next = await authApi.getJamSession(token, session.code);
+        if (!current() || !currentAccount()) return;
         setSession(next.session);
         setMembers(next.members || []);
         const q = await authApi.getJamQueue(token, session.code);
-        const nextRevision = Number(q?.queue?.revision || 1);
-        if (nextRevision > queueRevision) {
-          setQueueRevision(nextRevision);
-          const updatedBy = q?.queue?.updatedByEmail || null;
-          setQueueUpdatedBy(updatedBy);
-          if (updatedBy && updatedBy !== user?.email) {
-            if (!liveSyncEnabled) setHasRemoteQueueUpdate(true);
-            if (liveSyncEnabled) {
-              await applyRemoteQueueUpdate(q?.queue, now);
-            }
-          }
-        }
-
-        if (liveSyncEnabled && isHost && now >= suppressPushUntilRef.current) {
-          const local = playerRef.current;
-          if (local.queue && local.queue.length > 0) {
-            const payload = {
-              songs: local.queue,
-              currentSongId: local.currentSong?.id || local.queue[0]?.id || null,
-              positionMs: Math.max(0, Math.floor(Number(local.position || 0))),
-              isPlaying: Boolean(local.isPlaying),
-            };
-            const ids = payload.songs.map((s: any) => s.id).join('|');
-            const key = `${ids}|${payload.currentSongId || ''}|${payload.isPlaying ? 1 : 0}|${Math.floor(payload.positionMs / 6000)}`;
-            const prev = lastPushedRef.current;
-            if (!prev || prev.key !== key || now - prev.at > 8000) {
-              const saved = await authApi.setJamQueue(token, session.code, payload);
-              setQueueRevision(Number(saved.queue?.revision || queueRevisionRef.current));
-              setQueueUpdatedBy(saved.queue?.updatedByEmail || user?.email || null);
-              lastPushedRef.current = { key, at: now };
-            }
-          }
-        }
-      } catch {
-        // Ignore periodic refresh errors to avoid UI spam.
-      }
-    }, 2000);
-    return () => clearInterval(id);
-  }, [session, token, user?.email, liveSyncEnabled, playSong, isHost]);
-
-  useEffect(() => {
-    if (!session?.code || !token) return;
-    wsShouldReconnectRef.current = true;
-    const wsUrl = `${JAM_WS_BASE}?code=${encodeURIComponent(session.code)}&token=${encodeURIComponent(token)}`;
-    const connect = () => {
-      const ws = new WebSocket(wsUrl);
-      jamWsRef.current = ws;
-      ws.onopen = () => {
-        wsReconnectAttemptRef.current = 0;
-        setWsConnected(true);
-        setIsWsReconnecting(false);
-      };
-      ws.onclose = () => {
-        setWsConnected(false);
-        if (!wsShouldReconnectRef.current) return;
-        const attempt = Math.min(wsReconnectAttemptRef.current + 1, 6);
-        wsReconnectAttemptRef.current = attempt;
-        setIsWsReconnecting(true);
-        const delay = Math.min(1000 * (2 ** (attempt - 1)), 10000);
-        if (wsReconnectTimerRef.current) clearTimeout(wsReconnectTimerRef.current);
-        wsReconnectTimerRef.current = setTimeout(connect, delay);
-      };
-      ws.onerror = () => {
-        setWsConnected(false);
-        setIsWsReconnecting(true);
-      };
-      ws.onmessage = (evt) => {
-        try {
-          const data = JSON.parse(String(evt.data || '{}'));
-          if (data?.type !== 'jam_queue_updated' || !data?.queue) return;
-          const updatedBy = data.queue?.updatedByEmail || null;
-          setQueueUpdatedBy(updatedBy);
-          setQueueRevision(Number(data.queue?.revision || queueRevisionRef.current));
-          if (updatedBy && updatedBy !== user?.email) {
-            if (!liveSyncEnabled) {
-              setHasRemoteQueueUpdate(true);
-              return;
-            }
-            applyRemoteQueueUpdate(data.queue, Date.now()).catch(() => {});
-          }
-        } catch {
-          // ignore malformed ws frames
-        }
-      };
-    };
-    connect();
-    return () => {
-      wsShouldReconnectRef.current = false;
-      if (wsReconnectTimerRef.current) {
-        clearTimeout(wsReconnectTimerRef.current);
-        wsReconnectTimerRef.current = null;
-      }
-      const currentWs = jamWsRef.current;
-      jamWsRef.current = null;
-      try {
-        currentWs?.close?.();
-      } catch {}
-      setWsConnected(false);
-      setIsWsReconnecting(false);
-    };
-  }, [session?.code, token, liveSyncEnabled, user?.email]);
-
-  useEffect(() => {
-    if (!session || !token || !liveSyncEnabled || !isHost) return;
-    const songs = player.queue || [];
-    if (songs.length === 0) return;
-    const stateKey = `${session.code}|${player.currentSong?.id || songs[0]?.id || ''}|${player.isPlaying ? 1 : 0}`;
-    if (lastImmediateStateRef.current === stateKey) return;
-    lastImmediateStateRef.current = stateKey;
-
-    const now = Date.now();
-    const payload = {
-      songs,
-      currentSongId: player.currentSong?.id || songs[0]?.id || null,
-      positionMs: Math.max(0, Math.floor(Number(player.position || 0))),
-      isPlaying: Boolean(player.isPlaying),
-    };
-
-    authApi.setJamQueue(token, session.code, payload)
-      .then((saved) => {
-        setQueueRevision(Number(saved.queue?.revision || queueRevisionRef.current));
-        setQueueUpdatedBy(saved.queue?.updatedByEmail || user?.email || null);
-        lastPushedRef.current = { key: stateKey, at: now };
-      })
-      .catch(() => {
-        // Ignore transient network errors; periodic sync will retry.
-      });
-  }, [session?.code, token, liveSyncEnabled, isHost, player.isPlaying, player.currentSong?.id]);
+        if (!current() || !currentAccount()) return;
+        await receiveQueue(q?.queue, current);
+        if (current()) await publishLocal();
+      },
+    });
+    // Enabling sync also applies a queue already seen in manual mode.
+    if (liveSyncEnabled && !isHost) queueRevisionRef.current = 0;
+    const unsubscribePlayer = usePlayerStore.subscribe((state, previous) => {
+      if (state.player !== previous.player) void publishLocal().catch(() => {});
+    });
+    void publishLocal().catch(() => {});
+    return () => { disposed = true; unsubscribePlayer(); stop(); };
+  }, [session?.code, token, user?.email, liveSyncEnabled, isHost, liveSyncEnabled || focused]);
 
   const assertReady = (): boolean => {
     if (!token) {
@@ -391,9 +323,9 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
     try {
       const saved = await authApi.setJamQueue(token, session.code, {
         songs,
-        currentSongId: player.currentSong?.id || songs[0]?.id || null,
-        positionMs: Math.max(0, Math.floor(Number(player.position || 0))),
-        isPlaying: Boolean(player.isPlaying),
+        currentSongId: (player.radioPrivate ? songs[player.currentIndex]?.id : player.currentSong?.id) || songs[0]?.id || null,
+        positionMs: player.radioPrivate ? 0 : Math.max(0, Math.floor(Number(player.position || 0))),
+        isPlaying: !player.radioPrivate && Boolean(player.isPlaying),
       });
       setQueueRevision(Number(saved.queue?.revision || queueRevision));
       setQueueUpdatedBy(saved.queue?.updatedByEmail || user?.email || null);
@@ -451,9 +383,8 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
     }
   };
 
-  return (
-    <ScrollView style={[styles.container, { backgroundColor: currentTheme.colors.background }]} contentContainerStyle={styles.content}>
-      <Text style={[styles.title, { color: currentTheme.colors.text }]}>Jam (beta)</Text>
+  const content = <>
+      {!television && <Text style={[styles.title, { color: currentTheme.colors.text }]}>Jam (beta)</Text>}
       <Text style={[styles.subtitle, { color: currentTheme.colors.textSecondary }]}>
         Escucha con otros usuarios en la misma nube Navidrome, con sincronización más clara y estable.
       </Text>
@@ -463,9 +394,10 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
           <Text style={[styles.cardText, { color: currentTheme.colors.textSecondary }]}>
             Para usar Jam necesitas iniciar sesión, estar en modo Nube y tener Navidrome configurado.
           </Text>
-          <TouchableOpacity style={[styles.button, { backgroundColor: currentTheme.colors.primary }]} onPress={() => navigation?.navigate('ServerConfig')}>
+          <JamButton television={television} label="Ir a Configuración" style={[styles.button, { backgroundColor: currentTheme.colors.primary }]}
+            onPress={onConfigure ?? (() => navigation?.navigate('ServerConfig'))}>
             <Text style={[styles.buttonText, { color: currentTheme.colors.black }]}>Ir a Configuración</Text>
-          </TouchableOpacity>
+          </JamButton>
         </View>
       )}
 
@@ -482,10 +414,10 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
           </View>
         </View>
 
-        <TouchableOpacity style={[styles.button, { backgroundColor: currentTheme.colors.primary }]} onPress={handleCreate} disabled={isLoading || !canUseJam}>
+        <JamButton television={television} label="Crear Jam" style={[styles.button, { backgroundColor: currentTheme.colors.primary }]} onPress={handleCreate} disabled={isLoading || !canUseJam}>
           <Ionicons name="add-circle-outline" size={18} color={currentTheme.colors.black} />
           <Text style={[styles.buttonText, { color: currentTheme.colors.black }]}>Crear Jam</Text>
-        </TouchableOpacity>
+        </JamButton>
 
         <View style={styles.row}>
           <TextInput
@@ -503,9 +435,9 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
               },
             ]}
           />
-          <TouchableOpacity style={[styles.joinButton, { backgroundColor: currentTheme.colors.surface }]} onPress={handleJoin} disabled={isLoading || !canUseJam}>
+          <JamButton television={television} label="Unirme" style={[styles.joinButton, { backgroundColor: currentTheme.colors.surface }]} onPress={handleJoin} disabled={isLoading || !canUseJam}>
             <Text style={{ color: currentTheme.colors.text, fontWeight: '700' }}>Unirme</Text>
-          </TouchableOpacity>
+          </JamButton>
         </View>
       </View>
 
@@ -544,7 +476,7 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
           </View>
 
           <View style={styles.row}>
-            <TouchableOpacity
+            <JamButton television={television} label="Enviar mi cola"
               style={[styles.button, { flex: 1, backgroundColor: currentTheme.colors.primary }]}
               onPress={handlePushQueue}
               disabled={isLoading || !isHost}
@@ -552,32 +484,32 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
               <Text style={[styles.buttonText, { color: currentTheme.colors.black }]}>
                 {isHost ? 'Enviar mi cola' : 'Solo host'}
               </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
+            </JamButton>
+            <JamButton television={television} label="Cargar cola Jam"
               style={[styles.button, { flex: 1, backgroundColor: currentTheme.colors.surface, borderWidth: 1, borderColor: currentTheme.colors.textSecondary }]}
               onPress={handlePullQueue}
               disabled={isLoading}
             >
               <Text style={[styles.buttonText, { color: currentTheme.colors.text }]}>Cargar cola Jam</Text>
-            </TouchableOpacity>
+            </JamButton>
           </View>
 
-          <TouchableOpacity
+          {!television && <JamButton television={false} label="Compartir invitación"
             style={[styles.button, { backgroundColor: currentTheme.colors.surface, borderWidth: 1, borderColor: currentTheme.colors.textSecondary }]}
             onPress={handleInviteNearby}
           >
             <Ionicons name="qr-code-outline" size={18} color={currentTheme.colors.text} />
             <Text style={[styles.buttonText, { color: currentTheme.colors.text }]}>Compartir invitación</Text>
-          </TouchableOpacity>
+          </JamButton>}
 
-          <TouchableOpacity
+          <JamButton television={television} label="Sincronización en vivo"
             style={[styles.button, { backgroundColor: liveSyncEnabled ? STATUS_GREEN : currentTheme.colors.surface, borderWidth: 1, borderColor: currentTheme.colors.textSecondary }]}
             onPress={() => setLiveSyncEnabled((v) => !v)}
           >
             <Text style={[styles.buttonText, { color: liveSyncEnabled ? '#fff' : currentTheme.colors.text }]}>
               {liveSyncEnabled ? 'Sync en vivo: ACTIVO' : 'Activar sync en vivo'}
             </Text>
-          </TouchableOpacity>
+          </JamButton>
 
           {hasRemoteQueueUpdate && (
             <View style={[styles.infoBanner, { backgroundColor: currentTheme.colors.background }]}>
@@ -639,12 +571,24 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route }) => {
           })}
         </View>
       )}
-    </ScrollView>
-  );
+  </>;
+
+  if (television) return <TVPage preferred="back">
+    <View style={tvStyles.row}><TVBack onPress={() => navigation?.goBack()} /></View>
+    <View style={styles.tvContent}>
+      <TVHeading title="Escuchar juntos" />
+      {content}
+    </View>
+  </TVPage>;
+
+  return <ScrollView style={[styles.container, { backgroundColor: currentTheme.colors.background }]}
+    contentContainerStyle={styles.content}>{content}</ScrollView>;
 };
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  tvContent: { gap: 12, marginTop: 16 },
+  tvDisabled: { opacity: 0.5 },
   content: { padding: 20, gap: 14 },
   title: { fontSize: 28, fontWeight: '700', marginTop: 8 },
   subtitle: { fontSize: 14, lineHeight: 20 },

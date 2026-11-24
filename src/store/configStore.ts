@@ -1,12 +1,14 @@
 import { create } from 'zustand/react';
-import * as SecureStore from 'expo-secure-store';
+import { accountSecureStorage as SecureStore } from '../services/tvAccountSecureStorage';
 import { InteractionManager } from 'react-native';
 import type { ServerConfig } from '../types';
 import { subsonicApi } from '../api/subsonic';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accountStorage as AsyncStorage } from '../services/tvAccountStorage';
 import { authApi } from '../api/auth';
 import { computeCloudFingerprint } from '../utils/cloudFingerprint';
 import { ServerConfigService } from '../services/ServerConfigService';
+import { CacheManager, DEFAULT_AUTO_CACHE_LIMIT_BYTES } from '../services/CacheManager';
+import { parseDownloadQuality, type DownloadQuality } from '../services/downloadQuality';
 
 interface ConfigState {
   serverConfig: ServerConfig | null;
@@ -14,6 +16,12 @@ interface ConfigState {
   appMode: 'cloud' | 'local' | null;
   localLibraryPath: string | null;
   downloadLyricsForOffline: boolean;
+  /** Las descargas pedidas por el usuario esperan a tener Wi-Fi. */
+  downloadWifiOnly: boolean;
+  defaultSongQuality: DownloadQuality | null;
+  defaultStemQuality: DownloadQuality | null;
+  /** Cuota de la caché automática en bytes; 0 = sin límite. Las descargas no cuentan. */
+  autoCacheLimitBytes: number;
   isLoading: boolean;
   error: string | null;
 
@@ -26,6 +34,9 @@ interface ConfigState {
   ) => Promise<void>;
   setLocalLibraryPath: (path: string | null) => Promise<void>;
   setDownloadLyricsForOffline: (enabled: boolean) => Promise<void>;
+  setDefaultDownloadQuality: (kind: 'song' | 'stems', quality: DownloadQuality | null) => Promise<void>;
+  setDownloadWifiOnly: (enabled: boolean) => Promise<void>;
+  setAutoCacheLimitBytes: (bytes: number) => Promise<void>;
   clearConfig: () => Promise<void>;
   testConnection: (config: ServerConfig) => Promise<boolean>;
   saveConfigToAccount: (config: ServerConfig) => Promise<void>;
@@ -37,6 +48,26 @@ const CONFIG_KEY = 'subsonic_server_config';
 const APP_MODE_KEY = 'subsonic_app_mode';
 const LOCAL_LIB_PATH_KEY = 'subsonic_local_lib_path';
 const DOWNLOAD_LYRICS_KEY = 'subsonic_download_lyrics';
+const DOWNLOAD_WIFI_ONLY_KEY = 'subsonic_download_wifi_only';
+const AUTO_CACHE_LIMIT_KEY = 'subsonic_auto_cache_limit';
+const SONG_QUALITY_KEY = 'subsonic_song_quality';
+const STEM_QUALITY_KEY = 'subsonic_stem_quality';
+
+/**
+ * Preferencias de almacenamiento del teléfono. No dependen de la cuenta ni del
+ * servidor, así que se leen aparte y no se borran al cerrar sesión.
+ */
+async function readStoragePreferences() {
+  const downloadWifiOnly = (await AsyncStorage.getItem(DOWNLOAD_WIFI_ONLY_KEY)) === '1';
+  const storedLimit = await AsyncStorage.getItem(AUTO_CACHE_LIMIT_KEY);
+  const parsedLimit = storedLimit === null ? NaN : Number(storedLimit);
+  const autoCacheLimitBytes = Number.isFinite(parsedLimit) && parsedLimit >= 0
+    ? parsedLimit
+    : DEFAULT_AUTO_CACHE_LIMIT_BYTES;
+  const [song, stems] = await Promise.all([AsyncStorage.getItem(SONG_QUALITY_KEY), AsyncStorage.getItem(STEM_QUALITY_KEY)]);
+  return { downloadWifiOnly, autoCacheLimitBytes, defaultSongQuality: parseDownloadQuality(song),
+    defaultStemQuality: parseDownloadQuality(stems) };
+}
 const AUTH_TOKEN_KEY = 'auth_token';
 
 export const useConfigStore = create<ConfigState>((set, get) => ({
@@ -45,6 +76,10 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
   appMode: null,
   localLibraryPath: null,
   downloadLyricsForOffline: false,
+  downloadWifiOnly: false,
+  defaultSongQuality: null,
+  defaultStemQuality: null,
+  autoCacheLimitBytes: DEFAULT_AUTO_CACHE_LIMIT_BYTES,
   isLoading: false,
   error: null,
 
@@ -57,6 +92,10 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       const appMode = await AsyncStorage.getItem(APP_MODE_KEY) as 'cloud' | 'local' | null;
       const localPath = await AsyncStorage.getItem(LOCAL_LIB_PATH_KEY);
       const downloadLyricsForOffline = (await AsyncStorage.getItem(DOWNLOAD_LYRICS_KEY)) === '1';
+
+      const storagePreferences = await readStoragePreferences();
+      CacheManager.setAutoCacheLimit(storagePreferences.autoCacheLimitBytes);
+      set(storagePreferences);
 
       if (configJson) {
         const storedConfig: ServerConfig = JSON.parse(configJson);
@@ -263,6 +302,43 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       set({ downloadLyricsForOffline: enabled });
     } catch (error) {
       console.error('Error saving lyrics download setting:', error);
+    }
+  },
+
+  setDefaultDownloadQuality: async (kind, quality) => {
+    const key = kind === 'song' ? SONG_QUALITY_KEY : STEM_QUALITY_KEY;
+    try {
+      if (quality) await AsyncStorage.setItem(key, quality);
+      else await AsyncStorage.removeItem(key);
+      set(kind === 'song' ? { defaultSongQuality: quality } : { defaultStemQuality: quality });
+    } catch {
+      const { useDialogStore } = await import('./dialogStore');
+      useDialogStore.getState().showMessage('No se pudo guardar la calidad predeterminada');
+    }
+  },
+
+  setDownloadWifiOnly: async (enabled) => {
+    try {
+      if (enabled) {
+        await AsyncStorage.setItem(DOWNLOAD_WIFI_ONLY_KEY, '1');
+      } else {
+        await AsyncStorage.removeItem(DOWNLOAD_WIFI_ONLY_KEY);
+      }
+      set({ downloadWifiOnly: enabled });
+    } catch (error) {
+      console.error('Error saving Wi-Fi only download setting:', error);
+    }
+  },
+
+  setAutoCacheLimitBytes: async (bytes) => {
+    try {
+      const limit = Number.isFinite(bytes) && bytes > 0 ? Math.floor(bytes) : 0;
+      await AsyncStorage.setItem(AUTO_CACHE_LIMIT_KEY, String(limit));
+      set({ autoCacheLimitBytes: limit });
+      // Bajar la cuota libera espacio enseguida.
+      CacheManager.setAutoCacheLimit(limit);
+    } catch (error) {
+      console.error('Error saving auto cache limit:', error);
     }
   },
 

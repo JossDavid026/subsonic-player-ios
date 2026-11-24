@@ -1,161 +1,104 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useProgress } from 'react-native-track-player';
-import { useNetworkStore, useDownloadStore } from '../store';
-import { LyricsService, LyricLine } from '../services/LyricsService';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import TrackPlayer from 'react-native-track-player';
+import { AppState } from 'react-native';
+import { usePlayerStore } from '../store/playerStore';
+import { useNetworkStore } from '../store/networkStore';
+import { useDownloadStore } from '../store/downloadStore';
+import { useLyricsStore } from '../store/lyricsStore';
+import { LyricsService } from '../services/LyricsService';
+import { activeLyricIndex, type LyricLine, type LyricsFormat } from '../services/lyrics';
 import type { Song } from '../types';
+export type { LyricsFormat } from '../services/lyrics';
 
-export type LyricsFormat = 'synced' | 'plain' | 'none';
-
-/**
- * Estado y lógica de obtención de letras para una canción. Separado de la UI
- * (SRP) para poder reutilizarlo tanto en la pantalla completa de letras como en
- * la tarjeta que asoma abajo en el reproductor, con una sola descarga y una
- * sola suscripción al progreso de reproducción.
- */
 export interface SyncedLyricsState {
     lyrics: LyricLine[] | null;
     source: 'cache' | 'network' | null;
+    provider: string | null;
     format: LyricsFormat;
     cachedAt: number | null;
     isLoading: boolean;
     isRefreshing: boolean;
     error: string | null;
-    /** Índice de la línea activa (letra sincronizada); -1 si no aplica. */
+    warning: string | null;
+    instrumental: boolean;
     activeIndex: number;
-    /** True cuando hay letra sincronizada con más de una línea real. */
     isSynced: boolean;
     reload: () => void;
     forceRefresh: () => void;
 }
 
-// La letra se adelanta ~1s para compensar la lectura visual.
-const LYRIC_VISUAL_ADVANCE_SECONDS = 1;
+/** Poll only while verses can advance; paused seeks use the existing JS snapshot. */
+export function startLyricsProgress(enabled: boolean, onPosition: (seconds: number) => void) {
+    if (!enabled) return () => {};
+    let foreground = AppState.currentState === 'active';
+    let stopped = false;
+    let generation = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const restart = () => {
+        const request = ++generation;
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+        if (stopped || !foreground) return;
+        const player = usePlayerStore.getState().player;
+        onPosition(player.position / 1000);
+        if (!player.isPlaying) return;
+        const current = () => !stopped && foreground && request === generation;
+        const poll = async () => {
+            timer = null;
+            if (!current()) return;
+            try {
+                const progress = await TrackPlayer.getProgress();
+                if (current()) onPosition(progress.position);
+            } catch { /* TrackPlayer may be restoring its queue. */ }
+            if (current()) timer = setTimeout(poll, 250);
+        };
+        void poll();
+    };
+    const app = AppState.addEventListener('change', state => { foreground = state === 'active'; restart(); });
+    const player = usePlayerStore.subscribe((state, previous) => {
+        if (state.player.isPlaying !== previous.player.isPlaying) restart();
+        else if (foreground && !state.player.isPlaying && state.player.position !== previous.player.position) onPosition(state.player.position / 1000);
+    });
+    restart();
+    return () => { stopped = true; generation++; if (timer !== null) clearTimeout(timer); app.remove(); player(); };
+}
 
 export function useSyncedLyrics(song: Song | null, enabled: boolean): SyncedLyricsState {
-    const isOffline = useNetworkStore((state) => state.isOffline);
-    const markOfflineLyrics = useDownloadStore((state) => state.markOfflineLyrics);
-    const hasOfflineLyrics = useDownloadStore((state) => (song ? state.hasOfflineLyrics(song.id) : false));
-
-    const [lyrics, setLyrics] = useState<LyricLine[] | null>(null);
-    const [source, setSource] = useState<'cache' | 'network' | null>(null);
-    const [format, setFormat] = useState<LyricsFormat>('none');
-    const [cachedAt, setCachedAt] = useState<number | null>(null);
-    const [isLoading, setIsLoading] = useState(false);
-    const [isRefreshing, setIsRefreshing] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const isOffline = useNetworkStore(s => s.isOffline);
+    const state = useLyricsStore();
+    const key = song ? LyricsService.songKey(song) : '';
+    const matches = key === state.songKey;
+    const response = matches ? state.response : null;
+    const [foreground, setForeground] = useState(AppState.currentState === 'active');
     const [activeIndex, setActiveIndex] = useState(-1);
-    const requestIdRef = useRef(0);
-
-    const { position: currentSeconds } = useProgress(250);
-
-    const loadLyrics = useCallback(async () => {
-        if (!song) return;
-        const requestId = ++requestIdRef.current;
-        setIsLoading(true);
-        setIsRefreshing(false);
-        setError(null);
-        setLyrics(null);
-        setSource(null);
-        setFormat('none');
-        setCachedAt(null);
-        setActiveIndex(-1);
-        try {
-            const response = await LyricsService.fetchLyricsForSong(song, {
-                allowNetwork: !isOffline,
-                preferCache: true,
-            });
-            if (requestId !== requestIdRef.current) return;
-            if (response?.syncedLyrics && response.syncedLyrics.length > 0) {
-                setSource(response.source || null);
-                setFormat('synced');
-                setCachedAt(response.cachedAt || null);
-                setLyrics(response.syncedLyrics);
-                markOfflineLyrics(song.id, response.source === 'cache' || hasOfflineLyrics);
-            } else if (response?.plainLyrics) {
-                setSource(response.source || null);
-                setFormat('plain');
-                setCachedAt(response.cachedAt || null);
-                setLyrics([{ time: 0, text: response.plainLyrics }]);
-                markOfflineLyrics(song.id, response.source === 'cache' || hasOfflineLyrics);
-            } else {
-                setError(isOffline ? 'No hay letras guardadas sin conexión para esta canción.' : 'No se encontraron letras.');
-            }
-        } catch {
-            if (requestId !== requestIdRef.current) return;
-            setError(isOffline ? 'No se pudieron leer las letras guardadas.' : 'Error al obtener las letras.');
-        } finally {
-            if (requestId === requestIdRef.current) setIsLoading(false);
-        }
-    }, [song, isOffline, markOfflineLyrics, hasOfflineLyrics]);
-
-    const forceRefresh = useCallback(async () => {
-        if (!song || isOffline) return;
-        const requestId = ++requestIdRef.current;
-        setIsLoading(false);
-        setIsRefreshing(true);
-        setError(null);
-        try {
-            const response = await LyricsService.forceRefreshLyricsForSong(song);
-            if (requestId !== requestIdRef.current) return;
-            if (response?.syncedLyrics?.length) {
-                setLyrics(response.syncedLyrics);
-                setSource('network');
-                setFormat('synced');
-                setCachedAt(response.cachedAt || Date.now());
-                markOfflineLyrics(song.id, true);
-            } else if (response?.plainLyrics) {
-                setLyrics([{ time: 0, text: response.plainLyrics }]);
-                setSource('network');
-                setFormat('plain');
-                setCachedAt(response.cachedAt || Date.now());
-                markOfflineLyrics(song.id, true);
-            } else {
-                setError('No se encontró una versión nueva de la letra.');
-            }
-        } catch {
-            if (requestId !== requestIdRef.current) return;
-            setError('No se pudo refrescar la letra.');
-        } finally {
-            if (requestId === requestIdRef.current) setIsRefreshing(false);
-        }
-    }, [song, isOffline, markOfflineLyrics]);
-
-    // Carga automática al cambiar de canción (si está habilitado).
     useEffect(() => {
-        if (enabled && song) {
-            loadLyrics();
-        }
-        return () => {
-            requestIdRef.current += 1;
-        };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [enabled, song?.id]);
+        const listener = AppState.addEventListener('change', state => setForeground(state === 'active'));
+        return () => listener.remove();
+    }, []);
+    const loadSong = state.loadSong;
+    const reload = useCallback(() => { if (song && enabled) void loadSong(song, !isOffline, true); }, [key, enabled, isOffline, loadSong]);
 
-    const isSynced = Boolean(lyrics && !(lyrics.length === 1 && lyrics[0].time === 0));
-
-    // Seguimiento de la línea activa según la posición de reproducción.
     useEffect(() => {
-        if (!lyrics || !isSynced) return;
-        const visualPosition = Math.max(0, currentSeconds + LYRIC_VISUAL_ADVANCE_SECONDS);
-        let newIndex = -1;
-        for (let i = 0; i < lyrics.length; i++) {
-            if (visualPosition >= lyrics[i].time) newIndex = i;
-            else break;
-        }
-        setActiveIndex((prev) => (prev === newIndex ? prev : newIndex));
-    }, [currentSeconds, lyrics, isSynced]);
+        if (enabled && foreground) void loadSong(song, !isOffline);
+    }, [key, enabled, foreground, isOffline, loadSong]);
 
+    useEffect(() => {
+        if (response && song) useDownloadStore.getState().markOfflineLyrics(song.id, response.source === 'cache' || !!response.cachedAt);
+    }, [response, song?.id]);
+
+    const lyrics = useMemo(() => response?.syncedLyrics || (response?.plainLyrics ? [{ time: 0, text: response.plainLyrics }] : null), [response]);
+    const isSynced = !!response?.syncedLyrics?.length;
+    useEffect(() => startLyricsProgress(enabled && isSynced, position => {
+        setActiveIndex(activeLyricIndex(lyrics, position));
+    }), [enabled, isSynced, lyrics, key]);
+    const error = matches ? state.error : null;
     return {
-        lyrics,
-        source,
-        format,
-        cachedAt,
-        isLoading,
-        isRefreshing,
-        error,
-        activeIndex,
-        isSynced,
-        reload: loadLyrics,
-        forceRefresh,
+        lyrics, source: response?.source || null, provider: response?.provider || null,
+        format: response?.format || 'none', cachedAt: response?.cachedAt || null,
+        isLoading: enabled && !!song && (!matches || state.isLoading), isRefreshing: matches && state.isRefreshing,
+        error: response ? null : error, warning: response?.warning || (response ? error : null),
+        instrumental: !!response?.instrumental,
+        activeIndex: isSynced ? activeIndex : -1, isSynced,
+        reload, forceRefresh: reload,
     };
 }

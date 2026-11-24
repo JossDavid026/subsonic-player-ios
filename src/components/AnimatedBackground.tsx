@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, StyleSheet, Animated, Dimensions, Easing } from 'react-native';
+import { View, StyleSheet, Animated, Easing, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 
-const { width, height } = Dimensions.get('window');
 const NUM_STARS = 60;
-const NUM_SHOOTING_STARS = 3;
+const NUM_SHOOTING_STARS = 1;
 
 interface AnimatedBackgroundProps {
     topColor: string;
@@ -12,43 +12,21 @@ interface AnimatedBackgroundProps {
     starColor: string;
 }
 
-const Star = ({ color }: { color: string }) => {
+const Star = ({ color, width, height }: { color: string; width: number; height: number }) => {
     const [size] = useState(() => Math.random() < 0.5 ? 2 : 3);
-    const [left] = useState(() => Math.random() * width);
-    const [top] = useState(() => Math.random() * height);
-    const opacity = useRef(new Animated.Value(Math.random() * 0.5 + 0.3)).current;
-
-    useEffect(() => {
-        // Only animate a fraction of the stars to save performance
-        if (Math.random() < 0.3) {
-            Animated.loop(
-                Animated.sequence([
-                    Animated.timing(opacity, {
-                        toValue: 0.1,
-                        duration: Math.random() * 2000 + 1000,
-                        easing: Easing.inOut(Easing.ease),
-                        useNativeDriver: true,
-                    }),
-                    Animated.timing(opacity, {
-                        toValue: Math.random() * 0.5 + 0.5,
-                        duration: Math.random() * 2000 + 1000,
-                        easing: Easing.inOut(Easing.ease),
-                        useNativeDriver: true,
-                    }),
-                ])
-            ).start();
-        }
-    }, []);
+    const [horizontalPosition] = useState(() => Math.random());
+    const [verticalPosition] = useState(() => Math.random());
+    const [opacity] = useState(() => Math.random() * 0.5 + 0.3);
 
     return (
-        <Animated.View
+        <View
             style={[
                 styles.star,
                 {
                     width: size,
                     height: size,
-                    left,
-                    top,
+                    left: horizontalPosition * width,
+                    top: verticalPosition * height,
                     backgroundColor: color,
                     opacity,
                     shadowColor: color,
@@ -62,12 +40,15 @@ const Star = ({ color }: { color: string }) => {
     );
 };
 
-const ShootingStar = ({ color }: { color: string }) => {
+const ShootingStar = ({ color, width, height }: { color: string; width: number; height: number }) => {
     const translateY = useRef(new Animated.Value(-100)).current;
     const translateX = useRef(new Animated.Value(width + 100)).current;
 
     useEffect(() => {
+        let cancelled = false;
+        let animation: Animated.CompositeAnimation | null = null;
         const animate = () => {
+            if (cancelled) return;
             // Reset position: random starting point in top-right area
             const startX = Math.random() * width + width * 0.5;
             const startY = -100 + Math.random() * 100;
@@ -79,7 +60,7 @@ const ShootingStar = ({ color }: { color: string }) => {
             const delay = Math.random() * 5000 + 2000;
             const duration = Math.random() * 1500 + 1000;
 
-            Animated.sequence([
+            animation = Animated.sequence([
                 Animated.delay(delay),
                 Animated.parallel([
                     Animated.timing(translateX, {
@@ -95,11 +76,18 @@ const ShootingStar = ({ color }: { color: string }) => {
                         useNativeDriver: true,
                     }),
                 ]),
-            ]).start(() => animate());
+            ]);
+            animation.start(({ finished }) => {
+                if (finished && !cancelled) animate();
+            });
         };
 
         animate();
-    }, []);
+        return () => {
+            cancelled = true;
+            animation?.stop();
+        };
+    }, [height, translateX, translateY, width]);
 
     return (
         <Animated.View
@@ -126,6 +114,8 @@ export const AnimatedBackground: React.FC<AnimatedBackgroundProps> = ({
     bottomColor,
     starColor,
 }) => {
+    const { width, height } = useWindowDimensions();
+    const reducedMotion = useReducedMotion();
     const [stars, setStars] = useState<number[]>([]);
     const [shootingStars, setShootingStars] = useState<number[]>([]);
 
@@ -144,10 +134,10 @@ export const AnimatedBackground: React.FC<AnimatedBackgroundProps> = ({
                 style={StyleSheet.absoluteFillObject}
             />
             {stars.map((key) => (
-                <Star key={`star-${key}`} color={starColor} />
+                <Star key={`star-${key}`} color={starColor} width={width} height={height} />
             ))}
-            {shootingStars.map((key) => (
-                <ShootingStar key={`shooting-${key}`} color={starColor} />
+            {!reducedMotion && shootingStars.map((key) => (
+                <ShootingStar key={`shooting-${key}`} color={starColor} width={width} height={height} />
             ))}
         </View>
     );

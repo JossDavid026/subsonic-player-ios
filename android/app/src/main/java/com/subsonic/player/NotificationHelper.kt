@@ -38,12 +38,13 @@ object NotificationHelper {
         val pendingIntent = launchIntent?.let {
             PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
-        val timeString = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(epochMs))
+        val timeString = SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault()).format(Date(epochMs))
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Alarma Programada")
-            .setContentText("La música sonará a las $timeString")
+            .setContentTitle("Próxima alarma")
+            .setContentText("Sonará el $timeString")
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(pendingIntent)
             .setOngoing(true)

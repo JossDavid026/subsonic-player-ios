@@ -1,130 +1,76 @@
 import React, { memo } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { usePlayerStore, useThemeStore } from '../store';
+import { usePlayerStore } from '../store/playerStore';
 import { AlbumArt } from './AlbumArt';
 import { TVFocusable } from './TVFocusable';
+import { tv } from '../theme/tv';
+import type { TVNavigation } from '../navigation/tvRoutes';
 
-// ── Sidebar menu button ──
-const TVMenuButton = memo(({
-    id, icon, label, onPress, colors, hasTVPreferredFocus, btnRef, nextFocusRight, isActive
-}: any) => (
-    <TVFocusable
-        btnRef={btnRef}
-        onPress={onPress}
-        hasTVPreferredFocus={hasTVPreferredFocus}
-        primaryColor={colors.primary}
-        borderRadius={12}
-        borderWidth={3}
-        nextFocusRight={nextFocusRight}
-        solidHighlight
-        style={[
-            styles.menuButton,
-            isActive && { backgroundColor: colors.primary + '30', borderColor: colors.primary }
-        ]}
-    >
-        <Ionicons name={icon as any} size={22} color={isActive ? colors.primary : colors.textSecondary} />
-        <Text style={[styles.menuLabel, { color: isActive ? colors.text : colors.textSecondary }]}>{label}</Text>
-    </TVFocusable>
-));
+const menu = [
+    { route: 'TVHome', label: 'Inicio', icon: 'home-outline' },
+    { route: 'TVSearch', label: 'Buscar', icon: 'search-outline' },
+    { route: 'TVLibrary', label: 'Biblioteca', icon: 'library-outline' },
+    { route: 'TVDownloads', label: 'Descargas', icon: 'download-outline' },
+    { route: 'TVSettings', label: 'Ajustes', icon: 'settings-outline' },
+] as const;
 
-export const TVSidebar = memo(({
-    homeButtonRef,
-    firstContentNodeHandle,
-}: any) => {
-    const navigation = useNavigation<any>();
-    const route = useRoute();
-    const { player } = usePlayerStore();
-    const { currentTheme } = useThemeStore();
-    const colors = currentTheme.colors;
-    
-    // Check if the route is exact to make it look 'active'
-    const isHome = route.name === 'TVHome';
-    const isLibrary = route.name === 'TVLibrary';
-    const isSearch = route.name === 'TVSearch';
-    const isSettings = route.name === 'TVSettings';
-
+export const TVSidebar = memo(function TVSidebar() {
+    const navigation = useNavigation<TVNavigation>();
+    const { name } = useRoute();
+    const song = usePlayerStore(state => state.player.currentSong);
+    const playing = usePlayerStore(state => state.player.isPlaying);
     return (
-        <View style={[styles.sidebar, { backgroundColor: colors.surface + '90' }]}>
-            {/* Top area: Now Playing card (with album art) or Logo */}
-            {player.currentSong ? (
-                <TVFocusable
-                    onPress={() => navigation.navigate('TVPlayer')}
-                    primaryColor={colors.primary}
-                    borderRadius={16}
-                    borderWidth={3}
-                    nextFocusRight={firstContentNodeHandle}
-                    solidHighlight
-                    style={[styles.nowPlayingCard, { backgroundColor: colors.primary + '20' }]}
-                >
-                    <AlbumArt
-                        coverArtId={player.currentSong.coverArt}
-                        size={100}
-                        borderRadius={12}
-                        iconSize={40}
-                    />
-                    <Text style={[styles.nowPlayingTitle, { color: colors.text }]} numberOfLines={2}>
-                        {player.currentSong.title}
-                    </Text>
-                    <Text style={[styles.nowPlayingArtist, { color: colors.textSecondary }]} numberOfLines={1}>
-                        {player.currentSong.artist}
-                    </Text>
-                    <View style={styles.nowPlayingBadge}>
-                        <Ionicons name={player.isPlaying ? 'pause' : 'play'} size={14} color={colors.primary} />
-                        <Text style={[styles.nowPlayingBadgeText, { color: colors.primary }]}>
-                            {player.isPlaying ? 'Reproduciendo' : 'En pausa'}
-                        </Text>
+        <View style={styles.rail}>
+            <View style={styles.brand}>
+                <View style={styles.brandMark}><Ionicons name="disc-outline" size={26} color={tv.onAccent} /></View>
+                <Text style={styles.brandText}>Subsonic</Text>
+            </View>
+            <View style={styles.menu}>
+                {menu.map(item => {
+                    const selected = name === item.route;
+                    return <TVFocusable key={item.route} focusKey={`nav/${item.route}`} label={item.label}
+                        selected={selected} primaryColor={tv.accent} borderRadius={10}
+                        onPress={() => { if (!selected) navigation.navigate(item.route, undefined, { pop: true }); }}
+                        style={[styles.link, selected && styles.selected]}>
+                        <Ionicons name={item.icon} size={20} color={selected ? tv.accent : tv.muted} />
+                        <Text style={[styles.linkLabel, selected && styles.selectedLabel]}>{item.label}</Text>
+                    </TVFocusable>;
+                })}
+            </View>
+            {song ? (
+                <TVFocusable label={`En reproducción, ${song.title}`} focusKey="nav/player" borderRadius={12}
+                    primaryColor={tv.accent} onPress={() => navigation.navigate('TVPlayer')} style={styles.playing}>
+                    <Text style={styles.status}>{playing ? 'Reproduciendo' : 'En pausa'}</Text>
+                    <View style={styles.playingRow}>
+                        <AlbumArt coverArtId={song.coverArt} size={34} borderRadius={5} iconSize={16} />
+                        <View style={styles.track}>
+                            <Text numberOfLines={1} style={styles.trackTitle}>{song.title}</Text>
+                            <Text numberOfLines={1} style={styles.trackArtist}>{song.artist}</Text>
+                        </View>
                     </View>
                 </TVFocusable>
-            ) : (
-                <View style={styles.logoContainer}>
-                    <Ionicons name="musical-notes" size={60} color={colors.primary} />
-                </View>
-            )}
-
-            <TVMenuButton id="home" icon="home" label="Inicio" 
-                onPress={() => { if (!isHome) navigation.navigate('TVHome'); }}
-                colors={colors} hasTVPreferredFocus={isHome} btnRef={homeButtonRef} 
-                nextFocusRight={firstContentNodeHandle} isActive={isHome} />
-            <TVMenuButton id="search" icon="search" label="Buscar" 
-                onPress={() => { if (!isSearch) navigation.navigate('TVSearch'); }}
-                colors={colors}
-                nextFocusRight={firstContentNodeHandle} isActive={isSearch} />
-            <TVMenuButton id="library" icon="library" label="Biblioteca" 
-                onPress={() => { if (!isLibrary) navigation.navigate('TVLibrary'); }}
-                colors={colors}
-                nextFocusRight={firstContentNodeHandle} isActive={isLibrary} />
-            <TVMenuButton id="settings" icon="color-palette" label="Temas" 
-                onPress={() => { if (!isSettings) navigation.navigate('TVSettings'); }}
-                colors={colors}
-                nextFocusRight={firstContentNodeHandle} isActive={isSettings} />
+            ) : null}
         </View>
     );
 });
 
 const styles = StyleSheet.create({
-    sidebar: { width: 230, paddingTop: 20, paddingHorizontal: 16, flexDirection: 'column' },
-    logoContainer: { marginBottom: 30, alignItems: 'center', paddingVertical: 10 },
-    // ── Now Playing card at the top of the sidebar ──
-    nowPlayingCard: {
-        alignItems: 'center',
-        paddingVertical: 12,
-        paddingHorizontal: 10,
-        borderRadius: 14,
-        marginBottom: 16,
-    },
-    nowPlayingTitle: { fontSize: 13, fontWeight: 'bold', textAlign: 'center', marginTop: 6 },
-    nowPlayingArtist: { fontSize: 11, textAlign: 'center', marginTop: 2 },
-    nowPlayingBadge: { flexDirection: 'row', alignItems: 'center', marginTop: 4, gap: 4 },
-    nowPlayingBadgeText: { fontSize: 10, fontWeight: '600' },
-    menuButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingVertical: 12,
-        paddingHorizontal: 16,
-        borderRadius: 12,
-        marginBottom: 8,
-    },
-    menuLabel: { fontSize: 16, marginLeft: 12 },
+    rail: { width: 167, backgroundColor: tv.rail, paddingTop: 23, paddingHorizontal: 12, paddingBottom: 17,
+        borderRightWidth: 1, borderRightColor: tv.line },
+    brand: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 4, marginBottom: 24 },
+    brandMark: { backgroundColor: tv.accent, width: 33, height: 33, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+    brandText: { color: tv.text, fontFamily: tv.display, fontSize: 22 },
+    menu: { flex: 1, gap: 5 },
+    link: { flexDirection: 'row', gap: 9, alignItems: 'center', minHeight: 44, paddingHorizontal: 9 },
+    selected: { backgroundColor: tv.lifted },
+    linkLabel: { color: tv.muted, fontSize: 16, fontWeight: '600' },
+    selectedLabel: { color: tv.text, fontWeight: '800' },
+    playing: { backgroundColor: tv.panel, gap: 6, padding: 6 },
+    status: { color: tv.accent, fontSize: 12, fontWeight: '700' },
+    playingRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    track: { flex: 1 },
+    trackTitle: { color: tv.text, fontSize: 13, fontWeight: '700' },
+    trackArtist: { color: tv.muted, fontSize: 12 },
 });

@@ -10,6 +10,7 @@ import type {
   SearchResult,
 } from '../types';
 import { randomHex } from '../utils/secureRandom';
+import type { StructuredLyrics } from '../services/lyrics';
 
 const DEFAULT_API_VERSION = '1.16.1';
 const SUBSONIC_API_TIMEOUT_MS = 12000;
@@ -102,7 +103,8 @@ export class SubsonicAPI {
 
   private async request<T>(
     endpoint: string,
-    params: Record<string, string | number | string[] | number[] | undefined> = {}
+    params: Record<string, string | number | string[] | number[] | undefined> = {},
+    options?: { timeoutMs?: number; retries?: number; quiet?: boolean }
   ): Promise<T> {
     if (!this.config) {
       throw new Error('Server not configured');
@@ -130,31 +132,29 @@ export class SubsonicAPI {
 
     const url = `${this.config.url}/rest/${endpoint}?${queryParams.toString()}`;
 
-    const maxAttempts = this.shouldRetryEndpoint(endpoint) ? SUBSONIC_READ_RETRIES + 1 : 1;
+    const maxAttempts = (options?.retries ?? (this.shouldRetryEndpoint(endpoint) ? SUBSONIC_READ_RETRIES : 0)) + 1;
     let lastError: unknown = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), SUBSONIC_API_TIMEOUT_MS);
+        const timeoutId = setTimeout(() => controller.abort(), options?.timeoutMs ?? SUBSONIC_API_TIMEOUT_MS);
         let response: Response;
         try {
           response = await fetch(url, { signal: controller.signal });
+          const data = await response.json();
+          if (!response.ok || data['subsonic-response']?.status !== 'ok') {
+            throw new Error(data['subsonic-response']?.error?.message || 'API request failed');
+          }
+          return data['subsonic-response'];
         } catch (error: any) {
           if (error?.name === 'AbortError') {
-            throw new Error(`Subsonic API timeout (${endpoint}) after ${SUBSONIC_API_TIMEOUT_MS}ms`);
+            throw new Error(`Subsonic API timeout (${endpoint}) after ${options?.timeoutMs ?? SUBSONIC_API_TIMEOUT_MS}ms`);
           }
           throw error;
         } finally {
           clearTimeout(timeoutId);
         }
-        const data = await response.json();
-
-        if (data['subsonic-response']?.status === 'failed') {
-          throw new Error(data['subsonic-response']?.error?.message || 'API request failed');
-        }
-
-        return data['subsonic-response'];
       } catch (error) {
         lastError = error;
         if (attempt < maxAttempts) {
@@ -164,8 +164,17 @@ export class SubsonicAPI {
       }
     }
 
-    console.error(`API Error (${endpoint}):`, lastError);
+    if (!options?.quiet) console.error(`API Error (${endpoint}):`, lastError);
     throw lastError;
+  }
+
+  // OpenSubsonic: etiquetas incrustadas y archivos .lrc de esta grabación.
+  async getLyricsBySongId(id: string): Promise<StructuredLyrics[]> {
+    if (!this.config) return [];
+    const response = await this.request<{ lyricsList?: { structuredLyrics?: StructuredLyrics[] } }>(
+      'getLyricsBySongId', { id }, { timeoutMs: 4000, retries: 0, quiet: true }
+    );
+    return response.lyricsList?.structuredLyrics || [];
   }
 
   // Ping server to test connection
@@ -179,7 +188,7 @@ export class SubsonicAPI {
   }
 
   // Get streaming URL for a song
-  getStreamUrl(songId: string): string {
+  getStreamUrl(songId: string, options?: { original?: boolean }): string {
     if (!this.config) {
       throw new Error('Server not configured');
     }
@@ -190,6 +199,7 @@ export class SubsonicAPI {
       v: this.apiVersion,
       c: 'subsonic-player',
       id: songId,
+      ...(options?.original ? { format: 'raw' } : {}),
     });
 
     return `${this.config.url}/rest/stream?${queryParams.toString()}`;
@@ -257,10 +267,10 @@ export class SubsonicAPI {
   }
 
   // Get all albums
-  async getAlbums(type: 'random' | 'newest' | 'highest' | 'frequent' | 'recent' = 'newest', size: number = 50): Promise<Album[]> {
+  async getAlbums(type: 'random' | 'newest' | 'highest' | 'frequent' | 'recent' = 'newest', size: number = 50, offset?: number): Promise<Album[]> {
     const response = await this.request<{ albumList: { album: Album[] } }>('getAlbumList', {
       type,
-      size,
+      size, offset,
     });
     return response.albumList?.album || [];
   }

@@ -1,9 +1,16 @@
 {
   "name": "subsonic-player",
-  "version": "1.6.5",
+  "version": "1.6.6",
   "main": "index.js",
   "scripts": {
-    "test:remote": "node --test test/device-agent.test.cjs",
+    "test:alarms": "node --test test/alarm-*.test.cjs",
+    "test:recap": "node --test test/listening*.test.cjs test/playlist-snake*.test.cjs",
+    "test:snake": "node --test test/playlist-snake*.test.cjs test/cache-playback.test.cjs",
+    "test:cache": "node --test test/cache-playback.test.cjs test/cache-download.test.cjs test/download-store.test.cjs",
+    "test:battery": "node --test test/device-agent.test.cjs test/device-store-persistence.test.cjs test/jam-sync.test.cjs test/deemix-polling.test.cjs test/listening-recorder.test.cjs test/listening.test.cjs test/widget-playback.test.cjs test/lyrics.test.cjs test/playback-power.test.cjs",
+    "test:audio-lyrics": "node --test test/equalizer.test.cjs test/lyrics.test.cjs",
+    "test:widgets": "node --test test/widget-playback.test.cjs",
+    "test:remote": "node --test test/device-agent.test.cjs test/remote-availability.test.cjs",
     "start": "expo start --dev-client",
     "android": "expo run:android",
     "ios": "expo run:ios",

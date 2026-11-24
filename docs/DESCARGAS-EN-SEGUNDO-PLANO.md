@@ -1,5 +1,9 @@
 # Descargas en segundo plano con notificación de progreso
 
+> Actualizado el 12 de noviembre de 2026: la descarga ya informa de bytes, se
+> cancela al momento y se retoma al reabrir la app. Cómo se guardan los archivos,
+> la cola y la cuota están en [CACHE-Y-DESCARGAS.md](./CACHE-Y-DESCARGAS.md).
+
 ## Problema
 
 El bucle de descarga vive en JavaScript (`src/store/downloadStore.ts`): recorre las
@@ -56,18 +60,20 @@ la que tiene progreso real que enseñar.
 
 ### Barra determinada sólo cuando hay algo que contar
 
-Las playlists muestran `n/total` sobre el número de canciones. Las canciones
-sueltas usan barra indeterminada: `File.downloadFileAsync` de expo-file-system
-descarga el archivo de una pieza y no reporta bytes, así que no hay porcentaje
-honesto que mostrar. Inventar uno sería peor que no mostrarlo.
+Las playlists muestran `n/total` sobre el número de canciones, y el texto añade
+el porcentaje de la canción en curso. Una canción suelta muestra barra
+determinada con «3.2 MB de 8.5 MB» cuando el servidor anuncia el tamaño; si no lo
+anuncia (por ejemplo, al transcodificar) la barra es indeterminada y solo se
+muestran los megabytes recibidos. Inventar un porcentaje sería peor que no
+mostrarlo. La notificación se actualiza como mucho una vez por segundo.
 
-### Cancelar no es inmediato
+### Cancelar corta la canción en curso
 
 El botón **Cancelar** de la notificación emite el evento
 `DownloadNotificationCancelRequested` a JS, que entra por el mismo
 `cancelPlaylistDownload()` que el botón de la app: una sola ruta de cancelación.
-Como la canción en curso no se aborta a mitad, la notificación pasa a
-"Cancelando…" hasta que el bucle llega a la siguiente comprobación. Si no hay
+La transferencia de la canción en curso se corta en la capa nativa, su temporal
+se borra y las playlists que esperaban turno también se cancelan. Si no hay
 contexto JS vivo cuando llega el toque, el servicio se limita a retirarse solo.
 
 ### Plan B cuando Android bloquea el arranque
@@ -122,11 +128,11 @@ Cambios de configuración:
 1. Android 15 limita los servicios `dataSync` a unas 6 horas diarias acumuladas.
    Es de sobra para descargas normales; no lo es para volcar una biblioteca
    entera de una sentada.
-2. No hay progreso por bytes dentro de cada canción mientras se use
-   `File.downloadFileAsync`. Conseguirlo exige una descarga con lector de flujo o
-   un `DownloadManager` nativo.
+2. El progreso por bytes depende de que el servidor envíe `Content-Length`; sin
+   él solo se conocen los bytes recibidos.
 3. La descarga sigue viviendo en JS. Un `WorkManager` nativo sobreviviría incluso
    al cierre del proceso, pero obligaría a duplicar en Kotlin la lógica de caché,
-   validación e índice que hoy está en `CacheManager`.
+   validación e índice que hoy está en `CacheManager`. Lo que queda a medias se
+   retoma al reabrir la app.
 4. Sólo Android. En iOS haría falta `URLSession` en modo background, que es un
    diseño distinto y no comparte esta implementación.

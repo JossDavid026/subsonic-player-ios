@@ -1,318 +1,144 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, ImageBackground, Dimensions } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
-import { usePlayerStore, useThemeStore } from '../../store';
-import { VinylDisc, AnimatedBackground, AlbumArt, TVFocusable } from '../../components';
+import React, { useState } from 'react';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { AlbumArt } from '../../components/AlbumArt';
+import { useSyncedLyrics } from '../../hooks/useSyncedLyrics';
+import { usePlayerStore } from '../../store/playerStore';
+import type { TVScreenProps } from '../../navigation/tvRoutes';
+import type { Song } from '../../types';
+import { TVAction, TVBack, TVFeedback, TVPage, tv, tvStyles, tvTime } from './TVUI';
 
-// ── Standalone focusable control button for TV ──
-const TVFocusButton = React.memo(({
-    id,
-    icon,
-    onPress,
-    size = 36,
-    isPrimary = false,
-    onFocusChange,
-    primaryColor,
-    hasTVPreferredFocus,
-    isActive = true,
-}: {
-    id: string;
-    icon: string;
-    onPress: () => void;
-    size?: number;
-    isPrimary?: boolean;
-    onFocusChange?: (id: string) => void;
-    primaryColor: string;
-    hasTVPreferredFocus?: boolean;
-    isActive?: boolean;
-}) => (
-    <TVFocusable
-        onPress={onPress}
-        onFocus={() => onFocusChange?.(id)}
-        hasTVPreferredFocus={hasTVPreferredFocus}
-        primaryColor={primaryColor}
-        focusScale={1.15}
-        borderRadius={isPrimary ? 30 : 20}
-        borderWidth={3}
-        style={[
-            styles.iconBtn,
-            isPrimary ? {
-                backgroundColor: primaryColor,
-                width: 60,
-                height: 60,
-                borderRadius: 30,
-            } : undefined,
-        ].filter(Boolean) as any}
-    >
-        <Ionicons
-            name={icon as any}
-            size={size}
-            color={isPrimary ? '#fff' : 'rgba(255,255,255,0.85)'}
-            style={!isActive ? { opacity: 0.4 } : undefined}
-        />
-    </TVFocusable>
-));
+const repeatLabel = { none: 'Repetir: no', all: 'Repetir cola', one: 'Repetir canción' } as const;
 
-// ── Standalone queue item for TV ──
-const TVQueueItem = React.memo(({
-    song,
-    index,
-    onFocusChange,
-    onPress,
-    primaryColor,
-    formatDuration,
-}: {
-    song: any;
-    index: number;
-    onFocusChange: (id: string) => void;
-    onPress: () => void;
-    primaryColor: string;
-    formatDuration: (s: number) => string;
-}) => (
-    <TVFocusable
-        onFocus={() => onFocusChange(`queue-${index}`)}
-        onPress={onPress}
-        primaryColor={primaryColor}
-        focusScale={1.05}
-        borderRadius={12}
-        borderWidth={3}
-        solidHighlight
-        style={styles.queueItem}
-    >
-        <AlbumArt coverArtId={song.coverArt} size={32} borderRadius={6} iconSize={16} />
-        <View style={styles.queueItemInfo}>
-            <Text style={styles.queueItemTitle} numberOfLines={1}>{song.title}</Text>
-            <Text style={styles.queueItemArtist} numberOfLines={1}>{song.artist}</Text>
+function TVLyrics({ song }: { song: Song }) {
+    const focused = useIsFocused();
+    const lyrics = useSyncedLyrics(song, focused);
+    const [page, setPage] = useState(0);
+    const plain = lyrics.isSynced ? [] : lyrics.lyrics?.[0]?.text.split(/\r?\n/).filter(Boolean) ?? [];
+    const windowStart = Math.max(0, lyrics.activeIndex - 2);
+    const verse = lyrics.isSynced ? lyrics.lyrics?.slice(windowStart, windowStart + 5) ?? [] : [];
+    const pageCount = Math.ceil(plain.length / 5);
+    const currentPage = Math.min(page, Math.max(0, pageCount - 1));
+
+    return <View style={styles.lyrics}>
+        <Text accessibilityRole="header" style={styles.lyricHeading}>Letra</Text>
+        {lyrics.isLoading ? <Text style={tvStyles.body}>Buscando la letra…</Text>
+            : lyrics.instrumental ? <Text style={tvStyles.body}>Esta canción es instrumental.</Text>
+            : !lyrics.lyrics?.length ? <>
+                <Text style={tvStyles.body}>La letra no está disponible.</Text>
+                <TVAction label="Reintentar" icon="refresh" focusKey="lyrics/retry" onPress={lyrics.reload} />
+            </> : lyrics.isSynced ? verse.map((line, index) => (
+                <Text key={windowStart + index} numberOfLines={2}
+                    style={[styles.lyricLine, windowStart + index === lyrics.activeIndex && styles.activeLyric]}>{line.text}</Text>
+            )) : <>
+                {plain.slice(currentPage * 5, currentPage * 5 + 5).map((line, index) => (
+                    <Text key={index} numberOfLines={2} style={styles.lyricLine}>{line}</Text>
+                ))}
+                {pageCount > 1 && <View style={tvStyles.row}>
+                    <TVAction label="Anterior" icon="chevron-back" focusKey="lyrics/prev"
+                        onPress={() => setPage(Math.max(0, currentPage - 1))} />
+                    <TVAction label="Siguiente" icon="chevron-forward" focusKey="lyrics/next"
+                        onPress={() => setPage(Math.min(pageCount - 1, currentPage + 1))} />
+                </View>}
+            </>}
+    </View>;
+}
+
+export function TVPlayerScreen({ navigation }: TVScreenProps<'TVPlayer'>) {
+    const player = usePlayerStore(state => state.player);
+    const saved = usePlayerStore(state => state.lastPlaybackSession);
+    const [showLyrics, setShowLyrics] = useState(false);
+    const { width } = useWindowDimensions();
+    const song = player.currentSong ?? saved?.currentSong;
+    const duration = player.duration || saved?.duration || (song?.duration ?? 0) * 1000;
+    const position = player.currentSong ? player.position : saved?.position ?? 0;
+    const percent = duration ? Math.max(0, Math.min(100, position / duration * 100)) : 0;
+    const coverSize = width < 840 ? 143 : width < 1130 ? 190 : 240;
+
+    const toggle = async () => {
+        const playback = usePlayerStore.getState();
+        if (!playback.player.currentSong) {
+            await playback.initTrackPlayer();
+            if (!usePlayerStore.getState().player.currentSong && !await playback.restorePlaybackSession()) return;
+        }
+        await playback.togglePlay();
+    };
+
+    const skip = (milliseconds: number) => {
+        const playback = usePlayerStore.getState();
+        const end = playback.player.duration || duration;
+        void playback.seekTo(Math.max(0, Math.min(end, playback.player.position + milliseconds)));
+    };
+
+    if (!song) return <TVPage preferred="back">
+        <View style={styles.top}><TVBack onPress={navigation.goBack} /></View>
+        <TVFeedback title={player.lastError || 'El reproductor está vacío'}
+            detail="Elige una canción, un álbum o una playlist para empezar a escuchar." />
+    </TVPage>;
+
+    return <TVPage preferred="player/toggle" sidebar={false}>
+        <View style={styles.top}>
+            <TVBack onPress={navigation.goBack} />
+            <Text style={styles.playerLabel}>Reproductor</Text>
+            <TVAction label="Cola" icon="list-outline" focusKey="player/queue" onPress={() => navigation.push('TVQueue')} />
+            <TVAction label="Sonido" icon="options-outline" focusKey="player/sound" onPress={() => navigation.push('TVSound')} />
         </View>
-        <Text style={styles.queueItemDuration}>{formatDuration(song.duration)}</Text>
-    </TVFocusable>
-));
-
-// ── Main TV Player Screen ──
-export const TVPlayerScreen = ({ navigation }: any) => {
-    const {
-        player,
-        togglePlay,
-        playNext,
-        playPrevious,
-        setRepeatMode,
-        toggleShuffle,
-        playSong,
-    } = usePlayerStore();
-
-    const { currentSong, isPlaying, position, duration, repeatMode, shuffleMode, queue, currentIndex } = player;
-    const { currentTheme } = useThemeStore();
-    const primaryColor = currentTheme.colors.primary;
-
-    // Return to home if nothing is playing
-    useEffect(() => {
-        if (!currentSong) navigation.goBack();
-    }, [currentSong]);
-
-    if (!currentSong) return null;
-
-    const displayDuration = duration || currentSong.duration * 1000;
-
-    const formatTime = (milliseconds: number): string => {
-        const totalSeconds = Math.floor(milliseconds / 1000);
-        const mins = Math.floor(totalSeconds / 60);
-        const secs = totalSeconds % 60;
-        return `${mins}:${secs.toString().padStart(2, '0')}`;
-    };
-
-    const formatSongDuration = (seconds: number): string => {
-        const mins = Math.floor(seconds / 60);
-        const secs = seconds % 60;
-        return `${mins}:${secs.toString().padStart(2, '0')}`;
-    };
-
-    const upcomingSongs = queue.slice(currentIndex + 1, currentIndex + 11);
-
-    const handleQueueSongPress = (song: any) => playSong(song, queue);
-    const handleRepeatPress = () => setRepeatMode(repeatMode === 'none' ? 'all' : repeatMode === 'all' ? 'one' : 'none');
-
-    const renderBackground = () => {
-        if (currentTheme.flags?.animatedBackground) {
-            return <AnimatedBackground {...currentTheme.flags.animatedBackground} />;
-        }
-        if (currentTheme.flags?.useBackgroundImage) {
-            return (
-                <ImageBackground
-                    source={
-                        currentTheme.flags.backgroundImageName === 'spicetify-cat'
-                            ? require('../../../assets/SpicetifyCat/assets/Purple/background.png')
-                            : require('../../../assets/fondo.jpg')
-                    }
-                    style={StyleSheet.absoluteFill}
-                    resizeMode="cover"
-                >
-                    <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.55)' }]} />
-                </ImageBackground>
-            );
-        }
-        const bg = currentTheme.colors.background === 'transparent' ? '#121212' : currentTheme.colors.background;
-        return <View style={[StyleSheet.absoluteFill, { backgroundColor: bg }]} />;
-    };
-
-    return (
-        <View style={styles.container}>
-            {/* Background */}
-            <View style={StyleSheet.absoluteFill}>{renderBackground()}</View>
-
-            {/* Full layout: Left = Vinyl | Right = Controls + Queue */}
-            <View style={styles.mainLayout}>
-                {/* Back button */}
-                <TVFocusable
-                    onPress={() => navigation.goBack()}
-                    primaryColor={primaryColor}
-                    focusScale={1.15}
-                    borderRadius={24}
-                    borderWidth={3}
-                    style={styles.backButton}
-                >
-                    <Ionicons name="chevron-down" size={30} color="#fff" />
-                </TVFocusable>
-
-                {/* Left panel: Vinyl disc */}
-                <View style={styles.leftPanel}>
-                    <View style={styles.artWrapper}>
-                        <VinylDisc
-                            coverArtId={currentSong.coverArt}
-                            size={280}
-                            isPlaying={isPlaying}
-                            primaryColor={primaryColor}
-                        />
-                    </View>
+        <LinearGradient colors={['#33232C', '#25232D', '#211C24']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.stage}>
+            {showLyrics ? <TVLyrics key={song.id} song={song} /> : (
+                <View style={styles.sleeve}><AlbumArt coverArtId={song.coverArt} size={coverSize} borderRadius={10} iconSize={66} /></View>
+            )}
+            <View style={styles.player}>
+                <Text style={styles.status}>{player.isPlaying ? 'Reproduciendo' : 'En pausa'}</Text>
+                <Text style={styles.songTitle} accessibilityRole="header" numberOfLines={2}>{song.title}</Text>
+                <Text style={styles.artist} numberOfLines={2}>{[song.artist, song.album].filter(Boolean).join(' · ')}</Text>
+                <View style={styles.progress} accessible accessibilityRole="progressbar" accessibilityLabel="Progreso"
+                    accessibilityValue={{ min: 0, max: 100, now: Math.round(percent) }}>
+                    <View style={[styles.progressFill, { width: `${percent}%` }]} />
                 </View>
-
-                {/* Right panel: Controls + Queue */}
-                <BlurView 
-                    intensity={currentTheme.flags?.useGlassmorphism ? 60 : 0} 
-                    tint="dark" 
-                    style={styles.rightPanel}
-                >
-                    <View style={[currentTheme.flags?.useGlassmorphism ? null : styles.solidBgFallback, { flex: 1 }]}>
-                        {/* Song info */}
-                        <View style={styles.songInfo}>
-                            <Text style={styles.songTitle} numberOfLines={2}>{currentSong.title}</Text>
-                            <Text style={styles.songArtist} numberOfLines={1}>
-                                {currentSong.artist} • {currentSong.album}
-                            </Text>
-                        </View>
-
-                        {/* Progress Bar */}
-                        <View style={styles.progressSection}>
-                            <View style={styles.progressBarBg}>
-                                <View style={[styles.progressBarFill, {
-                                    width: `${(position / displayDuration) * 100}%`,
-                                    backgroundColor: primaryColor,
-                                }]} />
-                            </View>
-                            <View style={styles.timeRow}>
-                                <Text style={styles.timeText}>{formatTime(position)}</Text>
-                                <Text style={styles.timeText}>{formatTime(displayDuration)}</Text>
-                            </View>
-                        </View>
-
-                        {/* Controls Row */}
-                        <View style={styles.playbackRow}>
-                            <TVFocusButton id="shuffle" icon="shuffle" size={18} onPress={toggleShuffle}
-                                primaryColor={primaryColor} isActive={shuffleMode} />
-                            <TVFocusButton id="prev" icon="play-skip-back" size={24} onPress={playPrevious}
-                                primaryColor={primaryColor} />
-                            <TVFocusButton id="play" icon={isPlaying ? 'pause' : 'play'} size={32}
-                                isPrimary onPress={togglePlay} primaryColor={primaryColor} hasTVPreferredFocus />
-                            <TVFocusButton id="next" icon="play-skip-forward" size={24} onPress={playNext}
-                                primaryColor={primaryColor} />
-                            <TVFocusButton id="repeat" icon="repeat" size={18} onPress={handleRepeatPress}
-                                primaryColor={primaryColor} isActive={repeatMode !== 'none'} />
-                        </View>
-
-                        {/* Queue Section */}
-                        {upcomingSongs.length > 0 && (
-                            <View style={styles.queueSection}>
-                                <View style={styles.queueHeader}>
-                                    <Ionicons name="list" size={20} color="rgba(255,255,255,0.7)" />
-                                    <Text style={styles.queueTitle}>Siguiente en la cola</Text>
-                                </View>
-                                <ScrollView style={styles.queueList} showsVerticalScrollIndicator={false} nestedScrollEnabled>
-                                    {upcomingSongs.map((song, idx) => (
-                                        <TVQueueItem
-                                            key={`${song.id}-${idx}`}
-                                            song={song}
-                                            index={idx}
-                                            onFocusChange={() => { }}
-                                            onPress={() => handleQueueSongPress(song)}
-                                            primaryColor={primaryColor}
-                                            formatDuration={formatSongDuration}
-                                        />
-                                    ))}
-                                </ScrollView>
-                            </View>
-                        )}
-                    </View>
-                </BlurView>
+                <View style={styles.times}><Text style={styles.time}>{tvTime(position)}</Text><Text style={styles.time}>{tvTime(duration)}</Text></View>
+                <View style={tvStyles.row}>
+                    <TVAction label="Anterior" icon="play-skip-back" focusKey="player/previous" onPress={() => void usePlayerStore.getState().playPrevious()} />
+                    <TVAction label={player.isPlaying ? 'Pausar' : 'Reproducir'} icon={player.isPlaying ? 'pause' : 'play'}
+                        filled focusKey="player/toggle" onPress={() => void toggle()} />
+                    <TVAction label="Siguiente" icon="play-skip-forward" focusKey="player/next" onPress={() => void usePlayerStore.getState().playNext()} />
+                </View>
+                <View style={tvStyles.row}>
+                    <TVAction label="−15 s" focusKey="player/rewind" onPress={() => skip(-15_000)} disabled={!player.currentSong} />
+                    <TVAction label="+15 s" focusKey="player/forward" onPress={() => skip(15_000)} disabled={!player.currentSong} />
+                    <TVAction label="Letras" icon="chatbox-ellipses-outline" selected={showLyrics} focusKey="player/lyrics" onPress={() => setShowLyrics(value => !value)} />
+                    <TVAction label="Opciones" icon="ellipsis-horizontal" focusKey="player/options" onPress={() => navigation.push('TVTrackOptions', { song })} />
+                </View>
+                {!!player.lastError && <Text accessibilityLiveRegion="polite" style={tvStyles.error}>{player.lastError}</Text>}
             </View>
+        </LinearGradient>
+        <View style={[tvStyles.row, styles.bottom]}>
+            <TVAction label="Aleatorio" icon="shuffle" selected={player.shuffleMode} focusKey="player/shuffle"
+                onPress={() => usePlayerStore.getState().toggleShuffle()} />
+            <TVAction label={repeatLabel[player.repeatMode]} icon="repeat" selected={player.repeatMode !== 'none'} focusKey="player/repeat"
+                onPress={() => usePlayerStore.getState().setRepeatMode(player.repeatMode === 'none' ? 'all' : player.repeatMode === 'all' ? 'one' : 'none')} />
         </View>
-    );
-};
+    </TVPage>;
+}
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#000', padding: 27, overflow: 'hidden' },
-    mainLayout: { flex: 1, flexDirection: 'row', width: '100%', height: '100%' },
-    backButton: {
-        position: 'absolute', top: 16, left: 16, zIndex: 10,
-        width: 36, height: 36, borderRadius: 18,
-        backgroundColor: 'rgba(255,255,255,0.12)',
-        justifyContent: 'center', alignItems: 'center',
-    },
-    leftPanel: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 10 },
-    artWrapper: {
-        shadowColor: '#000', shadowOffset: { width: 0, height: 20 },
-        shadowOpacity: 0.8, shadowRadius: 30, elevation: 20,
-    },
-    rightPanel: {
-        flex: 1, justifyContent: 'center',
-        paddingHorizontal: 30, paddingVertical: 20,
-        borderRadius: 30, overflow: 'hidden', marginLeft: 20,
-    },
-    solidBgFallback: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 30, paddingTop: 10, paddingBottom: 10 },
-    songInfo: { marginBottom: 20, alignItems: 'center' },
-    songTitle: { color: '#fff', fontSize: 26, fontWeight: 'bold', marginBottom: 8, textAlign: 'center' },
-    songArtist: { color: 'rgba(255,255,255,0.8)', fontSize: 14, textAlign: 'center' },
-    progressSection: { marginBottom: 15 },
-    progressBarBg: { height: 6, backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 3, overflow: 'hidden' },
-    progressBarFill: { height: '100%', borderRadius: 3 },
-    timeRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
-    timeText: { color: 'rgba(255,255,255,0.6)', fontSize: 12 },
-    playbackRow: {
-        flexDirection: 'row', alignItems: 'center',
-        justifyContent: 'center', gap: 16, marginBottom: 15,
-    },
-    iconBtn: {
-        width: 40, height: 40, borderRadius: 20,
-        justifyContent: 'center', alignItems: 'center',
-        backgroundColor: 'transparent',
-    },
-    queueSection: {
-        flex: 1, maxHeight: 300,
-        borderTopWidth: 2, borderTopColor: 'rgba(255,255,255,0.15)', paddingTop: 10,
-    },
-    queueHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
-    queueTitle: {
-        color: 'rgba(255,255,255,0.7)', fontSize: 12,
-        fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: 1,
-    },
-    queueList: { flex: 1 },
-    queueItem: {
-        flexDirection: 'row', alignItems: 'center',
-        paddingVertical: 6, paddingHorizontal: 8, marginBottom: 2, borderRadius: 8,
-    },
-    queueItemInfo: { flex: 1, marginLeft: 10 },
-    queueItemTitle: { color: 'rgba(255,255,255,0.85)', fontSize: 12, fontWeight: '500', marginBottom: 2 },
-    queueItemArtist: { color: 'rgba(255,255,255,0.4)', fontSize: 10 },
-    queueItemDuration: { color: 'rgba(255,255,255,0.35)', fontSize: 10, marginLeft: 8 },
+    top: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
+    playerLabel: { flex: 1, color: tv.muted, fontWeight: '600', fontSize: 17 },
+    stage: { flexDirection: 'row', alignItems: 'center', gap: 22, backgroundColor: tv.panel, borderWidth: 1,
+        borderColor: tv.line, padding: 20, borderRadius: 16 },
+    sleeve: { borderWidth: 1, borderColor: tv.line, borderRadius: 12, padding: 2, backgroundColor: tv.lifted },
+    player: { flex: 1, gap: 9 },
+    status: { color: tv.accent, fontSize: 15, fontWeight: '800' },
+    songTitle: { color: tv.text, fontFamily: tv.display, fontSize: 39, lineHeight: 44 },
+    artist: { color: tv.muted, fontSize: 17, marginBottom: 6 },
+    progress: { height: 5, borderRadius: 4, backgroundColor: tv.line, overflow: 'hidden' },
+    progressFill: { height: 5, backgroundColor: tv.accent },
+    times: { flexDirection: 'row', justifyContent: 'space-between' },
+    time: { color: tv.muted, fontSize: 14, fontVariant: ['tabular-nums'] },
+    lyrics: { flex: 1, minWidth: 200, gap: 8, alignSelf: 'stretch', justifyContent: 'center',
+        paddingRight: 15, borderRightWidth: 1, borderRightColor: tv.line },
+    lyricHeading: { color: tv.accent, fontWeight: '700', fontSize: 15 },
+    lyricLine: { color: tv.muted, fontSize: 17, lineHeight: 23 },
+    activeLyric: { color: tv.text, fontSize: 23, lineHeight: 28, fontWeight: '700' },
+    bottom: { marginTop: 12 },
 });
-
-export default TVPlayerScreen;

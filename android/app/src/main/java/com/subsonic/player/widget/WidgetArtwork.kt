@@ -11,6 +11,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.content.Context
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -21,12 +22,61 @@ import kotlin.math.sqrt
  * Todo se dibuja aquí, en el proceso de la app, y viaja al launcher como bitmap
  * ya terminado: RemoteViews no sabe recortar en círculo ni desenfocar.
  *
- * El desenfoque se consigue reduciendo la imagen y volviéndola a ampliar con
- * filtrado bilineal. No es un gaussiano de verdad, pero para un fondo es
- * indistinguible y evita depender de RenderScript (obsoleto) o de RenderEffect
- * (API 31+, y además sólo aplicable a vistas, no a RemoteViews).
+ * El desenfoque usa tres pasadas de filtro de caja separable, que aproximan un
+ * gaussiano sin reducir la imagen a una cuadrícula de pocos píxeles. Funciona
+ * también antes de API 31 y el launcher recibe un bitmap ya terminado.
  */
 object WidgetArtwork {
+
+    fun roundedRectangle(src: Bitmap, width: Int, height: Int, radius: Float): Bitmap =
+        backdrop(src, width, height, radius, 0, Color.TRANSPARENT, Color.TRANSPARENT)
+
+    fun surface(width: Int, height: Int, radius: Float, color: Int): Bitmap {
+        val source = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+        return roundedRectangle(source, width, height, radius).also { source.recycle() }
+    }
+
+    /** El fondo y el icono viajan juntos: también se pueden teñir antes de API 31. */
+    fun control(context: Context, icon: Int, background: Int, foreground: Int): Bitmap {
+        val size = 96
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = background })
+        context.getDrawable(icon)?.mutate()?.apply {
+            setTint(foreground)
+            setBounds(24, 24, 72, 72)
+            draw(canvas)
+        }
+        return bitmap
+    }
+
+    fun progress(fraction: Float, accent: Int, ring: Boolean): Bitmap {
+        val width = if (ring) 192 else 400
+        val height = if (ring) 192 else 8
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = (accent and 0x00FFFFFF) or 0x55000000
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 8f
+            style = if (ring) Paint.Style.STROKE else Paint.Style.FILL
+        }
+        val bounds = RectF(4f, 4f, width - 4f, height - 4f)
+        if (ring) canvas.drawOval(bounds, paint) else canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 4f, 4f, paint)
+        paint.color = accent
+        val value = fraction.coerceIn(0f, 1f)
+        if (value > 0f) {
+            if (ring) canvas.drawArc(bounds, -90f, value * 360f, false, paint)
+            else canvas.drawRoundRect(0f, 0f, width * value, height.toFloat(), 4f, 4f, paint)
+        }
+        return bitmap
+    }
+
+    fun blend(first: Int, second: Int, ratio: Float): Int = Color.rgb(
+        (Color.red(first) * (1 - ratio) + Color.red(second) * ratio).toInt(),
+        (Color.green(first) * (1 - ratio) + Color.green(second) * ratio).toInt(),
+        (Color.blue(first) * (1 - ratio) + Color.blue(second) * ratio).toInt()
+    )
 
     /**
      * Techo de píxeles del fondo. Cada bitmap viaja por Binder y la transacción
@@ -80,7 +130,7 @@ object WidgetArtwork {
      * Fondo del widget: la carátula recortada al formato del widget, desenfocada,
      * oscurecida y con las esquinas del contenedor.
      *
-     * @param blurDivisor cuánto se reduce antes de reampliar. Más alto, más borroso.
+     * @param blurRadius radio del filtro, en píxeles del bitmap limitado para Binder.
      * @param dimColor velo uniforme sobre toda la imagen.
      * @param gradientColor color al que llega el degradado inferior, el que
      *   sostiene la legibilidad del texto.
@@ -90,7 +140,7 @@ object WidgetArtwork {
         widthPx: Int,
         heightPx: Int,
         cornerPx: Float,
-        blurDivisor: Int,
+        blurRadius: Int,
         dimColor: Int,
         gradientColor: Int
     ): Bitmap {
@@ -103,17 +153,17 @@ object WidgetArtwork {
             h = max(1, (h * factor).toInt())
         }
 
-        // Miniatura recortada al formato destino: reducir aquí y ampliar después
-        // es lo que produce el desenfoque.
-        val smallW = max(1, w / blurDivisor)
-        val smallH = max(1, h / blurDivisor)
-        val small = Bitmap.createBitmap(smallW, smallH, Bitmap.Config.ARGB_8888)
-        Canvas(small).drawBitmap(
+        val cropped = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val cropCanvas = Canvas(cropped)
+        // Una portada PNG transparente también necesita un fondo opaco legible.
+        if (Color.alpha(dimColor) > 0 || Color.alpha(gradientColor) > 0) cropCanvas.drawColor(Color.BLACK)
+        cropCanvas.drawBitmap(
             src,
             aspectCrop(src, w.toFloat() / h),
-            Rect(0, 0, smallW, smallH),
+            Rect(0, 0, w, h),
             Paint(Paint.FILTER_BITMAP_FLAG)
         )
+        if (blurRadius > 0) blur(cropped, blurRadius.coerceAtMost(24))
 
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
@@ -122,11 +172,12 @@ object WidgetArtwork {
         // Máscara redondeada primero; a partir de aquí todo se dibuja dentro de
         // ella (SRC_IN para la imagen, SRC_ATOP para los velos) y las esquinas
         // se quedan transparentes.
-        canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), cornerPx, cornerPx, paint)
+        val scaledCorner = cornerPx * w / max(1, widthPx)
+        canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), scaledCorner, scaledCorner, paint)
 
         paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-        canvas.drawBitmap(small, null, Rect(0, 0, w, h), paint)
-        small.recycle()
+        canvas.drawBitmap(cropped, null, Rect(0, 0, w, h), paint)
+        cropped.recycle()
 
         if (Color.alpha(dimColor) > 0) {
             canvas.drawColor(dimColor, PorterDuff.Mode.SRC_ATOP)
@@ -143,6 +194,50 @@ object WidgetArtwork {
         }
 
         return out
+    }
+
+    /** Ventana deslizante: coste lineal en píxeles, independiente del radio. */
+    private fun blur(bitmap: Bitmap, radius: Int) {
+        val width = bitmap.width
+        val height = bitmap.height
+        val pixels = IntArray(width * height)
+        val scratch = IntArray(pixels.size)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        repeat(3) {
+            blurPass(pixels, scratch, width, height, radius, true)
+            blurPass(scratch, pixels, width, height, radius, false)
+        }
+        bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+    }
+
+    private fun blurPass(source: IntArray, target: IntArray, width: Int, height: Int, radius: Int, horizontal: Boolean) {
+        val lines = if (horizontal) height else width
+        val length = if (horizontal) width else height
+        val step = if (horizontal) 1 else width
+        val count = radius * 2 + 1
+        for (line in 0 until lines) {
+            val start = if (horizontal) line * width else line
+            var alpha = 0
+            var red = 0
+            var green = 0
+            var blue = 0
+            for (offset in -radius..radius) {
+                val pixel = source[start + offset.coerceIn(0, length - 1) * step]
+                alpha += pixel ushr 24
+                red += (pixel ushr 16) and 255
+                green += (pixel ushr 8) and 255
+                blue += pixel and 255
+            }
+            for (offset in 0 until length) {
+                target[start + offset * step] = Color.argb(alpha / count, red / count, green / count, blue / count)
+                val leaving = source[start + (offset - radius).coerceAtLeast(0) * step]
+                val entering = source[start + (offset + radius + 1).coerceAtMost(length - 1) * step]
+                alpha += (entering ushr 24) - (leaving ushr 24)
+                red += ((entering ushr 16) and 255) - ((leaving ushr 16) and 255)
+                green += ((entering ushr 8) and 255) - ((leaving ushr 8) and 255)
+                blue += (entering and 255) - (leaving and 255)
+            }
+        }
     }
 
     /** Blanco o negro, el que se lea mejor sobre [background]. */

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { setEqBands, type EqBand } from '../services/equalizerNative';
+import { setEqBands, setGraphicEqGains, type EqBand } from '../services/equalizerNative';
 import {
     setBassBoost as setBassBoostNative,
     setVirtualizer as setVirtualizerNative,
@@ -133,8 +133,9 @@ export const useAudioFxStore = create<AudioFxState>()(
             },
 
             setManualGain: (index, gainDb) => {
+                if (!Number.isInteger(index) || index < 0 || index >= EQ_FREQUENCIES.length || !Number.isFinite(gainDb)) return;
                 const gains = get().manualGains.slice();
-                gains[index] = gainDb;
+                gains[index] = Math.round(Math.max(-12, Math.min(12, gainDb)) * 2) / 2;
                 set({ manualGains: gains, eqMode: 'manual', presetId: 'custom' });
                 get().applyToGraph();
             },
@@ -150,7 +151,9 @@ export const useAudioFxStore = create<AudioFxState>()(
             },
 
             applyToGraph: () => {
-                setEqBands(bandsFromState(get()));
+                const state = get();
+                if (state.eqMode === 'manual') setGraphicEqGains(state.manualGains);
+                else setEqBands(bandsFromState(state));
             },
 
             setBassBoost: (strength) => {

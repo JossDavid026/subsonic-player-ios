@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, InteractionManager } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AlbumArt } from './AlbumArt';
+import { SongQualityBadge } from './SongQualityBadge';
 import type { Song } from '../types';
 import { usePlayerStore, useThemeStore, useDownloadStore } from '../store';
 import { useModalStore } from '../store/modalStore';
@@ -105,6 +106,7 @@ export const SongItem: React.FC<SongItemProps> = React.memo(({
             >
               {song.title}
             </Text>
+            <SongQualityBadge song={song} />
             {songIsDownloaded && (
               <Ionicons name="arrow-down-circle" size={14} color="#1DB954" style={styles.downloadedIcon} />
             )}
@@ -178,6 +180,7 @@ const styles = StyleSheet.create({
     marginLeft: 12,
   },
   titleRow: {
+    columnGap: 5,
     flexDirection: 'row',
     alignItems: 'center',
   },
