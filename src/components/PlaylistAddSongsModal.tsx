@@ -1,6 +1,7 @@
 import { FastFlatList } from './fastScroll/FastLists';
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, TextInput, ActivityIndicator } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import { useLibraryStore, useThemeStore } from '../store';
 import type { Song } from '../types';
@@ -56,7 +57,7 @@ export const PlaylistAddSongsModal: React.FC<Props> = ({ visible, playlistId, on
     return (
         <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
             <TouchableWithoutFeedback onPress={onClose}>
-                <View style={styles.overlay}>
+                <GestureHandlerRootView style={styles.overlay}>
                     <TouchableWithoutFeedback>
                         <View style={[styles.container, { backgroundColor: currentTheme.colors.surface }]}>
                             <View style={styles.header}>
@@ -126,7 +127,7 @@ export const PlaylistAddSongsModal: React.FC<Props> = ({ visible, playlistId, on
                             )}
                         </View>
                     </TouchableWithoutFeedback>
-                </View>
+                </GestureHandlerRootView>
             </TouchableWithoutFeedback>
         </Modal>
     );

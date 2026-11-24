@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Platform, StyleSheet, type GestureResponderEvent, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Platform, StyleSheet, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { SafeAreaListener } from 'react-native-safe-area-context';
 import { useThemeStore } from '../../store/themeStore';
 import { EDGE_INSET, fraction, HANDLE_HEIGHT, handleTravel, isLongList } from './geometry';
@@ -17,7 +18,9 @@ interface Props {
 export function FastScrollFrame({ children, scrollTo, disabled = false }: Props) {
   const colors = useThemeStore(state => state.currentTheme.colors);
   const geometry = useRef({ viewport: 0, content: 0, offset: 0, obscured: 0 });
-  const drag = useRef<{ pageY: number; initial: number; progress: number } | null>(null);
+  const scroll = useRef(scrollTo);
+  scroll.current = scrollTo;
+  const drag = useRef<{ initial: number; progress: number } | null>(null);
   const focused = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const position = useRef(new Animated.Value(0)).current;
@@ -50,30 +53,44 @@ export function FastScrollFrame({ children, scrollTo, disabled = false }: Props)
     };
   }, [enabled, opacity, reveal]);
 
-  const updatePosition = () => {
+  const updatePosition = useCallback(() => {
     const { offset, content, viewport, obscured } = geometry.current;
     position.setValue(fraction(offset, content - viewport) * handleTravel(viewport, obscured));
-  };
+  }, [position]);
   const measure = () => {
     const { content, viewport } = geometry.current;
     setLong(isLongList(content, viewport));
     updatePosition();
   };
-  const seek = (progress: number) => {
+  const seek = useCallback((progress: number) => {
     const { content, viewport } = geometry.current;
     const offset = fraction(progress, 1) * Math.max(0, content - viewport);
     geometry.current.offset = offset;
     updatePosition();
-    scrollTo(offset);
-  };
+    scroll.current(offset);
+  }, [updatePosition]);
 
-  const moveHandle = (event: GestureResponderEvent) => {
+  const moveHandle = useCallback((distance: number) => {
     const start = drag.current;
     const travel = handleTravel(geometry.current.viewport, geometry.current.obscured);
     if (!start || travel <= 0) return;
-    start.progress = fraction(start.initial + (event.nativeEvent.pageY - start.pageY) / travel, 1);
+    start.progress = fraction(start.initial + distance / travel, 1);
     seek(start.progress);
-  };
+  }, [seek]);
+
+  const pan = useMemo(() => Gesture.Pan().runOnJS(true).minDistance(0)
+    .enabled(enabled && visible).shouldCancelWhenOutside(false)
+    .onStart(() => {
+      const { offset, content, viewport } = geometry.current;
+      const progress = fraction(offset, content - viewport);
+      drag.current = { initial: progress, progress };
+      scroll.current(offset);
+      reveal();
+    })
+    .onUpdate(event => moveHandle(event.translationY))
+    .onEnd((event, success) => { if (success) moveHandle(event.translationY); })
+    .onFinalize(() => { drag.current = null; reveal(); }),
+  [enabled, visible, moveHandle, reveal]);
 
   return <SafeAreaListener style={styles.frame} onChange={({ insets }) => {
     geometry.current.obscured = insets.top + insets.bottom;
@@ -96,7 +113,7 @@ export function FastScrollFrame({ children, scrollTo, disabled = false }: Props)
         if (enabled) reveal();
       },
     })}
-    {enabled && <Animated.View
+    {enabled && <GestureDetector gesture={pan}><Animated.View
       testID="fast-scroll-handle"
       style={[styles.handle, edge, { opacity, transform: [{ translateY: position }] }]}
       pointerEvents={visible ? 'auto' : 'none'}
@@ -108,21 +125,9 @@ export function FastScrollFrame({ children, scrollTo, disabled = false }: Props)
         reveal();
       }}
       onFocus={() => { focused.current = true; reveal(); }}
-      onBlur={() => { focused.current = false; reveal(); }}
-      onStartShouldSetResponder={() => true}
-      onResponderGrant={event => {
-        const { offset, content, viewport } = geometry.current;
-        const progress = fraction(offset, content - viewport);
-        drag.current = { pageY: event.nativeEvent.pageY, initial: progress, progress };
-        scrollTo(offset);
-        reveal();
-      }}
-      onResponderMove={moveHandle}
-      onResponderRelease={event => { moveHandle(event); drag.current = null; reveal(); }}
-      onResponderTerminationRequest={() => false}
-      onResponderTerminate={() => { drag.current = null; reveal(); }}>
+      onBlur={() => { focused.current = false; reveal(); }}>
       <View pointerEvents="none" style={[styles.thumb, { backgroundColor: colors.textSecondary, borderColor: colors.surface }]} />
-    </Animated.View>}
+    </Animated.View></GestureDetector>}
   </SafeAreaListener>;
 }
 
