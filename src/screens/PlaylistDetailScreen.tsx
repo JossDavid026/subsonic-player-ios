@@ -1,3 +1,4 @@
+import { FastDraggableList } from '../components/fastScroll/FastLists';
 import { usePlaylistCsvCompare } from '../components/PlaylistCsvCompare';
 import { usePersonalLibraryStore } from '../store/personalLibraryStore';
 import { LibraryRequestError, type LibraryPlaylist } from '../api/personalLibrary';
@@ -14,7 +15,6 @@ import {
     ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import DraggableFlatList from 'react-native-draggable-flatlist';
 import { usePlayerStore, useLibraryStore, useThemeStore, useConfigStore, useModalStore, useDownloadStore, useNetworkStore, useLocalPlaylistStore, useDialogStore } from '../store';
 import { EmptyStateCard, SongItem, PlaylistEditModal, PlaylistAddSongsModal } from '../components';
 import type { Song, Playlist } from '../types';
@@ -602,7 +602,8 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
 
     return (
         <View style={[styles.container, { backgroundColor: currentTheme.colors.background }]}>
-            <DraggableFlatList
+            <FastDraggableList
+                disableFastScroll={isReorderMode}
                 data={filteredSongs}
                 keyExtractor={(item, index) => `${item.id}-${index}`}
                 contentContainerStyle={styles.listContent}

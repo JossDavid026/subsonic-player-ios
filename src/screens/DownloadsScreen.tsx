@@ -1,6 +1,7 @@
+import { FastScrollView } from '../components/fastScroll/FastLists';
 import { SongQualityBadge } from '../components/SongQualityBadge';
 import React, { useCallback, useEffect, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { FlatList, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useConfigStore, useDialogStore, useDownloadStore, useThemeStore } from '../store';
 import type { DownloadPauseReason, DownloadStorageBreakdown } from '../store/downloadStore';
@@ -134,7 +135,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ navigation }) 
   ] : [];
 
   return (
-    <ScrollView style={[styles.container, { backgroundColor: currentTheme.colors.background }]}>
+    <FastScrollView style={[styles.container, { backgroundColor: currentTheme.colors.background }]}>
       <View style={styles.header}>
         <TouchableOpacity style={styles.backButton} onPress={() => navigation?.goBack()}>
           <Ionicons name="arrow-back" size={26} color={currentTheme.colors.text} />
@@ -415,7 +416,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = ({ navigation }) 
           />
         )}
       </View>
-    </ScrollView>
+    </FastScrollView>
   );
 };
 

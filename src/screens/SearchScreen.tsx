@@ -1,3 +1,4 @@
+import { FastScrollView } from '../components/fastScroll/FastLists';
 import { usePersonalLibraryStore } from '../store/personalLibraryStore';
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
@@ -260,7 +261,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
     }
 
     return (
-      <ScrollView contentContainerStyle={styles.resultsContent} showsVerticalScrollIndicator={false}>
+      <FastScrollView contentContainerStyle={styles.resultsContent}>
         {searchSections.map((section, index) => {
           if (section.type === 'songs') {
             return (
@@ -358,7 +359,7 @@ export const SearchScreen: React.FC<SearchScreenProps> = ({ navigation }) => {
 
           return null;
         })}
-      </ScrollView>
+      </FastScrollView>
     );
   };
 

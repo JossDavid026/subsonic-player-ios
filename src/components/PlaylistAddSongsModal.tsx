@@ -1,5 +1,6 @@
+import { FastFlatList } from './fastScroll/FastLists';
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, TextInput, FlatList, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, TextInput, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLibraryStore, useThemeStore } from '../store';
 import type { Song } from '../types';
@@ -88,7 +89,7 @@ export const PlaylistAddSongsModal: React.FC<Props> = ({ visible, playlistId, on
                                     <ActivityIndicator size="large" color={currentTheme.colors.primary} />
                                 </View>
                             ) : results.length > 0 ? (
-                                <FlatList
+                                <FastFlatList
                                     data={results}
                                     keyExtractor={(item, index) => `${item.id}-${index}`}
                                     style={styles.list}

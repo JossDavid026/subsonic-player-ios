@@ -1,3 +1,4 @@
+import { FastDraggableList } from './fastScroll/FastLists';
 import { SongQualityBadge } from './SongQualityBadge';
 import { getThemeBackgroundImageSource } from '../utils/themeBackgroundSource';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
@@ -18,7 +19,7 @@ import {
 import { GestureHandlerRootView, Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import { useSyncedLyrics } from '../hooks/useSyncedLyrics';
-import DraggableFlatList, {
+import {
   ScaleDecorator,
   RenderItemParams,
 } from 'react-native-draggable-flatlist';
@@ -912,7 +913,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
         />
       ) : showQueue ? (
         <View style={styles.queueContainer}>
-          <DraggableFlatList
+          <FastDraggableList
             data={queue}
             keyExtractor={(item, index) => `${item.id}-${index}`}
             renderItem={renderQueueItem}

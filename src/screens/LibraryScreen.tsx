@@ -1,3 +1,4 @@
+import { FastFlatList } from '../components/fastScroll/FastLists';
 import { SongQualityBadge } from '../components/SongQualityBadge';
 import { showSongConversion } from '../components/downloadQualityDialog';
 import { downloadAudioNative } from '../services/downloadAudioNative';
@@ -5,7 +6,6 @@ import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
   Text,
-  FlatList,
   StyleSheet,
   TouchableOpacity,
   RefreshControl,
@@ -281,7 +281,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   );
 
   const renderAlbums = () => (
-    <FlatList<any>
+    <FastFlatList<any>
       key={`albums-${numColumns}`}
       data={(personal ? personalLoading : isLoadingAlbums) ? [0, 1, 2, 3] : personal ? selections.albums : albums}
       keyExtractor={(item: any, index: number) => `${typeof item === 'number' ? `skeleton-${item}` : item.id}-${index}`}
@@ -312,7 +312,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   );
 
   const renderArtists = () => (
-    <FlatList<any>
+    <FastFlatList<any>
       key={`artists-${numColumns}`}
       data={(personal ? personalLoading : isLoadingArtists) ? [0, 1, 2, 3] : personal ? selections.artists : artists}
       keyExtractor={(item: any, index: number) => `${typeof item === 'number' ? `skeleton-${item}` : item.id}-${index}`}
@@ -343,7 +343,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   );
 
   const renderSongs = () => (
-    <FlatList<any>
+    <FastFlatList<any>
       data={(personal ? personalLoading : isLoadingSongs) ? [0, 1, 2, 3, 4] : (appMode === 'local' ? localSongs : personal ? selections.songs : songs)}
       keyExtractor={(item: any, index: number) => `${typeof item === 'number' ? `song-skeleton-${item}` : item.id}-${index}`}
       contentContainerStyle={styles.listContent}
@@ -389,7 +389,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
           ? 'No hay playlists descargadas para modo offline.'
           : 'No hay playlists disponibles');
       return (
-    <FlatList
+    <FastFlatList
       data={playlistData}
       keyExtractor={(item, index) => `${item.id}-${index}`}
       contentContainerStyle={styles.listContent}
@@ -463,7 +463,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
     const totalSize = getTotalSize();
 
     return (
-      <FlatList
+      <FastFlatList
         data={downloadedList}
         keyExtractor={(item, index) => `${item.song.id}-${index}`}
         contentContainerStyle={styles.listContent}

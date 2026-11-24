@@ -1,8 +1,8 @@
+import { FastFlatList } from '../components/fastScroll/FastLists';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
-  FlatList,
   StyleSheet,
   TouchableOpacity,
   Dimensions,
@@ -185,7 +185,7 @@ export const ArtistDetailScreen: React.FC<ArtistDetailScreenProps> = ({ navigati
 
   return (
     <View style={[styles.container, { backgroundColor: currentTheme.colors.background }]}>
-      <FlatList
+      <FastFlatList
         key={`artist-albums-${numColumns}`}
         data={albums}
         keyExtractor={(item, index) => `${item.id}-${index}`}
