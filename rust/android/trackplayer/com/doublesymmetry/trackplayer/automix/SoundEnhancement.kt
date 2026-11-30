@@ -14,6 +14,7 @@ import com.google.android.exoplayer2.audio.DefaultAudioSink
 import com.google.android.exoplayer2.audio.ForwardingAudioSink
 import com.google.android.exoplayer2.audio.MediaCodecAudioRenderer
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
 
 /** MusicService owns the settings; each output owns its PCM history and JNI handle. */
@@ -273,6 +274,9 @@ internal class SoundPcm(private val settings: SoundEnhancement, private val dual
 
 private class EnhancementAudioProcessor(private val settings: SoundEnhancement) : BaseAudioProcessor() {
     private val pcm = SoundPcm(settings)
+    private var drainQueued = false
+    private var drainPending = false
+    private var tail = AudioProcessor.EMPTY_BUFFER
 
     override fun onConfigure(format: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
         if (format.encoding == C.ENCODING_PCM_16BIT && format.channelCount in 1..2)
@@ -280,16 +284,35 @@ private class EnhancementAudioProcessor(private val settings: SoundEnhancement) 
 
     override fun onFlush() {
         pcm.close()
+        drainQueued = false
+        drainPending = false
         settings.transportDelayMs = 0
     }
 
     override fun onReset() = onFlush()
 
     override fun onQueueEndOfStream() {
-        if (inputAudioFormat == AudioProcessor.AudioFormat.NOT_SET) return
+        // ExoPlayer can signal EOS repeatedly while an upstream processor is drained.
+        if (drainQueued || inputAudioFormat == AudioProcessor.AudioFormat.NOT_SET) return
+        drainQueued = true
+        drainPending = true
+    }
+
+    override fun isEnded() = super.isEnded() && !drainPending
+
+    override fun getOutput(): ByteBuffer {
+        val buffered = super.getOutput()
+        if (buffered.hasRemaining() || !drainPending) return buffered
+
+        // The pipeline may still hold the reused PCM buffer when EOS arrives.
+        // Emit the DSP tail once, after the regular output, from a separate buffer.
+        drainPending = false
         val channels = inputAudioFormat.channelCount
-        val output = replaceOutputBuffer(SoundPcm.delayedBytes(channels))
-        output.limit(pcm.drain(output, inputAudioFormat.sampleRate, channels))
+        val bytes = SoundPcm.delayedBytes(channels)
+        if (tail.capacity() < bytes) tail = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder())
+        tail.clear()
+        tail.limit(pcm.drain(tail, inputAudioFormat.sampleRate, channels))
+        return tail
     }
 
     override fun queueInput(input: ByteBuffer) {

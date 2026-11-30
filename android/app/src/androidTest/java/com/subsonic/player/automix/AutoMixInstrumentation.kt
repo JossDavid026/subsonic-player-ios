@@ -3,6 +3,9 @@ package com.subsonic.player.automix
 import com.google.android.exoplayer2.audio.ForwardingAudioSink
 import com.google.android.exoplayer2.audio.DefaultAudioSink
 import com.google.android.exoplayer2.audio.AudioSink
+import com.google.android.exoplayer2.audio.AudioProcessor
+import com.google.android.exoplayer2.C
+import com.google.android.exoplayer2.ExoPlayer
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.ComponentName
@@ -112,6 +115,42 @@ class AutoMixInstrumentation : Instrumentation() {
         }
     }
 
+    private fun verifyEnhancementDrain(context: Context) = onMain {
+        val player = ExoPlayer.Builder(context).build()
+        val settingsType = Class.forName("com.doublesymmetry.trackplayer.automix.SoundEnhancement")
+        val settings = settingsType.getDeclaredConstructor(Context::class.java).newInstance(context)
+        settingsType.getMethod("attach", ExoPlayer::class.java).invoke(settings, player)
+        val processorType = Class.forName("com.doublesymmetry.trackplayer.automix.EnhancementAudioProcessor")
+        val processor = processorType.getDeclaredConstructor(settingsType).apply { isAccessible = true }
+            .newInstance(settings) as AudioProcessor
+        try {
+            for (rate in listOf(44_100, 48_000)) {
+                val channels = 2
+                processor.configure(AudioProcessor.AudioFormat(rate, channels, C.ENCODING_PCM_16BIT))
+                processor.flush()
+                val pcm = ByteBuffer.allocateDirect(4_096).order(ByteOrder.nativeOrder())
+                while (pcm.hasRemaining()) pcm.putShort(800)
+                pcm.flip()
+                processor.queueInput(pcm)
+                val regular = processor.output
+                check(regular.remaining() == 4_096)
+                processor.queueEndOfStream()
+                processor.queueEndOfStream()
+                check(regular.remaining() == 4_096) { "El drenado sobrescribió la salida PCM pendiente" }
+                check(!processor.isEnded)
+                regular.position(regular.limit())
+                val tail = processor.output
+                check(tail !== regular && tail.remaining() == 2_048 && tail.order() == ByteOrder.nativeOrder())
+                tail.position(tail.limit())
+                processor.queueEndOfStream()
+                check(!processor.output.hasRemaining() && processor.isEnded) { "El DSP volvió a emitir su cola" }
+            }
+        } finally {
+            processor.reset()
+            player.release()
+        }
+    }
+
     private fun verify(report: Bundle) {
         lateinit var service: MusicService
         val binding = CountDownLatch(1)
@@ -134,6 +173,7 @@ class AutoMixInstrumentation : Instrumentation() {
         val personality = original.getInt("personality", 2)
 
         verifyDeferredPlay(context)
+        verifyEnhancementDrain(context)
         val first = tone(File(folder, "a.wav"), 440.0, 9)
         val second = tone(File(folder, "b.wav"), 880.0, 9)
         val missing = File(folder, "missing.wav")
