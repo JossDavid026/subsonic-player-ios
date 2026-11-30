@@ -62,6 +62,21 @@ export type JamQueue = {
   updatedByEmail?: string | null;
 };
 
+class AuthApiError extends Error {
+  constructor(readonly status: number, readonly body: string) {
+    super(`Auth API error ${status}: ${body}`);
+  }
+}
+
+export function isSessionRejected(error: unknown): boolean {
+  if (!(error instanceof AuthApiError) || error.status !== 401) return false;
+  try {
+    return JSON.parse(error.body)?.error === 'unauthorized';
+  } catch {
+    return false;
+  }
+}
+
 async function request(path: string, init: RequestInit = {}, token?: string) {
   const url = `${AUTH_API_BASE.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
   const headers: Record<string, string> = {
@@ -84,7 +99,7 @@ async function request(path: string, init: RequestInit = {}, token?: string) {
   }
   if (!res.ok) {
     const txt = await res.text().catch(() => '');
-    throw new Error(`Auth API error ${res.status}: ${txt}`);
+    throw new AuthApiError(res.status, txt);
   }
   if (res.status === 204) return null;
   return res.json();

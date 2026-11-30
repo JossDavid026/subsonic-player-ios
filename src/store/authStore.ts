@@ -1,8 +1,7 @@
 import { create } from 'zustand/react';
 import { accountStorage as AsyncStorage } from '../services/tvAccountStorage';
 import { accountSecureStorage as SecureStore } from '../services/tvAccountSecureStorage';
-import NetInfo from '@react-native-community/netinfo';
-import { authApi, type AuthUser } from '../api/auth';
+import { authApi, isSessionRejected, type AuthUser } from '../api/auth';
 import { useConfigStore } from './configStore';
 
 const AUTH_TOKEN_KEY = 'auth_token';
@@ -43,9 +42,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (token) {
         // Publish cached session immediately so requests can use Bearer
         set({ token, user: user || null });
+        let verifiedUser: AuthUser | undefined;
         try {
-          const me = await authApi.me(token);
-          await AsyncStorage.setItem(AUTH_USER_KEY, JSON.stringify(me.user));
+          verifiedUser = (await authApi.me(token)).user;
+        } catch (error) {
+          // Reachability does not tell us whether the account API accepted this token.
+          if (isSessionRejected(error)) {
+            await SecureStore.deleteItemAsync(AUTH_TOKEN_KEY);
+            set({ token: null, user, skippedLocalOnly: skip, isReady: true });
+            return;
+          }
+        }
+
+        const sessionUser = verifiedUser ?? user;
+        if (sessionUser) {
+          set({ token, user: sessionUser, skippedLocalOnly: false });
+          if (verifiedUser) await AsyncStorage.setItem(AUTH_USER_KEY, JSON.stringify(verifiedUser));
           if (!skipConfigLoad) {
             await useConfigStore.getState().loadConfig();
           }
@@ -54,23 +66,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             await (await import('./listeningStatsStore')).useListeningStatsStore.getState().load();
             await (await import('./downloadStore')).useDownloadStore.getState().loadDownloads();
           }
-          set({ token, user: me.user, skippedLocalOnly: false, isReady: true });
+          set({ isReady: true });
           return;
-        } catch {
-          const net = await NetInfo.fetch().catch(() => null);
-          const offline = !net || net.isConnected === false || net.isInternetReachable === false;
-          if (offline && user) {
-            // Keep local session data when offline.
-
-            if (!skipScopedLoads) {
-              await (await import('./listeningStatsStore')).useListeningStatsStore.getState().load();
-              await (await import('./downloadStore')).useDownloadStore.getState().loadDownloads();
-            }
-            set({ token, user, skippedLocalOnly: false, isReady: true });
-            return;
-          }
-          await SecureStore.deleteItemAsync(AUTH_TOKEN_KEY);
-          set({ token: null });
         }
       }
 
