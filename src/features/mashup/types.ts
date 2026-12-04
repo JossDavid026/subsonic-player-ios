@@ -218,6 +218,7 @@ export interface DiscoverMashupRequest {
   history?: readonly DiscoveryHistoryEntry[];
   avoidRecent?: boolean;
   avoidCombinations?: boolean;
+  excludeCombinations?: readonly string[];
   priority?: 'variety' | 'compatibility';
   previous?: MashupCandidate;
 }

@@ -7,6 +7,8 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
+  Platform,
+  NativeModules,
   Switch,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -110,6 +112,14 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
 
   const handlePickLocalFolder = async () => {
     try {
+      if (Platform.OS === 'ios') {
+        const library = await NativeModules.LocalLibraryIOS.pickFolder();
+        if (library) {
+          setLocalLibraryPath(library);
+          showMessage('Biblioteca local', 'Carpeta importada desde Archivos.');
+        }
+        return;
+      }
       const permissions = await StorageAccessFramework.requestDirectoryPermissionsAsync();
       if (permissions.granted) {
         setLocalLibraryPath(permissions.directoryUri);

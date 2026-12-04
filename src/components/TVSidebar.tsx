@@ -11,8 +11,8 @@ import type { TVNavigation } from '../navigation/tvRoutes';
 const menu = [
     { route: 'TVHome', label: 'Inicio', icon: 'home-outline' },
     { route: 'TVSearch', label: 'Buscar', icon: 'search-outline' },
+    { route: 'TVRadio', label: 'Radio', icon: 'radio-outline' },
     { route: 'TVLibrary', label: 'Biblioteca', icon: 'library-outline' },
-    { route: 'TVDownloads', label: 'Descargas', icon: 'download-outline' },
     { route: 'TVSettings', label: 'Ajustes', icon: 'settings-outline' },
 ] as const;
 

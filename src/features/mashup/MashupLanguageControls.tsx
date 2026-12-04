@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, Platform, StyleSheet, Switch, Text, View } from 'react-native';
 import { MashupButton, MashupSection, mashupStyles, useMashupTheme } from './MashupControls';
 import type { MashupLanguageStatus, WhisperMode, WhisperModelAction } from './languageSources';
 import type { MashupPlanningQuality, MashupTrack } from './types';
@@ -48,6 +48,7 @@ export function MashupLanguageControls({ status, disabled, onQuality, onMode, on
                 </View>
                 <Text style={{ color: colors.textSecondary }}>{status.supported
                     ? 'Reconoce palabras en el dispositivo para sugerir cortes. Puedes crear el mashup mientras el análisis está pendiente.'
+                    : Platform.OS === 'ios' ? 'El modelo de voz no está disponible. Puedes usar letras LRC.'
                     : 'El reconocimiento requiere Android móvil de 64 bits. Puedes usar letras LRC.'}</Text>
                 {enabled && (
                     <View style={mashupStyles.buttons}>
@@ -66,16 +67,17 @@ export function MashupLanguageControls({ status, disabled, onQuality, onMode, on
                                 ? model.state === 'cancelling' ? 'Cancelando…' : `${Math.floor(100 * model.downloadedBytes / model.bytes)} %`
                                 : 'Sin instalar'}
                         </Text>
-                        {enabled && !downloading && model.state !== 'installed' && <Text style={{ color: colors.textSecondary }}>
+                        {Platform.OS !== 'ios' && enabled && !downloading && model.state !== 'installed' && <Text style={{ color: colors.textSecondary }}>
                             Necesita {mib(model.requiredBytes)} libres. Disponibles {mib(model.availableBytes)}.
                         </Text>}
                         {enabled && model.error && <Text style={{ color: colors.textSecondary }}>{model.error}</Text>}
                         <View style={mashupStyles.buttons}>
-                            {model.state === 'installed' && <MashupButton label="Borrar modelo" disabled={disabled} onPress={remove} />}
+                            {model.state === 'installed' && <MashupButton label={Platform.OS === 'ios' ? 'Desactivar modelo' : 'Borrar modelo'}
+                                disabled={disabled} onPress={Platform.OS === 'ios' ? () => onModel('remove') : remove} />}
                             {downloading && <MashupButton label="Cancelar descarga" disabled={model.state === 'cancelling'}
                                 onPress={() => onModel('cancel')} />}
                             {enabled && !downloading && model.state !== 'installed' &&
-                                <MashupButton label="Descargar modelo" icon="download-outline"
+                                <MashupButton label={Platform.OS === 'ios' ? 'Activar modelo incluido' : 'Descargar modelo'} icon="download-outline"
                                     disabled={disabled || model.availableBytes < model.requiredBytes} onPress={download} />}
                         </View>
                     </>

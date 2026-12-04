@@ -149,7 +149,7 @@ test('Sorpréndeme enumera sólo las fuentes autorizadas y persiste resultado y 
   session.dispose();
 });
 
-test('las cuatro combinaciones mantienen la selección y los permisos de reconocimiento independientes', async () => {
+test('la evidencia guardada se reutiliza en ambos modos sin lanzar reconocimiento', async () => {
   const { songs, session, evidence, requested, consulted } = harness(true);
   const record = { state: 'ready', fingerprint: 'a'.repeat(64), source: 'whisper', language: 'es',
     coverage: [{ startSeconds: 0, endSeconds: 48 }],
@@ -167,12 +167,28 @@ test('las cuatro combinaciones mantienen la selección y los permisos de reconoc
       assert.equal(draft.baseId, 'a');
       assert.deepEqual(draft.songs.map(song => song.id), ['a', 'b']);
       assert.ok(draft.candidates.length > 0);
-      assert.equal(draft.tracks[0].linguistics?.source, mode === 'demand' ? 'whisper' : undefined);
-      assert.equal(consulted.at(-1).whisper, mode === 'demand');
+      assert.equal(draft.tracks[0].linguistics?.source, 'whisper');
+      assert.equal(consulted.at(-1).whisper, true);
     }
     assert.equal((await session.languageStatus()).mode, 'demand');
   }
   assert.equal(requested.length, 0);
+  session.dispose();
+});
+
+test('Sorpréndeme conserva las combinaciones mostradas aunque permita repetir las de otras búsquedas', async () => {
+  const { session } = harness();
+  const progress = () => {};
+  let draft = await session.surprise({ playlistIds: ['yes'], count: 2, avoidRecent: false, avoidCombinations: false }, progress);
+  const shown = new Set([draft.candidates[0].combinationSignature]);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    draft = await session.retry(draft, progress);
+    const signature = draft.candidates[0].combinationSignature;
+    assert.ok(!shown.has(signature));
+    shown.add(signature);
+  }
+  await assert.rejects(session.retry(draft, progress), /No quedan propuestas nuevas/);
+  assert.ok(await session.render(draft, 0, progress));
   session.dispose();
 });
 

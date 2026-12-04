@@ -2,26 +2,29 @@ import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } f
 import { ActivityIndicator, Alert, AppState, FlatList, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import TrackPlayer, { usePlayWhenReady } from 'react-native-track-player';
 import * as DocumentPicker from 'expo-document-picker';
-import { InlineNotice } from '../../components/InlineNotice';
+import { InlineNotice, type NoticeTone } from '../../components/InlineNotice';
 import { usePlayerStore } from '../../store/playerStore';
 import type { Song } from '../../types';
+import { FastPreparationSwitch } from '../automix/PreparationControls';
 import { clipEnd, evaluateMashup, type MashupEdits } from './arrangement';
 import {
     MashupButton, MashupHeading, MashupIconButton, MashupSection, mashupStyles, mashupTime, modeLabels, useMashupTheme,
 } from './MashupControls';
 import { MashupEditor, MashupTimeline, mashupIssueLabel } from './MashupEditor';
 import { MashupLanguageControls, MashupTrackLanguage } from './MashupLanguageControls';
+import { bridge } from './native';
 import { defaultLanguageStatus } from './languageSources';
 import { MashupSourcePicker, MashupSurprisePicker, type SurpriseOptions } from './MashupSourcePicker';
 import { arrangementSignature } from './planner';
-import { MashupSession, type MashupDraft, type SavedMashup } from './session';
+import { setFastStemPreparation, type Progress, type StemPreparationState } from './preparation';
+import { MashupAlternativesExhaustedError, MashupSession, shownMashupProposals, type MashupDraft, type SavedMashup } from './session';
 import { updateWorkspaceSelection } from './workspaceSelection';
 import type { MashupMode } from './types';
 
 type Screen = 'setup' | 'songs' | 'surprise' | 'result' | 'editor' | 'saved';
 type Playlist = Awaited<ReturnType<MashupSession['playlists']>>[number];
 type PreviewState = Awaited<ReturnType<MashupSession['previewState']>>;
-type Work = { active: () => boolean; stage: (description: string) => void; commit: (description: string) => void };
+type Work = { active: () => boolean; stage: Progress; commit: (description: string) => void };
 type Operation = { cancelled: boolean; cancellable: boolean };
 const screenTitles: Record<Screen, string> = {
     setup: 'Mashup', songs: 'Elegir canciones', surprise: 'Sorpréndeme',
@@ -59,9 +62,10 @@ export const MashupWorkspace = forwardRef<MashupWorkspaceHandle, {
     const [saveCopy, setSaveCopy] = useState(false);
     const [previewUri, setPreviewUri] = useState<string>();
     const [preview, setPreview] = useState<PreviewState>('stopped');
-    const [progress, setProgress] = useState<{ text: string; cancellable: boolean }>();
-    const [notice, setNotice] = useState<{ text: string; tone: 'success' | 'error' }>();
+    const [progress, setProgress] = useState<{ text: string; cancellable: boolean; stems?: StemPreparationState }>();
+    const [notice, setNotice] = useState<{ text: string; tone: NoticeTone }>();
     const [pausing, setPausing] = useState(false);
+    const [changingFast, setChangingFast] = useState(false);
     const isPlaying = usePlayerStore(state => state.player.isPlaying);
     const wantsPlayback = usePlayWhenReady();
     const mainPlaying = wantsPlayback ?? isPlaying;
@@ -149,7 +153,7 @@ export const MashupWorkspace = forwardRef<MashupWorkspaceHandle, {
         setNotice(undefined);
         setProgress({ text: initial, cancellable });
         const active = () => mounted.current && !current.cancelled;
-        const stage = (text: string) => { if (active()) setProgress({ text, cancellable: current.cancellable }); };
+        const stage: Progress = (text, stems) => { if (active()) setProgress({ text, stems, cancellable: current.cancellable }); };
         try {
             await task({
                 active, stage, commit: text => {
@@ -158,7 +162,8 @@ export const MashupWorkspace = forwardRef<MashupWorkspaceHandle, {
                 },
             });
         } catch (error) {
-            if (active()) setNotice({ text: error instanceof Error ? error.message : 'No se pudo completar la tarea.', tone: 'error' });
+            if (active()) setNotice({ text: error instanceof Error ? error.message : 'No se pudo completar la tarea.',
+                tone: error instanceof MashupAlternativesExhaustedError ? 'info' : 'error' });
         } finally {
             operation.current = null;
             if (mounted.current) setProgress(undefined);
@@ -210,6 +215,20 @@ export const MashupWorkspace = forwardRef<MashupWorkspaceHandle, {
             if (mounted.current) setNotice({ text: 'No se pudo pausar el reproductor.', tone: 'error' });
         } finally {
             if (mounted.current) setPausing(false);
+        }
+    };
+
+    const changeFast = async (fast: boolean) => {
+        if (changingFast) return;
+        setChangingFast(true);
+        try {
+            await setFastStemPreparation(fast);
+            if (mounted.current) setProgress(current => current?.stems
+                ? { ...current, stems: { ...current.stems, fast } } : current);
+        } catch {
+            if (mounted.current) setNotice({ text: 'No se pudo actualizar Modo rápido.', tone: 'error' });
+        } finally {
+            if (mounted.current) setChangingFast(false);
         }
     };
 
@@ -333,7 +352,7 @@ export const MashupWorkspace = forwardRef<MashupWorkspaceHandle, {
         const evaluation = evaluateMashup(arrangement, draft.tracks, draft.options?.maxLayers);
         const candidates = draft.candidates.map((candidate, index) => index === selectedCandidate
             ? { ...candidate, arrangement, evaluation, signature: arrangementSignature(arrangement) } : candidate);
-        setDraft({ ...draft, candidates });
+        setDraft({ ...draft, candidates, excluded: shownMashupProposals(draft) });
         void stopPreview().catch(() => {});
         setPreviewUri(undefined);
     };
@@ -349,6 +368,17 @@ export const MashupWorkspace = forwardRef<MashupWorkspaceHandle, {
                 setSaveCopy(true);
                 setNotice({ text: 'Mashup guardado.', tone: 'success' });
             }
+        });
+    };
+
+    const exportAudio = () => {
+        if (!draft || !bridge?.exportAudio || !canPreview) return;
+        const share = bridge.exportAudio.bind(bridge);
+        void run('Preparando exportación…', async work => {
+            const uri = await session.render(draft, selectedCandidate, work.stage);
+            if (!work.active()) return;
+            work.commit('Abriendo la hoja de compartir…');
+            await share(uri, name.trim() || 'Mashup');
         });
     };
 
@@ -411,8 +441,10 @@ export const MashupWorkspace = forwardRef<MashupWorkspaceHandle, {
                         <ActivityIndicator color={colors.primary} />
                         <Text style={[styles.flex, { color: colors.text }]}>{progress.text}</Text>
                     </View>
+                    {progress.stems && <FastPreparationSwitch value={progress.stems.fast} disabled={changingFast}
+                        onChange={fast => void changeFast(fast)} />}
                     <View style={mashupStyles.buttons}>
-                        {mainPlaying && pauseButton}
+                        {mainPlaying && (!progress.stems || progress.stems.waitingForPlayback) && pauseButton}
                         {progress.cancellable && <MashupButton label="Cancelar" onPress={cancel} />}
                     </View>
                 </View>
@@ -546,6 +578,8 @@ export const MashupWorkspace = forwardRef<MashupWorkspaceHandle, {
                         <View style={mashupStyles.buttons}>
                             <MashupButton label={saveCopy ? 'Guardar copia' : 'Guardar'} variant="primary" icon="save-outline"
                                 disabled={working || !canPreview || !name.trim()} onPress={save} />
+                            {bridge?.exportAudio && <MashupButton label="Exportar WAV" icon="share-outline"
+                                disabled={working || !canPreview} onPress={exportAudio} />}
                             <MashupButton label="Reintentar" icon="refresh-outline" disabled={working} onPress={retry} />
                             <MashupButton label="Volver a configurar" disabled={working}
                                 onPress={() => go(draft.origin === 'surprise' ? 'surprise' : 'setup')} />

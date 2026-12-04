@@ -136,13 +136,21 @@ tiempo, RTF (tiempo de proceso dividido entre duración del audio), RSS pico
 en KiB y código de salida. `thermal-*.log` muestrea los sensores de Android
 cada cinco segundos.
 
+En la app móvil, «Aceleración NNAPI» está activada por defecto. Android 10 o
+posterior expone los aceleradores a SCNet. Antes de elegir NNAPI para una
+canción, SCNet comprueba que delegó operaciones, valida el primer bloque con
+señal frente a CPU con un error absoluto máximo de `1e-6` por muestra y exige
+una mejora de al menos 5 % en inferencia. Ante un error, una salida inválida o
+una pérdida de velocidad, continúa en CPU, con XNNPACK cuando está disponible.
+El panel de Stems muestra el tiempo activo y el motor usado por canción.
+
 Las pasadas `*-profile` se ejecutan por separado. En cada `profile-*.json`,
 los eventos `Node` con `args.provider` indican si el kernel se ejecutó en
 NNAPI, XNNPACK o el proveedor CPU. El banco solicita `NNAPI_FLAG_CPU_DISABLED`
 y mantiene desactivada la relajación a FP16. Para atribuir trabajo a un
 acelerador, verifica qué controlador eligió Android. Los controladores de
 ejemplo ejecutan en CPU y Android puede usar `nnapi-reference`. El banco mide
-la separación nativa y la escritura de bloques. NNAPI se habilita solo aquí.
+la separación nativa y la escritura de bloques usando el proveedor solicitado.
 
 La prueba con tonos mide ejecución y recursos. La escucha con canciones
 ya descargadas en el teléfono queda a cargo del usuario. El criterio de

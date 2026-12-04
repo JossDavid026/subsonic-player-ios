@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AlbumArt } from '../../components/AlbumArt';
 import { InlineNotice } from '../../components/InlineNotice';
+import { PlayerBackground } from '../../components/PlayerBackground';
 import { usePlayerStore } from '../../store/playerStore';
+import { useThemeStore } from '../../store/themeStore';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import type { Song } from '../../types';
 import { momentLabels } from './context';
@@ -25,8 +27,10 @@ const missingLabels: Record<MissingEvidence, string> = {
     bpm: 'BPM', key: 'tonalidad', energy: 'energía', voice: 'presencia vocal', structure: 'estructura', genre: 'género',
 };
 
-export function RadioScreen({ onClose }: { onClose: () => void }) {
+export function RadioScreen({ onClose, closeLabel = 'Volver al reproductor' }: { onClose: () => void; closeLabel?: string }) {
     const { colors, chrome } = useRadioTheme();
+    const theme = useThemeStore(state => state.currentTheme);
+    const { width, height } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const [page, setPage] = useState<Page>('radio');
     const [ready, setReady] = useState(false);
@@ -71,8 +75,9 @@ export function RadioScreen({ onClose }: { onClose: () => void }) {
             <View accessibilityViewIsModal style={[styles.screen, {
                 backgroundColor: colors.background, paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right,
             }]}>
+                <PlayerBackground theme={theme} wide={width > height} />
                 <View style={[styles.header, { borderBottomColor: chrome.border }]}>
-                    <Pressable accessibilityRole="button" accessibilityLabel={page === 'radio' ? 'Volver al reproductor' : 'Volver a Radio'}
+                    <Pressable accessibilityRole="button" accessibilityLabel={page === 'radio' ? closeLabel : 'Volver a Radio'}
                         onPress={back} style={({ pressed }) => [styles.back, pressed && { backgroundColor: chrome.pressedSurface }]}>
                         <Ionicons name="chevron-back" size={25} color={colors.text} accessible={false} />
                     </Pressable>

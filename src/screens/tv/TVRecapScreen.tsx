@@ -8,12 +8,23 @@ import { refreshTVListening, syncListening } from '../../services/ListeningRecor
 import type { TVScreenProps } from '../../navigation/tvRoutes';
 import { TVAction, TVBack, TVFeedback, TVHeading, TVPage, TVSongs, tv, tvStyles } from './TVUI';
 import { playTVTrack } from './tvMedia';
+import { RECAP_YEAR } from '../../features/recap/availability';
+import { useRecapAvailability } from '../../features/recap/RecapAvailability';
+import { RecapLaunch } from '../../features/recap/RecapLaunch';
 
 const number = (value: number) => Math.floor(value).toLocaleString('es-MX');
 
 export function TVRecapScreen({ navigation }: TVScreenProps<'TVRecap'>) {
     const now = useRecapDate();
     const [year, setYear] = useState(featuredRecapYear(now));
+    const { available, canOpen } = useRecapAvailability();
+    if (year === RECAP_YEAR && (!available || !canOpen())) return <RecapLaunch onClose={navigation.goBack} />;
+    return <TVRecapContent navigation={navigation} now={now} year={year} setYear={setYear} />;
+}
+
+function TVRecapContent({ navigation, now, year, setYear }: {
+    navigation: TVScreenProps<'TVRecap'>['navigation']; now: Date; year: number; setYear: (year: number) => void;
+}) {
     const journal = useListeningStatsStore();
     const { getYear, years, cloudYears, buckets, ready, tvSession, syncing, syncError, storageError, lastSyncedAt } = journal;
     const stats = useMemo(() => summarizeYear(getYear(year)), [getYear, year, years, cloudYears, buckets]);

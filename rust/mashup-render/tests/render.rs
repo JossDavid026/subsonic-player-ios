@@ -180,7 +180,7 @@ fn three_layers_preserve_stereo_cues_timeline_and_silence() -> Result<()> {
 }
 
 #[test]
-fn fades_and_automation_use_the_clip_clock_and_limiter_uses_the_master_bus() -> Result<()> {
+fn fades_and_automation_use_the_clip_clock_and_attenuation_uses_the_master_bus() -> Result<()> {
     let root = Fixture::new()?;
     let input = root.wav("steady.wav", RATE, 9000, |_| [0.6, -0.3])?;
     let mut adjusted = clip(&input, 0, 37, 4400);
@@ -205,10 +205,14 @@ fn fades_and_automation_use_the_clip_clock_and_limiter_uses_the_master_bus() -> 
         near(frames[37 + at], [0.6 * volume, -0.3 * volume], EPSILON);
     }
 
-    let layers = vec![clip(&input, 0, 0, 4200); 8];
+    let layers = vec![clip(&input, 0, 1100, 3000); 7];
+    let mut layers = layers;
+    layers.push(clip(&input, 0, 0, 4200));
     let (strong, frames) = render_fixture(&root, "limited.wav", plan(layers, 4200))?;
-    assert!(strong.peak > 0.75 && strong.attenuation_db < 0.0);
-    near(frames[2000], [strong.peak, -strong.peak / 2.0], EPSILON);
+    assert!(strong.peak > 0.75 && strong.attenuation_db < -12.0);
+    let gain = 10.0_f32.powf(strong.attenuation_db / 20.0);
+    near(frames[500], [0.6 * gain, -0.3 * gain], EPSILON);
+    near(frames[2000], [4.8 * gain, -2.4 * gain], EPSILON);
     Ok(())
 }
 

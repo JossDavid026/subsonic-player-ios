@@ -8,6 +8,7 @@ import { usePlayerStore } from '../../store/playerStore';
 import type { TVScreenProps } from '../../navigation/tvRoutes';
 import { TVAction, TVFeedback, TVPage, TVTiles, tv, tvStyles } from './TVUI';
 import { albumTile, artistTile, playlistTile } from './tvMedia';
+import { RecapEntry } from '../../features/recap/RecapEntry';
 
 export function TVHomeScreen({ navigation }: TVScreenProps<'TVHome'>) {
     const albums = useLibraryStore(state => state.albums);
@@ -16,7 +17,7 @@ export function TVHomeScreen({ navigation }: TVScreenProps<'TVHome'>) {
     const custom = useLibraryStore(state => state.customPlaylistImages);
     const currentSong = usePlayerStore(state => state.player.currentSong);
     const savedSession = usePlayerStore(state => state.lastPlaybackSession);
-    const offline = useNetworkStore(state => state.isOffline);
+    const offline = useNetworkStore(state => !state.isConnected);
     const [loading, setLoading] = useState(true);
     const { width } = useWindowDimensions();
     const featured = albums[0];
@@ -38,6 +39,7 @@ export function TVHomeScreen({ navigation }: TVScreenProps<'TVHome'>) {
     useEffect(() => { void refresh(); }, [offline]);
 
     return <TVPage preferred="featured">
+        <RecapEntry onOpen={() => navigation.navigate('ListeningRecap2026')} />
         <LinearGradient colors={['#33252E', '#29242D', '#211B23']} start={{ x: 1, y: 0 }} end={{ x: 0, y: 1 }}
             style={styles.hero}>
             <View style={styles.heroCopy}>
@@ -65,10 +67,10 @@ export function TVHomeScreen({ navigation }: TVScreenProps<'TVHome'>) {
                 </View>
             </View>}
         </LinearGradient>
-        {offline && <Text style={styles.offline}>Sin conexión · Tu música descargada sigue disponible</Text>}
+        {offline && <Text style={styles.offline}>Sin conexión</Text>}
         {!hasFeature && !playlists.length && !artists.length && (
             <TVFeedback busy={loading} title={loading ? 'Cargando tu biblioteca…' : 'Todavía no hay música para mostrar'}
-                detail={loading ? undefined : offline ? 'Abre Descargas para escuchar sin conexión.' : 'Agrega música a tu servidor o vuelve a cargar la biblioteca.'} />
+                detail={loading ? undefined : offline ? 'Conecta la televisión para cargar tu música.' : 'Agrega música a tu servidor o vuelve a cargar la biblioteca.'} />
         )}
         <TVTiles title="Álbumes recientes" namespace="home/albums" rail items={albums.slice(0, 12).map(item => albumTile(item, navigation))} />
         <TVTiles title="Tus playlists" namespace="home/playlists" rail items={playlists.slice(0, 12).map(item => playlistTile(item, navigation, custom[item.id]))} />

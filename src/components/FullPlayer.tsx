@@ -31,6 +31,7 @@ import { AlbumArt } from './AlbumArt';
 import { VinylDisc } from './VinylDisc';
 import { ThemeIcon } from './ThemeIcon';
 import { AnimatedBackground } from './AnimatedBackground';
+import { PlayerBackground } from './PlayerBackground';
 import { SleepTimerModal } from './SleepTimerModal';
 import { LyricsModal } from './LyricsModal';
 import { EqualizerModal } from './EqualizerModal';
@@ -865,23 +866,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
 
   return (
     <GestureHandlerRootView style={[styles.container, { backgroundColor: currentTheme.colors.background }]}>
-      {/* Background */}
-      <View style={styles.background}>
-        {currentTheme.flags?.animatedBackground ? (
-          <AnimatedBackground {...currentTheme.flags.animatedBackground} />
-        ) : currentTheme.flags?.useBackgroundImage ? (
-          <ImageBackground
-            source={getThemeBackgroundImageSource(currentTheme.flags, isLandscape)}
-            style={StyleSheet.absoluteFill}
-            resizeMode="cover"
-          >
-            {/* Dark overlay for readability */}
-            <View style={[StyleSheet.absoluteFill, { backgroundColor: currentTheme.flags?.wallpaperOverlay ?? 'rgba(0,0,0,0.5)' }]} />
-          </ImageBackground>
-        ) : (
-          <View style={[styles.gradient, { backgroundColor: currentTheme.colors.background }]} />
-        )}
-      </View>
+      <PlayerBackground theme={currentTheme} wide={isLandscape} />
 
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
@@ -1183,12 +1168,6 @@ const MenuRow: React.FC<{
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
-  },
-  background: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  gradient: {
     flex: 1,
   },
   header: {

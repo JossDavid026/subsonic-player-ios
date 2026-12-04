@@ -1,5 +1,6 @@
 import { AppState, Platform } from 'react-native';
 import { accountStorage as AsyncStorage } from './tvAccountStorage';
+import { isTelevision } from './television';
 import { AUTH_API_BASE } from '../api/auth';
 import { createDeviceWsTicket, deviceRequest } from '../api/devices';
 import { useAuthStore } from '../store/authStore';
@@ -162,8 +163,8 @@ function createDeviceAgent() {
       }
       if (!registered) {
         await deviceRequest(token, '/v1/devices/register', {
-          deviceId, name: Platform.OS === 'web' ? 'Computadora' : Platform.isTV ? 'Televisión' : 'Celular',
-          type: Platform.OS === 'web' ? 'computer' : Platform.isTV ? 'tv' : 'phone', platform: Platform.OS,
+          deviceId, name: Platform.OS === 'web' ? 'Computadora' : isTelevision ? 'Televisión' : 'Celular',
+          type: Platform.OS === 'web' ? 'computer' : isTelevision ? 'tv' : 'phone', platform: Platform.OS,
           capabilities: { remotePlayback: true, cloudFingerprint: useConfigStore.getState().getCloudFingerprint() },
         });
         registered = true;

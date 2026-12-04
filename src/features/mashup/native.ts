@@ -1,8 +1,10 @@
 import { NativeModules, Platform } from 'react-native';
+import { isTelevision } from '../../services/television';
 import type { RawTrackAnalysis } from './types';
 
 interface MashupBridge {
   stemSupport: boolean;
+  exportAudio?(uri: string, title: string): Promise<void>;
   begin(scope: string, session: string): Promise<void>;
   cancel(session: string): void;
   release(scope: string, session: string): void;
@@ -29,5 +31,5 @@ interface MashupBridge {
   storeMashupLrc?(scope: string, uri: string, fingerprint: string, encoded: string): Promise<string>;
   storeLanguageEvents?(scope: string, uri: string, fingerprint: string, source: string, events: string): Promise<string | null>;
 }
-export const bridge: MashupBridge | undefined = Platform.OS === 'android' && !Platform.isTV ? NativeModules.Mashup : undefined;
+export const bridge: MashupBridge | undefined = (Platform.OS === 'ios' || Platform.OS === 'android' && !isTelevision) ? NativeModules.Mashup : undefined;
 export type MusicNotes = { profile: RawTrackAnalysis; hasStems: boolean };

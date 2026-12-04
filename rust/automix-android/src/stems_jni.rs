@@ -3,6 +3,7 @@ use jni::JNIEnv;
 use jni::objects::{JByteBuffer, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use std::collections::HashMap;
+use std::io;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::ptr;
@@ -31,18 +32,32 @@ fn guard<T>(
     fallback: T,
     work: impl FnOnce(&mut JNIEnv<'_>) -> Result<T>,
 ) -> T {
-    let error = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(env))) {
+    let (class, error) = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(env)))
+    {
         Ok(Ok(value)) => return value,
-        Ok(Err(error)) => error.to_string(),
-        Err(panic) => panic
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| panic.downcast_ref::<&str>().copied())
-            .unwrap_or("SCNet native panic")
-            .to_owned(),
+        Ok(Err(error)) => {
+            let class = if error
+                .downcast_ref::<io::Error>()
+                .is_some_and(|error| error.kind() == io::ErrorKind::NotFound)
+            {
+                "java/io/FileNotFoundException"
+            } else {
+                "java/io/IOException"
+            };
+            (class, error.to_string())
+        }
+        Err(panic) => (
+            "java/io/IOException",
+            panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("SCNet native panic")
+                .to_owned(),
+        ),
     };
     if env.exception_check().ok() != Some(true) {
-        let _ = env.throw_new("java/io/IOException", error);
+        let _ = env.throw_new(class, error);
     }
     fallback
 }
@@ -90,6 +105,7 @@ pub extern "system" fn Java_com_subsonic_player_stems_StemNative_prepare(
     model: JString,
     threads: jint,
     quality: JString,
+    prefer_nnapi: jboolean,
     callback: JObject,
 ) -> jstring {
     guard(&mut env, ptr::null_mut(), |env| {
@@ -97,6 +113,7 @@ pub extern "system" fn Java_com_subsonic_player_stems_StemNative_prepare(
         let cache = string(env, &cache)?;
         let model = string(env, &model)?;
         let control = control(ticket)?;
+        control.set_nnapi_preference(prefer_nnapi != 0);
         let quality = if quality.is_null() {
             None
         } else {
@@ -131,7 +148,14 @@ pub extern "system" fn Java_com_subsonic_player_stems_StemNative_prepare(
                 }
             },
         )?;
-        Ok(env.new_string(prepared.hash)?.into_raw())
+        Ok(env
+            .new_string(format!(
+                "{}|{}|{}",
+                prepared.hash,
+                prepared.backend.engine(),
+                prepared.backend.reason,
+            ))?
+            .into_raw())
     })
 }
 

@@ -1,13 +1,16 @@
-use crate::{BLOCK, Result};
+use crate::{BLOCK, RATE, Result};
 use automix_core::Frame;
+use hound::{SampleFormat, WavSpec, WavWriter};
 use std::f32::consts::PI;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Read, Seek, SeekFrom};
 
 const TAPS: usize = 32;
 const MAX_TRUE_PEAK: f32 = 0.891_250_9; // -1 dB relative to full scale.
 const PCM_MAX: f32 = i16::MAX as f32;
-const FRAME_BYTES: usize = 2 * size_of::<i16>();
+const MIX_FRAME_BYTES: usize = size_of::<Frame>();
+const WAV_FRAME_BYTES: u64 = 2 * size_of::<i16>() as u64;
+const WAV_HEADER_BYTES: u64 = 44;
 
 pub(crate) struct Meter {
     coefficients: [[f32; TAPS]; 3],
@@ -52,8 +55,7 @@ impl Meter {
         }
     }
 
-    pub(crate) fn push(&mut self, pcm: [i16; 2]) {
-        let frame = pcm.map(|sample| f32::from(sample) / PCM_MAX);
+    pub(crate) fn push(&mut self, frame: Frame) {
         self.sample_peak = self.sample_peak.max(frame[0].abs()).max(frame[1].abs());
         self.energy += frame
             .into_iter()
@@ -91,43 +93,54 @@ impl Meter {
     }
 }
 
-pub(crate) fn preserve_headroom(
-    mut wav: &File,
+pub(crate) fn write_master(
+    mut file: &File,
+    mut source: impl Read,
     frames: usize,
     levels: Levels,
     mut progress: impl FnMut(usize) -> Result<()>,
 ) -> Result<(Levels, f32)> {
-    if levels.true_peak <= MAX_TRUE_PEAK {
-        return Ok((levels, 0.0));
-    }
-    // The extra four LSBs cover quantization during the attenuation pass,
-    // including the sum of absolute coefficients in any interpolated phase.
-    let gain = (MAX_TRUE_PEAK - 4.0 / PCM_MAX) / levels.true_peak;
+    // The extra four LSBs cover quantization, including the interpolation kernel.
+    let headroom = MAX_TRUE_PEAK - 4.0 / PCM_MAX;
+    let gain = if levels.true_peak > headroom {
+        headroom / levels.true_peak
+    } else {
+        1.0
+    };
     let mut meter = Meter::new();
-    let mut buffer = [0_u8; BLOCK * FRAME_BYTES];
-    // The WAV writer emits the interleaved PCM as its final RIFF chunk.
-    let data = wav
-        .metadata()?
-        .len()
-        .checked_sub((frames as u64) * FRAME_BYTES as u64)
-        .ok_or("El WAV no contiene todas las muestras")?;
-    wav.seek(SeekFrom::Start(data))?;
+    let mut buffer = [0_u8; BLOCK * MIX_FRAME_BYTES];
+    file.seek(SeekFrom::Start(0))?;
+    let mut wav = WavWriter::new(
+        BufWriter::new(file),
+        WavSpec {
+            channels: 2,
+            sample_rate: RATE.get(),
+            bits_per_sample: 16,
+            sample_format: SampleFormat::Int,
+        },
+    )?;
+    // Read each float block before writing the smaller PCM block to the same file.
     for start in (0..frames).step_by(BLOCK) {
         let end = (start + BLOCK).min(frames);
-        let bytes = &mut buffer[..(end - start) * FRAME_BYTES];
-        wav.read_exact(bytes)?;
-        for frame in bytes.chunks_exact_mut(FRAME_BYTES) {
-            let reduce = |sample| (f32::from(i16::from_le_bytes(sample)) * gain).round() as i16;
-            let left = reduce([frame[0], frame[1]]);
-            let right = reduce([frame[2], frame[3]]);
-            frame[..2].copy_from_slice(&left.to_le_bytes());
-            frame[2..].copy_from_slice(&right.to_le_bytes());
-            meter.push([left, right]);
+        let bytes = &mut buffer[..(end - start) * MIX_FRAME_BYTES];
+        source.read_exact(bytes)?;
+        let mut samples = wav.get_i16_writer((2 * (end - start)) as u32);
+        for frame in bytes.chunks_exact(MIX_FRAME_BYTES) {
+            let decode =
+                |index: usize| f32::from_le_bytes(frame[index..index + 4].try_into().unwrap());
+            let pcm = [decode(0), decode(4)].map(|sample| (sample * gain * PCM_MAX).round() as i16);
+            for sample in pcm {
+                samples.write_sample(sample);
+            }
+            meter.push(pcm.map(|sample| f32::from(sample) / PCM_MAX));
         }
-        wav.seek_relative(-(bytes.len() as i64))?;
-        wav.write_all(bytes)?;
-        progress(end)?;
+        samples.flush()?;
+        if end < frames {
+            progress(end)?;
+        }
     }
+    wav.finalize()?;
+    file.set_len(WAV_HEADER_BYTES + frames as u64 * WAV_FRAME_BYTES)?;
     let adjusted = meter.finish();
     if adjusted.true_peak > MAX_TRUE_PEAK {
         return Err("El pico de la mezcla supera el margen de salida".into());

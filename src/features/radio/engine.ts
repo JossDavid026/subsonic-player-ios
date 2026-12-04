@@ -147,7 +147,7 @@ function targetEnergy(context: RadioContext, position: number, fold?: RadioTextF
   return start + (end - start) * (progress - index);
 }
 
-function matchContext(item: Prepared, context: RadioContext, position: number, fold?: RadioTextFold) {
+function matchContext(item: RadioCandidate & { facts: RadioFacts }, context: RadioContext, position: number, fold?: RadioTextFold) {
   'worklet';
   const { facts, track: { song } } = item;
   let sum = 0;
@@ -218,6 +218,12 @@ function matchContext(item: Prepared, context: RadioContext, position: number, f
     details.push('Playlist afín al contexto · ' + reason);
   }
   return { score: total ? sum / total : null, details, playlistMatch };
+}
+
+/** An alarm has no seed. Use the same time, mood and playlist evidence as a Radio transition. */
+export function radioContextFit(candidate: RadioCandidate, context: RadioContext, position = 0): number {
+  const fit = matchContext({ ...candidate, facts: radioFacts(candidate.track) }, context, position);
+  return (fit.score ?? 0.5) + (fit.playlistMatch ? 0.25 : 0);
 }
 
 interface Search {

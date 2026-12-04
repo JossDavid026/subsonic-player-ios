@@ -5,14 +5,12 @@ mod mastering;
 mod stretch;
 
 use automix_core::Frame;
-use automix_dsp::mix;
 use clip::{Clip, ClipSpec, PreparedClip, clip_error};
-use hound::{SampleFormat, WavSpec, WavWriter};
-use mastering::{Meter, preserve_headroom};
+use mastering::{Meter, write_master};
 use serde::{Deserialize, Serialize};
 use std::error::Error;
-use std::fs::{self, OpenOptions};
-use std::io::BufWriter;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufReader, BufWriter, Write};
 use std::num::NonZeroU32;
 use std::path::Path;
 
@@ -73,15 +71,7 @@ pub fn render(
         path: destination,
         keep: false,
     };
-    let mut writer = WavWriter::new(
-        BufWriter::new(&file),
-        WavSpec {
-            channels: 2,
-            sample_rate: RATE.get(),
-            bits_per_sample: 16,
-            sample_format: SampleFormat::Int,
-        },
-    )?;
+    let mut writer = BufWriter::new(&file);
 
     let mut waiting = clips.into_iter().peekable();
     let mut active = Vec::new();
@@ -99,24 +89,19 @@ pub fn render(
             clip.mix_into(start, bus, &mut scratch)?;
         }
         active.retain(|clip: &Clip| clip.end() > end);
-        let mut samples = writer.get_i16_writer((2 * bus.len()) as u32);
-        for frame in bus {
-            let pcm = mix(*frame, [0.0; 2], [1.0, 0.0])
-                .map(|sample| (sample * f32::from(i16::MAX)).round() as i16);
-            for sample in pcm {
-                samples.write_sample(sample);
+        for &frame in bus.iter() {
+            for sample in frame {
+                writer.write_all(&sample.to_le_bytes())?;
             }
-            meter.push(pcm);
+            meter.push(frame);
         }
-        samples.flush()?;
         report(&mut progress, end, work)?;
     }
-    writer.finalize()?;
-    let (levels, attenuation_db) = preserve_headroom(&file, frames, meter.finish(), |done| {
-        if done < frames {
-            report(&mut progress, frames + done, work)?;
-        }
-        Ok(())
+    writer.flush()?;
+    drop(writer);
+    let source = BufReader::new(File::open(destination)?);
+    let (levels, attenuation_db) = write_master(&file, source, frames, meter.finish(), |done| {
+        report(&mut progress, frames + done, work)
     })?;
     file.sync_all()?;
     report(&mut progress, work, work)?;

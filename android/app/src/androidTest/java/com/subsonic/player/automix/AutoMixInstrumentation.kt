@@ -38,10 +38,12 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.random.Random
 
 /** Exercises the production MusicService and JNI on an Android audio device. */
 class AutoMixInstrumentation : Instrumentation() {
     private var verifyOfflineStems = false
+    private var verifyStemEngineSelection = false
     private var verifyLiveStemAutoMix = false
     private var verifyForcedDj = false
     private var verifySoundEnhancement = false
@@ -51,6 +53,7 @@ class AutoMixInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         verifyOfflineStems = arguments?.getString("verifyStems") == "true"
+        verifyStemEngineSelection = arguments?.getString("verifyStemEngines") == "true"
         verifyLiveStemAutoMix = arguments?.getString("verifyLiveStemAutoMix") == "true"
         verifyForcedDj = arguments?.getString("verifyForcedDj") == "true"
         verifySoundEnhancement = arguments?.getString("verifySoundEnhancement") == "true"
@@ -67,6 +70,14 @@ class AutoMixInstrumentation : Instrumentation() {
                     val context = targetContext
                     check(context.getSystemService(ConnectivityManager::class.java).activeNetwork == null)
                     captureComparison(File(context.cacheDir, "comparison"), checkNotNull(comparisonPcmRate), report)
+                }
+                verifyStemEngineSelection -> {
+                    val fixture = File.createTempFile("stem-engine-tone-", ".wav", targetContext.cacheDir)
+                    try {
+                        verifyStemEngines(this, report, tone(fixture, Random.nextDouble(440.0, 445.0), 18))
+                    } finally {
+                        fixture.delete()
+                    }
                 }
                 verifyOfflineStems -> verifyStems(this, report)
                 else -> verify(report)

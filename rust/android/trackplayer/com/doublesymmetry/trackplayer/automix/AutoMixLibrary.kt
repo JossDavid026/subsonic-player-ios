@@ -25,7 +25,7 @@ object AutoMixLibrary {
             val statuses = Arguments.createArray()
             for (uri in inputs) {
                 val status = runCatching {
-                    require(RustAutoMix.available)
+                    require(RustAutoMix.offlineAvailable)
                     RustAutoMix.withLocalPath(context, uri) {
                         RustAutoMix.analysisStatus(it, RustAutoMix.database(context))
                     }
@@ -41,7 +41,7 @@ object AutoMixLibrary {
             try {
                 val enabled = context.getSharedPreferences("automix", Context.MODE_PRIVATE)
                     .getBoolean("enabled", false)
-                if (!RustAutoMix.available || (whenEnabled && !enabled)) {
+                if (!RustAutoMix.offlineAvailable || (whenEnabled && !enabled)) {
                     promise.resolve(0)
                     return@execute
                 }
@@ -58,6 +58,7 @@ object AutoMixLibrary {
     fun identity(uri: String, promise: Promise) {
         files.execute {
             try {
+                require(RustAutoMix.offlineAvailable)
                 promise.resolve(stamp(filePath(uri)))
             } catch (error: Exception) {
                 promise.reject("automix_missing", "No se encuentra la descarga")
@@ -70,7 +71,7 @@ object AutoMixLibrary {
     ) {
         files.execute {
             try {
-                require(RustAutoMix.available)
+                require(RustAutoMix.offlineAvailable)
                 val source = filePath(temporary)
                 val target = filePath(destination)
                 check(source != target)

@@ -6,6 +6,7 @@ import { useNetworkStore } from '../store/networkStore';
 import { useDownloadStore } from '../store/downloadStore';
 import { useLyricsStore } from '../store/lyricsStore';
 import { LyricsService } from '../services/LyricsService';
+import { isTelevision } from '../services/television';
 import { activeLyricIndex, type LyricLine, type LyricsFormat } from '../services/lyrics';
 import type { Song } from '../types';
 export type { LyricsFormat } from '../services/lyrics';
@@ -83,7 +84,9 @@ export function useSyncedLyrics(song: Song | null, enabled: boolean): SyncedLyri
     }, [key, enabled, foreground, isOffline, loadSong]);
 
     useEffect(() => {
-        if (response && song) useDownloadStore.getState().markOfflineLyrics(song.id, response.source === 'cache' || !!response.cachedAt);
+        if (!isTelevision && response && song) {
+            useDownloadStore.getState().markOfflineLyrics(song.id, response.source === 'cache' || !!response.cachedAt);
+        }
     }, [response, song?.id]);
 
     const lyrics = useMemo(() => response?.syncedLyrics || (response?.plainLyrics ? [{ time: 0, text: response.plainLyrics }] : null), [response]);

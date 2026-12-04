@@ -6,6 +6,7 @@ import { judgeTransfer, MIN_AUDIO_BYTES, startTransfer, type Transfer } from './
 import { cacheIndex, type CacheEntry } from './cacheIndex';
 import { downloadAudioNative } from './downloadAudioNative';
 import { parseDownloadQuality, type DownloadQuality } from './downloadQuality';
+import { isTelevision } from './television';
 
 /**
  * Caché de audio y carátulas.
@@ -211,17 +212,16 @@ interface LocalFile {
  * Busca la copia local de una canción. Con el contenido verificado es una
  * consulta en memoria; si no, cae a la comprobación en disco de siempre.
  */
-function findLocalFile(songId: string, suffix?: string): LocalFile | null {
-    if (!initSettled) return null;
+function findLocalFile(songId: string, suffix?: string, verifyOnDisk = false): LocalFile | null {
+    if (isTelevision || !initSettled) return null;
     for (const ext of buildExtensionList(suffix)) {
         const name = getFileName(songId, ext);
-        if (knownFiles) {
-            const size = knownFiles.get(name);
-            if (size !== undefined) return { name, size, uri: new File(getCacheDir(), name).uri };
-            continue;
-        }
+        const indexedSize = knownFiles?.get(name);
+        if (knownFiles && indexedSize === undefined) continue;
         const file = new File(getCacheDir(), name);
+        if (indexedSize !== undefined && !verifyOnDisk) return { name, size: indexedSize, uri: file.uri };
         if (isLegacyFileValid(file)) return { name, size: file.size, uri: file.uri };
+        if (indexedSize !== undefined) forgetFile(name);
     }
     return null;
 }
@@ -407,9 +407,11 @@ async function rebuildKnownFiles(): Promise<void> {
 
 async function runInit(): Promise<void> {
     try {
-        ensureDirectory(getCacheDir());
         ensureDirectory(getCoverArtDir());
         ensureDirectory(getPlaylistCoverDir());
+        // TV keeps artwork for browsing but leaves legacy audio files untouched.
+        if (isTelevision) return;
+        ensureDirectory(getCacheDir());
         resetTempDir();
         await cacheIndex.load();
 
@@ -521,16 +523,19 @@ async function executeDownload(job: DownloadJob): Promise<number> {
         safeDelete(temp);
 
         let outcome;
+        let finishTransfer: (() => void) | undefined;
         try {
             job.transfer = startTransfer(url, temp.uri, ({ bytesWritten, bytesExpected }) => {
                 for (const listener of progressListeners) {
                     try { listener(song.id, bytesWritten, bytesExpected); } catch { }
                 }
-            });
+            }, `${destination.uri.split('/').slice(-2).join('/')}:${replacement ? 'replace' : 'download'}`);
+            finishTransfer = job.transfer.finish;
             outcome = await job.transfer.outcome;
         } catch (error: any) {
             job.transfer = null;
             safeDelete(temp);
+            finishTransfer?.();
             lastDownloadErrors.set(song.id, 'Se cortó la conexión durante la descarga.');
             console.error(`[Cache Error] Download attempt ${attempt + 1} failed for ${song.title}:`, error);
             continue;
@@ -539,6 +544,7 @@ async function executeDownload(job: DownloadJob): Promise<number> {
 
         if (outcome.kind === 'cancelled' || job.cancelled) {
             safeDelete(temp);
+            finishTransfer?.();
             console.log(`[Cache] Download cancelled: ${song.title}`);
             return 0;
         }
@@ -554,6 +560,7 @@ async function executeDownload(job: DownloadJob): Promise<number> {
         });
         if (!verdict.ok) {
             safeDelete(temp);
+            finishTransfer?.();
             lastDownloadErrors.set(song.id, verdict.reason);
             console.error(`[Cache] Descarga rechazada (${verdict.reason}): ${song.title}`);
             if (!verdict.retryable) break;
@@ -586,6 +593,7 @@ async function executeDownload(job: DownloadJob): Promise<number> {
             console.error(`[Cache Error] No se pudo publicar ${song.title}:`, error);
             continue;
         } finally {
+            finishTransfer?.();
             if (staged !== temp) safeDelete(staged);
             // Expo mutates temp.uri after File.move.
             if (temp.uri !== destination.uri) safeDelete(temp);
@@ -640,9 +648,10 @@ function downloadImage(remoteUrl: string, destination: File, label: string): Pro
     if (existing) return existing;
 
     const task = (async () => {
-        const temp = new File(getTempDir(), `img-${Date.now().toString(36)}${(tempCounter++).toString(36)}.part`);
+        const temporaryDir = isTelevision ? new Directory(Paths.cache, tvAccountDirectory('art_tmp')) : getTempDir();
+        const temp = new File(temporaryDir, `img-${Date.now().toString(36)}${(tempCounter++).toString(36)}.part`);
         try {
-            ensureDirectory(getTempDir());
+            ensureDirectory(temporaryDir);
             await File.downloadFileAsync(remoteUrl, temp, { idempotent: true });
             if (temp.exists && temp.size > 100) {
                 safeDelete(destination);
@@ -727,6 +736,7 @@ export const CacheManager = {
      * 2. Remote URL (streamed), with optional background download
      */
     getPlaybackUri: async (song: Song, remoteUrl: string, startDownload: boolean = true): Promise<string> => {
+        if (isTelevision) return remoteUrl;
         await CacheManager.init();
 
         const local = findLocalFile(song.id, song.suffix);
@@ -758,6 +768,7 @@ export const CacheManager = {
      * de la precarga automática y no se cancela con `cancelDownload(id)`.
      */
     downloadSong: (song: Song, remoteUrl: string, options: DownloadOptions = {}): Promise<number> => {
+        if (isTelevision) return Promise.resolve(0);
         const priority: DownloadPriority = options.priority ?? 'user';
         const conversion = conversions.get(song.id);
         if (conversion) return conversion.catch(() => 0).then(() => CacheManager.downloadSong(song, remoteUrl, options));
@@ -806,7 +817,8 @@ export const CacheManager = {
         return promise;
     },
 
-    convertDownload: (song: Song, quality: DownloadQuality, current: () => boolean): Promise<number> => {
+    convertDownload: (song: Song, quality: DownloadQuality, current: () => boolean, { smallerOnly = false } = {}): Promise<number> => {
+        if (isTelevision) return Promise.reject(new Error('La conversión local no está disponible.'));
         if (jobs.has(song.id) || conversions.has(song.id)) {
             return Promise.reject(new Error('Ya hay trabajo en curso para esta canción.'));
         }
@@ -821,6 +833,7 @@ export const CacheManager = {
                 await bridge.transcode(source.uri, temporary.uri, quality);
                 const size = temporary.size;
                 if (size < MIN_AUDIO_BYTES || !current()) throw new Error('No se pudo verificar la conversión.');
+                if (smallerOnly && size >= source.size) return 0;
                 // Keep the path stable for tracks already in the native queue.
                 await bridge.publish(temporary.uri, source.uri, true);
                 knownFiles?.set(source.name, size);
@@ -985,6 +998,7 @@ export const CacheManager = {
      * cuenta como "sí" para que nadie lance otra.
      */
     isCached: async (songId: string): Promise<boolean> => {
+        if (isTelevision) return false;
         const job = jobs.get(songId);
         if (job && job.state !== 'cancelling') return true;
         await CacheManager.init();
@@ -1143,6 +1157,10 @@ export const CacheManager = {
      */
     getLocalUri: (songId: string, suffix?: string): string | null => {
         return findLocalFile(songId, suffix)?.uri ?? null;
+    },
+
+    getVerifiedLocalUri: (songId: string, suffix?: string): string | null => {
+        return findLocalFile(songId, suffix, true)?.uri ?? null;
     },
 
     // ---- Protected song IDs (downloaded songs) ----

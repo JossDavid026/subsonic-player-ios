@@ -4,6 +4,7 @@ import { usePersonalLibraryStore } from '../store/personalLibraryStore';
 import { LibraryRequestError, type LibraryPlaylist } from '../api/personalLibrary';
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import {
+    ActivityIndicator,
     View,
     Text,
     StyleSheet,
@@ -13,6 +14,7 @@ import {
     Image,
     TextInput,
     ScrollView,
+    Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { usePlayerStore, useLibraryStore, useThemeStore, useConfigStore, useModalStore, useDownloadStore, useNetworkStore, useLocalPlaylistStore, useDialogStore } from '../store';
@@ -27,6 +29,9 @@ import { getOnPrimaryColor, withOpacity } from '../theme/chrome';
 import { PlaylistSnakeModal } from '../components/PlaylistSnakeModal';
 import { PlaylistStemsPanel } from '../features/automix/PlaylistStemsPanel';
 import { offlineStems } from '../features/automix/stemsNative';
+import { showPlaylistConversion } from '../components/downloadQualityDialog';
+import { downloadAudioNative } from '../services/downloadAudioNative';
+import { qualityLabel } from '../services/downloadQuality';
 
 function isDirectImageUri(value?: string | null): boolean {
     if (!value) return false;
@@ -87,7 +92,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
     const setSongOverride = useLocalMetadataStore(state => state.setSongOverride);
     const { isOffline } = useNetworkStore();
     const { appMode } = useConfigStore();
-    const { downloadedSongs, refreshCachedPlaylistIfAny } = useDownloadStore();
+    const { downloadedPlaylists, downloadedSongs, playlistConversionProgress, refreshCachedPlaylistIfAny } = useDownloadStore();
     const {
         playlists: localPlaylists,
         loadPlaylists: loadLocalPlaylists,
@@ -599,6 +604,10 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
     };
     const playbackDisabled = filteredSongs.length === 0;
     const sharingLabel = playlist?.public ? 'Hacer privada' : 'Compartir en Buscar';
+    const conversionProgress = playlistConversionProgress?.playlistId === playlistId ? playlistConversionProgress : null;
+    const downloadedCount = songs.filter(song => downloadedSongs[song.id]).length;
+    const canConvertQuality = downloadAudioNative && playlistId && playlist?.id === playlistId && downloadedCount > 0
+        && (downloadedPlaylists[playlistId] || downloadedCount === songs.length);
 
     return (
         <View style={[styles.container, { backgroundColor: currentTheme.colors.background }]}>
@@ -618,6 +627,16 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                             >
                                 <Ionicons name="arrow-back" size={28} color={currentTheme.colors.text} />
                             </TouchableOpacity>
+                            {csvComparison.busy && Platform.OS !== 'web' && (
+                                <TouchableOpacity
+                                    style={[styles.optionsButton, styles.csvCancelButton, secondaryAction]}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Cancelar comparación CSV"
+                                    onPress={csvComparison.cancel}
+                                >
+                                    <Text style={{ color: colors.text, fontWeight: '700' }}>Cancelar</Text>
+                                </TouchableOpacity>
+                            )}
                             {!readOnly || canCompareCsv ? (
                                 <TouchableOpacity
                                     style={[styles.optionsButton, secondaryAction]}
@@ -738,9 +757,33 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                             </TouchableOpacity>
                         </View>
 
+                        {conversionProgress ? (
+                            <View style={[styles.playlistSecondaryButton, styles.conversionProgress, secondaryAction]}
+                                accessible accessibilityRole="progressbar" accessibilityLiveRegion="polite"
+                                accessibilityValue={{ min: 0, max: conversionProgress.total, now: conversionProgress.completed }}>
+                                <ActivityIndicator size="small" color={colors.primary} />
+                                <View style={styles.conversionProgressText}>
+                                    <Text style={[styles.playbackText, { color: colors.text }]}>
+                                        Convirtiendo a {qualityLabel(conversionProgress.quality)} · {conversionProgress.completed}/{conversionProgress.total}
+                                    </Text>
+                                    <Text numberOfLines={1} style={{ color: colors.textSecondary }}>
+                                        {conversionProgress.currentSongTitle || 'Guardando cambios'}
+                                    </Text>
+                                </View>
+                            </View>
+                        ) : canConvertQuality ? (
+                            <TouchableOpacity accessibilityRole="button" disabled={Boolean(playlistConversionProgress)}
+                                accessibilityState={{ disabled: Boolean(playlistConversionProgress) }}
+                                onPress={() => showPlaylistConversion(playlist, songs)}
+                                style={[styles.playlistSecondaryButton, secondaryAction, playlistConversionProgress && styles.actionDisabled]}>
+                                <Ionicons name="swap-horizontal-outline" size={20} color={colors.text} />
+                                <Text style={[styles.playbackText, { color: colors.text }]}>Convertir calidad</Text>
+                            </TouchableOpacity>
+                        ) : null}
+
                         {offlineStems?.playlistStemsStatus && playlist && songs.length > 0 && (
                             <TouchableOpacity accessibilityRole="button" onPress={() => setPlaylistStemsOpen(true)}
-                                style={[styles.playlistStemsButton, secondaryAction]}>
+                                style={[styles.playlistSecondaryButton, secondaryAction]}>
                                 <Ionicons name="musical-notes-outline" size={20} color={colors.text} />
                                 <Text style={[styles.playbackText, { color: colors.text }]}>Stems de la playlist</Text>
                             </TouchableOpacity>
@@ -1109,8 +1152,10 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
 };
 
 const styles = StyleSheet.create({
-    playlistStemsButton: { minHeight: 48, marginBottom: 12, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth,
+    playlistSecondaryButton: { minHeight: 48, marginBottom: 12, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth,
         flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+    conversionProgress: { paddingHorizontal: 14, paddingVertical: 8, justifyContent: 'flex-start' },
+    conversionProgressText: { flex: 1, gap: 2 },
     container: {
         flex: 1,
     },
@@ -1150,6 +1195,12 @@ const styles = StyleSheet.create({
         borderRadius: 14,
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    csvCancelButton: {
+        width: 'auto',
+        marginLeft: 'auto',
+        marginRight: 8,
+        paddingHorizontal: 14,
     },
     infoContainer: {
         paddingHorizontal: 24,

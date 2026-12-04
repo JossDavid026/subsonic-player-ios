@@ -21,6 +21,7 @@ impl Stretched {
         source_frames: usize,
         destination_frames: usize,
         pitch: f32,
+        preserve_formants: bool,
     ) -> Result<Self> {
         let window = RATE.get() as usize * 12 / 100;
         let short = source_frames.min(destination_frames) / 2;
@@ -31,6 +32,9 @@ impl Stretched {
             Stretch::preset_default(2, RATE.get())
         };
         processor.set_transpose_factor_semitones(pitch, None);
+        if preserve_formants && pitch != 0.0 {
+            processor.set_formant_factor(1.0, true);
+        }
         let mut preroll = vec![[0.0; 2]; processor.input_latency()];
         let real = source_frames.min(preroll.len());
         input.read(&mut preroll[..real])?;

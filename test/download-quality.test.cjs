@@ -2,6 +2,38 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createLoader } = require('./helpers/load-typescript.cjs');
 
+test('convertir la playlist ofrece Opus 192 y Opus 128 y muestra el resultado de las canciones', async () => {
+  let dialog;
+  let finish;
+  const statusMessage = new Promise(resolve => { finish = resolve; });
+  const playlist = { id: 'p1', name: 'Mi playlist' };
+  const songs = [{ id: 'a' }, { id: 'b' }];
+  const load = createLoader({
+    '../services/downloadAudioNative': { downloadAudioNative: {} },
+    '../store/configStore': { useConfigStore: { getState: () => ({ defaultSongQuality: 'flac' }) } },
+    '../store/dialogStore': { useDialogStore: { getState: () => ({
+      showConfirm: value => { dialog = value; },
+      showMessage: (...args) => { finish(args); },
+    }) } },
+    '../store/downloadStore': { useDownloadStore: { getState: () => ({
+      async convertPlaylist(list, tracks, quality) {
+        assert.equal(list, playlist);
+        assert.equal(tracks, songs);
+        assert.equal(quality, 'opus128');
+        return { converted: 1, skipped: 0, failed: ['Canción B'] };
+      },
+    }) } },
+  });
+  const { showPlaylistConversion } = load('src/components/downloadQualityDialog.ts');
+
+  showPlaylistConversion(playlist, songs);
+  assert.deepEqual(dialog.actions.map(action => action.label), ['Opus 192', 'Opus 128', 'Cancelar']);
+  dialog.actions[1].onPress();
+  assert.deepEqual(await statusMessage, [
+    'Conversión de playlist', '1 canción convertida a Opus 128 · 1 con error\n\nCanción B',
+  ]);
+});
+
 test('estimaciones por duración y cuatro stems con tamaños decimales', () => {
   const { estimateDownloadBytes, songFormat } = createLoader()('src/services/downloadQuality.ts');
   const short = [{ duration: 180, bitRate: 1_000, size: 22_550_000 }];

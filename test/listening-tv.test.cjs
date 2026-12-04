@@ -11,7 +11,7 @@ const year = 2026;
 const missingSession = /Vincula este perfil de TV/;
 const settled = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture({ linked = true } = {}) {
+function fixture({ linked = true, released = true } = {}) {
   const raw = new Map([
     ['@tv_accounts_v1', JSON.stringify({ activeId: profile, accounts: [
       { id: 'primary', name: 'Otro perfil', subtitle: 'other@example.test' },
@@ -27,6 +27,9 @@ function fixture({ linked = true } = {}) {
   if (linked) link();
   const requests = [];
   const cloud = new Map();
+  const playbackEvents = new Map();
+  const radioTrack = { ...song, listeningSong: song, listeningSource: 'server', radioSessionId: 'radio', radioEntryId: 'entry' };
+  let now = new Date(year, 10, 23, 12).getTime();
   let status = 200;
   let rejectWrite = false;
   const network = createStore(() => ({ isOffline: false }));
@@ -41,7 +44,15 @@ function fixture({ linked = true } = {}) {
     'expo-secure-store': { getItemAsync: async key => secrets.get(key) ?? null },
     'expo-file-system/legacy': { documentDirectory: null },
     'expo-crypto': { randomUUID },
-    'react-native-track-player': {},
+    'react-native-track-player': {
+      Event: Object.fromEntries(['PlaybackActiveTrackChanged', 'PlaybackState', 'PlaybackProgressUpdated', 'PlaybackQueueEnded'].map(name => [name, name])),
+      State: { Playing: 'playing' },
+      addEventListener: (event, listener) => playbackEvents.set(event, listener),
+      getActiveTrack: async () => radioTrack,
+      getActiveTrackIndex: async () => 0,
+      getPlaybackState: async () => ({ state: 'playing' }),
+      getProgress: async () => ({ position: 45 }),
+    },
     'react-native': {
       Platform: { isTV: true },
       AppState: { addEventListener: () => ({ remove() {} }) },
@@ -54,11 +65,13 @@ function fixture({ linked = true } = {}) {
     '../store/configStore': {},
     '../../store/listeningStatsStore': { useListeningStatsStore: () => store.getState() },
     '../../features/listening/useRecapDate': { useRecapDate: () => new Date(year, 10, 23) },
+    '../../features/recap/RecapAvailability': { useRecapAvailability: () => ({ available: released, canOpen: () => released }) },
+    '../../features/recap/RecapLaunch': { RecapLaunch: 'countdown' },
     './TVUI': { TVAction: 'action', TVFeedback: 'feedback', TVBack: 'back', TVHeading: 'heading', TVPage: 'page', TVSongs: 'songs', tv: {}, tvStyles: {} },
     './tvMedia': {},
   }, { Date: class extends Date {
-    constructor(...args) { super(...(args.length ? args : [Date.UTC(year, 10, 24, 12)])); }
-    static now() { return Date.UTC(year, 10, 24, 12); }
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
   }, fetch: async (_url, { method, headers, body }) => {
     requests.push({ method, token: headers.Authorization });
     if (status !== 200) return new Response('{}', { status });
@@ -85,6 +98,14 @@ function fixture({ linked = true } = {}) {
       const state = store.getState();
       state.recordListening(song, seconds, plays, new Date(year, 10, 23, 12).getTime(), 'server', state.scope);
     },
+    async listenToRadio(seconds) {
+      await recorder.startListeningRecorder();
+      for (let second = 1; second <= seconds; second++) {
+        now += 1000;
+        playbackEvents.get('PlaybackProgressUpdated')({ track: 0, position: 45 + second });
+      }
+      playbackEvents.get('PlaybackState')({ state: 'paused' });
+    },
   };
 }
 
@@ -98,8 +119,18 @@ function findElement(node, predicate) {
     return;
   }
   if (predicate(node)) return node;
+  if (typeof node.type === 'function') return findElement(node.type(node.props), predicate);
   return findElement(node.props?.children, predicate);
 }
+
+test('la TV muestra la cuenta regresiva en lugar de las estadísticas de 2026 antes del estreno', async () => {
+  const f = fixture({ released: false });
+  await f.store.getState().load();
+  f.record(30);
+  assert.equal(f.render().type, 'countdown');
+  assert.equal(findElement(f.render(), node => node.props?.focusKey === 'recap/refresh'), undefined);
+  assert.equal(f.requests.length, 0);
+});
 
 test('la TV envía y consulta con el token y correo del perfil vinculado', async t => {
   const f = fixture();
@@ -116,6 +147,31 @@ test('la TV envía y consulta con el token y correo del perfil vinculado', async
   await settled();
   assert.deepEqual(f.requests.at(-1), { method: 'GET', token: 'Bearer linked-token' });
   assert.ok(findElement(f.render(), node => node.props?.children === 'Escuchas sincronizadas.'));
+});
+
+test('la TV suma Radio al resumen del perfil desde una posición ya iniciada y sincroniza dos veces sin duplicar', async () => {
+  const f = fixture();
+  f.network.setState({ isOffline: true });
+  await f.store.getState().load();
+  f.record(30);
+  await f.listenToRadio(65);
+  assert.equal(f.store.getState().totalSecondsListened, 95);
+  assert.equal(f.seconds(), 95);
+  assert.equal(f.requests.length, 0);
+  assert.ok(findElement(f.render(), node => node.props?.children?.join?.('') === '1 min'));
+
+  f.network.setState({ isOffline: false });
+  await f.recorder.refreshTVListening(year);
+  await f.recorder.refreshTVListening(year);
+  assert.deepEqual(f.requests, [
+    { method: 'POST', token: 'Bearer linked-token' },
+    { method: 'GET', token: 'Bearer linked-token' },
+  ]);
+  assert.equal(f.cloud.size, 1);
+  const [bucket] = f.cloud.values();
+  assert.equal(bucket.seconds, 95);
+  assert.equal(bucket.plays, 2);
+  assert.equal(f.seconds(), 95);
 });
 
 test('la migración conserva UUID, deduplica copias y sobrevive a un guardado fallido y a reinicios', async () => {

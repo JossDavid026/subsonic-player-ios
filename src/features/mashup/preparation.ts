@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import type { Song } from '../../types';
 import { useConfigStore } from '../../store/configStore';
 import { useDownloadStore } from '../../store/downloadStore';
@@ -5,11 +6,19 @@ import { offlineStems, playlistStemSong } from '../automix/stemsNative';
 import { bridge } from './native';
 
 interface PreparationQueue {
-  plugged: boolean; fast: boolean; playing: boolean;
+  plugged: boolean; fast: boolean; playing: boolean; whilePlaying?: boolean;
   batches: { id: string; mode: string; ready: number; total: number; failed: number; stage?: string;
     tracks?: { state: string; reason?: string }[] }[];
 }
-export type Progress = (message: string) => void;
+export interface StemPreparationState { fast: boolean; waitingForPlayback: boolean }
+export type Progress = (message: string, stems?: StemPreparationState) => void;
+
+export async function setFastStemPreparation(fast: boolean) {
+  if (!offlineStems) throw new Error(Platform?.OS === 'ios'
+    ? 'El motor de Stems no está disponible en este paquete.'
+    : 'La preparación de stems requiere Android de 64 bits.');
+  await offlineStems.setFast('STEMS', fast);
+}
 
 const batchesInUse = new Set<string>();
 export async function prepareStems(id: string, inputs: {song: Song; uri: string}[], guard: () => void,
@@ -26,7 +35,9 @@ export async function prepareStems(id: string, inputs: {song: Song; uri: string}
 async function runBatch(id: string, inputs: {song: Song; uri: string}[], guard: () => void,
   stage: Progress, own: (id?: string) => void) {
   if (!inputs.length) return;
-  if (!offlineStems || !bridge?.stemSupport) throw new Error('La preparación de stems requiere Android de 64 bits.');
+  if (!offlineStems || !bridge?.stemSupport) throw new Error(Platform?.OS === 'ios'
+    ? 'El motor de Stems no está disponible en este paquete.'
+    : 'La preparación de stems requiere Android de 64 bits.');
   await useDownloadStore.getState().loadDownloads();
   guard();
   const quality = useConfigStore.getState().defaultStemQuality ?? 'flac';
@@ -51,9 +62,10 @@ async function runBatch(id: string, inputs: {song: Song; uri: string}[], guard: 
       if (!batch || batch.mode === 'cancelled') throw new Error('Preparación cancelada.');
       if (batch.ready + batch.failed === batch.total) return batch.tracks?.filter(item => item.state === 'failed')
         .map(item => item.reason || 'No se pudo separar un stem.') ?? [];
-      const waiting = state.playing ? 'Pausa la música para preparar los stems' : !state.fast && !state.plugged
-        ? 'Conecta el cargador o activa Modo rápido en Stems' : batch.stage || 'Separando stems';
-      stage(waiting + ' · ' + batch.ready + '/' + batch.total + ' canciones listas');
+      const waitingForPlayback = state.playing && !state.whilePlaying;
+      const waiting = waitingForPlayback ? 'Pausa la música para preparar los stems' : !state.fast && !state.plugged
+        ? 'Conecta el cargador o activa Modo rápido' : batch.stage || 'Separando stems';
+      stage(waiting + ' · ' + batch.ready + '/' + batch.total + ' canciones listas', { fast: state.fast, waitingForPlayback });
       await new Promise(resolve => setTimeout(resolve, 900));
     }
   } catch (error) {

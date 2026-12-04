@@ -10,6 +10,15 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 
+internal data class StemPreparation(val elapsedMs: Long, val engine: String? = null, val reason: String? = null)
+
+internal fun JSONObject.putStemPreparation(preparation: StemPreparation?) =
+    put("preparationMs", preparation?.elapsedMs).put("engine", preparation?.engine).put("engineReason", preparation?.reason)
+
+internal fun JSONObject.stemPreparation(): StemPreparation? = optLong("preparationMs", -1).takeIf { it >= 0 }?.let {
+    StemPreparation(it, optString("engine").takeIf(String::isNotEmpty), optString("engineReason").takeIf(String::isNotEmpty))
+}
+
 internal data class StemEntry(
     val identity: String,
     val task: String,
@@ -29,13 +38,18 @@ internal data class StemEntry(
     val approvedMuted: Int = 0,
     val quality: String? = null,
     val approvedIdentity: String? = null,
+    val preparation: StemPreparation? = null,
+    val priority: Long = 0,
 ) {
+    val isRender: Boolean get() = phase == "render"
+
     fun encode() = JSONObject()
         .put("identity", identity).put("task", task).put("title", title).put("phase", phase)
         .put("hash", hash).put("gains", JSONArray(gains)).put("done", done).put("total", total)
         .put("error", error).put("compared", compared).put("saved", saved).put("downloaded", downloaded)
         .put("cacheRun", cacheRun).put("muted", muted)
-        .put("approvedGains", JSONArray(approvedGains)).put("approvedMuted", approvedMuted).put("quality", quality).put("approvedIdentity", approvedIdentity).toString()
+        .put("approvedGains", JSONArray(approvedGains)).put("approvedMuted", approvedMuted).put("quality", quality).put("approvedIdentity", approvedIdentity)
+        .putStemPreparation(preparation).put("priority", priority).toString()
 
     companion object {
         fun decode(json: String): StemEntry = JSONObject(json).run {
@@ -45,7 +59,8 @@ internal data class StemEntry(
                 getString("hash"), List(values.length()) { values.getInt(it) },
                 getInt("done"), getInt("total"), getString("error"), getBoolean("compared"), getBoolean("saved"),
                 optBoolean("downloaded"), optString("cacheRun"), optInt("muted"),
-                if (approved == null) emptyList() else List(approved.length()) { approved.getInt(it) }, optInt("approvedMuted"), optString("quality").takeIf(String::isNotEmpty), optString("approvedIdentity").takeIf(String::isNotEmpty))
+                if (approved == null) emptyList() else List(approved.length()) { approved.getInt(it) }, optInt("approvedMuted"), optString("quality").takeIf(String::isNotEmpty), optString("approvedIdentity").takeIf(String::isNotEmpty),
+                stemPreparation(), optLong("priority"))
         }
     }
 }
@@ -98,7 +113,7 @@ internal class StemLibrary(private val context: Context) {
     }
 
     fun publishPlaylist(file: File, key: String, original: String, track: PlaylistStemTrack,
-        hash: String, chunks: Int,
+        hash: String, chunks: Int, preparation: StemPreparation?,
     ): Boolean = synchronized(lock) {
         check(identity(file) == original) { "El archivo cambió durante la preparación." }
         val current = entry(file, key)
@@ -106,7 +121,8 @@ internal class StemLibrary(private val context: Context) {
         val cacheRun = if (track.force) track.task else current?.cacheRun.orEmpty()
         save(key, StemEntry(original, track.task, track.title, "ready", hash, done = chunks,
             total = chunks, saved = current?.saved == true, cacheRun = cacheRun,
-            approvedGains = current?.approvedGains.orEmpty(), approvedMuted = current?.approvedMuted ?: 0, quality = track.quality, approvedIdentity = current?.approvedIdentity))
+            approvedGains = current?.approvedGains.orEmpty(), approvedMuted = current?.approvedMuted ?: 0, quality = track.quality, approvedIdentity = current?.approvedIdentity,
+            preparation = preparation))
         current?.let {
             candidate(it).deleteRecursively()
             if (it.cacheRun.isNotEmpty() && it.cacheRun != cacheRun) cacheFor(it.cacheRun).deleteRecursively()
@@ -114,10 +130,12 @@ internal class StemLibrary(private val context: Context) {
         true
     }
 
-    fun enqueue(file: File, title: String, downloaded: Boolean = false, quality: String? = null): Unit = synchronized(lock) {
+    fun enqueue(file: File, title: String, downloaded: Boolean = false, quality: String? = null, prioritize: Boolean = false): Unit = synchronized(lock) {
         val identity = requireNotNull(identity(file)) { "La descarga ya no está disponible." }
         val current = entry(file)
+        val priority = if (prioritize) System.currentTimeMillis() else 0L
         if (current?.phase == "separate") {
+            if (prioritize) save(file, current.copy(priority = priority))
             PreparationService.resume(context)
             return
         }
@@ -126,7 +144,7 @@ internal class StemLibrary(private val context: Context) {
             task = task, phase = "separate", quality = quality, compared = false, error = "", downloaded = downloaded,
         ) ?: StemEntry(identity, task, title, "separate", saved = current?.saved == true, downloaded = downloaded,
             approvedGains = current?.approvedGains.orEmpty(), approvedMuted = current?.approvedMuted ?: 0, quality = quality, approvedIdentity = current?.approvedIdentity)
-        save(file, next)
+        save(file, next.copy(priority = priority))
         try {
             PreparationService.resume(context)
         } catch (error: Exception) {

@@ -1,14 +1,16 @@
-import { NativeModules } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import TrackPlayer, { Event, State } from 'react-native-track-player';
 import NetInfo from '@react-native-community/netinfo';
 import { File } from 'expo-file-system';
 import { subsonicApi } from '../api/subsonic';
 import { CacheManager } from './CacheManager';
+import { preparedIOSAudio } from './downloadAudioNative';
+import { isTelevision, isTVStreamUrl } from './television';
 import { useConfigStore } from '../store/configStore';
 import { useDownloadStore } from '../store/downloadStore';
 import { useLibraryStore } from '../store/libraryStore';
 import { useLocalPlaylistStore } from '../store/localPlaylistStore';
-import { usePlayerStore } from '../store/playerStore';
+import { endRadioForAlarm, usePlayerStore } from '../store/playerStore';
 import { useSleepTimerStore } from '../store/sleepTimerStore';
 import type { Alarm, AlarmSession } from '../store/alarmStore';
 import type { Song } from '../types';
@@ -45,6 +47,11 @@ function buildAlarmTrack(song: Song, uri: string, artwork?: string | null) {
 
 /** No networking before local paths/downloaded metadata have been considered. */
 export function resolveAlarmUri(song: Song, local: boolean, offline: boolean): string | null {
+    if (isTelevision) {
+        if (local || offline) return null;
+        const streamUrl = subsonicApi.getStreamUrl(song.id);
+        return isTVStreamUrl(streamUrl) ? streamUrl : null;
+    }
     if (local) {
         if (!song.path) return null;
         if (/^content:\/\//i.test(song.path)) return song.path;
@@ -106,6 +113,19 @@ export class AlarmPlayback {
         return Object.values(state.downloadedSongs).map(entry => entry.song);
     }
 
+    private async loadRadio(offline: boolean) {
+        let selecting = true;
+        try {
+            const { selectAlarmRadioSongs } = await this.wait(import('../features/radio/alarm'));
+            const { hour, minute } = this.session.alarm;
+            const result = await this.wait(bounded(selectAlarmRadioSongs({
+                hour, minute, sessionId: this.session.sessionId, offline,
+                guard: () => { if (!selecting || this.stopped) throw cancelled; },
+            })));
+            return { songs: result.songs, offline: offline || result.downloadedOnly };
+        } finally { selecting = false; }
+    }
+
     private async loadSongs(): Promise<{ songs: Song[]; local: boolean; offline: boolean }> {
         let config = useConfigStore.getState();
         if (!config.appMode || (config.appMode === 'cloud' && !config.serverConfig)) {
@@ -115,6 +135,8 @@ export class AlarmPlayback {
         const alarm = this.session.alarm;
         const local = config.appMode === 'local';
         if (local) {
+            if (isTelevision) return { songs: [], local, offline: true };
+            if (alarm.mode === 'radio') return { ...await this.loadRadio(true), local };
             if (alarm.mode === 'playlist') {
                 await this.wait(useLocalPlaylistStore.getState().loadPlaylists());
                 return { songs: useLocalPlaylistStore.getState().getPlaylist(alarm.playlistId || '')?.songs || [], local, offline: true };
@@ -125,10 +147,14 @@ export class AlarmPlayback {
             const songs = useLibraryStore.getState().localSongs;
             return { songs: alarm.mode === 'song' ? songs.filter(s => s.id === alarm.songId) : [...songs], local, offline: true };
         }
-        await this.wait(useDownloadStore.getState().loadDownloads());
+        if (!isTelevision) await this.wait(useDownloadStore.getState().loadDownloads());
         const saved = this.downloaded(alarm);
         const network = await this.wait(bounded(NetInfo.fetch(), 3000).catch(() => null));
         const offline = !network || network.isConnected === false || network.isInternetReachable === false || !config.serverConfig;
+        if (alarm.mode === 'radio' && !isTelevision) {
+            if (!offline) subsonicApi.setConfig(config.serverConfig!);
+            return { ...await this.loadRadio(offline), local };
+        }
         if (offline) return { songs: saved, local, offline: true };
         subsonicApi.setConfig(config.serverConfig!);
         try {
@@ -157,18 +183,27 @@ export class AlarmPlayback {
                 return;
             }
             const { songs, local, offline } = await this.wait(this.loadSongs());
-            if (this.session.alarm.mode !== 'song') {
+            if (this.session.alarm.mode !== 'song' && this.session.alarm.mode !== 'radio') {
                 for (let i = songs.length - 1; i > 0; i--) {
                     const j = Math.floor(Math.random() * (i + 1));
                     [songs[i], songs[j]] = [songs[j], songs[i]];
                 }
             }
-            const resolved = songs.flatMap(song => {
+            let resolved = songs.flatMap(song => {
                 const uri = resolveAlarmUri(song, local, offline);
                 return uri ? [{ song, uri }] : [];
             });
+            if (Platform?.OS === 'ios') {
+                const playable: typeof resolved = [];
+                for (const entry of resolved) {
+                    const uri = await this.wait(preparedIOSAudio(entry.uri).catch(() => null));
+                    if (uri) playable.push({ ...entry, uri });
+                }
+                resolved = playable;
+            }
             if (!resolved.length) return; // The native tone is already sounding.
             await this.mutate(() => usePlayerStore.getState().initTrackPlayer());
+            if (this.session.alarm.mode === 'radio' && !isTelevision) await this.mutate(endRadioForAlarm);
             this.previousVolume = await this.wait(TrackPlayer.getVolume());
             await this.mutate(() => TrackPlayer.reset());
             const playableSongs = resolved.map(entry => entry.song);

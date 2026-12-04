@@ -21,12 +21,14 @@ test('LRC de otra versión, fuera de duración o sin marcas distintas se rechaza
   assert.equal(lrcForTrack([{ text: 'Hola', time: 2 }, { text: 'Mundo', time: 2 }], track, 'subsonic'), undefined);
 });
 
-test('el LRC tiene prioridad frente a un reconocimiento incompleto o con marcas inciertas', () => {
+test('el LRC tiene prioridad, con reconocimiento fiable como respaldo cuando no hay LRC', () => {
   const lrc = lrcForTrack([{ text: 'Hola', time: 2 }, { text: 'Mundo', time: 8 }], track, 'subsonic');
   const speech = { ...lrc, source: 'whisper', observations: [
     { kind: 'word', text: 'hola', startSeconds: 2, endSeconds: 2.5, textConfidence: 0.85, timeConfidence: 0.6 },
   ] };
-  assert.equal(chooseLanguageEvidence(speech, lrc), speech);
+  assert.equal(chooseLanguageEvidence(speech, lrc), lrc);
+  assert.equal(chooseLanguageEvidence(speech), speech);
   assert.equal(chooseLanguageEvidence({ ...speech, state: 'partial' }, lrc), lrc);
   assert.equal(chooseLanguageEvidence({ ...speech, observations: [{ ...speech.observations[0], timeConfidence: 0.1 }] }, lrc), lrc);
+  assert.equal(chooseLanguageEvidence({ ...speech, observations: [{ ...speech.observations[0], timeConfidence: 0.1 }] }), undefined);
 });

@@ -63,8 +63,16 @@ function fixture(options = {}) {
     '../store/localPlaylistStore': { useLocalPlaylistStore: { getState: () => ({ loadPlaylists: async () => {}, getPlaylist: () => ({ songs }) }) } },
     '../store/downloadStore': { useDownloadStore: { getState: () => ({ loadDownloads: invoke('downloads'),
       downloadedPlaylists: { p: { songs } }, downloadedSongs: Object.fromEntries(songs.map(s => [s.id, { song: s }])) }) } },
-    '../store/playerStore': { usePlayerStore: player },
+    '../store/playerStore': { usePlayerStore: player, endRadioForAlarm: invoke('endRadio') },
     '../store/sleepTimerStore': { useSleepTimerStore: { getState: () => ({ cancelTimer: () => calls.push(['cancelSleep']) }) } },
+    '../features/radio/alarm': {
+      selectAlarmRadioSongs: async input => {
+        calls.push(['radio', input.hour, input.minute, input.offline]);
+        if (hooks.radio) await hooks.radio();
+        input.guard();
+        return { songs, downloadedOnly: Boolean(options.radioDownloadedOnly) };
+      },
+    },
   }, {
     console: { warn() {} },
     Date: { now: () => state.now },
@@ -77,6 +85,40 @@ function fixture(options = {}) {
   const playback = new AlarmPlayback(session, value => audio.push(value));
   return { playback, withAlarmPlayerLock, calls, hooks, events, state, audio, session, playerState };
 }
+
+test('Radio usa la hora programada, conserva la primera selección y toma el control de la cola', async () => {
+  const h = fixture({ alarm: { mode: 'radio', hour: 18, minute: 55 }, songs: [song('one'), song('two')] });
+  await h.playback.start();
+  assert.deepEqual(h.calls.find(([name]) => name === 'radio'), ['radio', 18, 55, false]);
+  const commands = h.calls.map(([name]) => name);
+  assert.ok(commands.indexOf('endRadio') < commands.indexOf('reset'));
+  assert.equal(h.calls.find(([name]) => name === 'add')[1].id, 'one');
+  await h.playback.stop();
+});
+
+test('Radio en modo solo descargas usa exclusivamente los archivos locales', async () => {
+  const h = fixture({ alarm: { mode: 'radio', hour: 7, minute: 0 }, radioDownloadedOnly: true,
+    cached: ['one'], songs: [song('one'), song('two')] });
+  await h.playback.start();
+  assert.equal(h.calls.filter(([name]) => name === 'add').length, 1);
+  assert.equal(h.calls.find(([name]) => name === 'add')[1].url, 'file:///cache/one.mp3');
+  assert.ok(!h.calls.some(([name]) => name === 'stream'));
+  await h.playback.stop();
+});
+
+test('Detener mientras Radio elige música invalida la selección pendiente', async () => {
+  const h = fixture({ alarm: { mode: 'radio', hour: 22, minute: 30 } });
+  const entered = deferred();
+  const gate = deferred();
+  h.hooks.radio = () => { entered.resolve(); return gate.promise; };
+  const work = h.playback.start();
+  await entered.promise;
+  h.state.active = false;
+  await h.playback.stop();
+  gate.resolve();
+  await work;
+  assert.ok(!h.calls.some(([name]) => ['endRadio', 'reset', 'add', 'play'].includes(name)));
+});
 
 for (const action of ['Detener', 'Posponer']) {
   test(`${action} durante metadatos no vuelve a modificar ni reproducir la cola (H4)`, async () => {

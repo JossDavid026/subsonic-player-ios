@@ -4,7 +4,10 @@ import { useIsFocused } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AlbumArt } from '../../components/AlbumArt';
 import { useSyncedLyrics } from '../../hooks/useSyncedLyrics';
+import { useNetworkStore } from '../../store/networkStore';
 import { usePlayerStore } from '../../store/playerStore';
+import { radioSongKey } from '../../features/radio/identity';
+import { useRadio } from '../../features/radio/runtime';
 import type { TVScreenProps } from '../../navigation/tvRoutes';
 import type { Song } from '../../types';
 import { TVAction, TVBack, TVFeedback, TVPage, tv, tvStyles, tvTime } from './TVUI';
@@ -14,6 +17,7 @@ const repeatLabel = { none: 'Repetir: no', all: 'Repetir cola', one: 'Repetir ca
 function TVLyrics({ song }: { song: Song }) {
     const focused = useIsFocused();
     const lyrics = useSyncedLyrics(song, focused);
+    const isOffline = useNetworkStore(state => state.isOffline);
     const [page, setPage] = useState(0);
     const plain = lyrics.isSynced ? [] : lyrics.lyrics?.[0]?.text.split(/\r?\n/).filter(Boolean) ?? [];
     const windowStart = Math.max(0, lyrics.activeIndex - 2);
@@ -22,12 +26,15 @@ function TVLyrics({ song }: { song: Song }) {
     const currentPage = Math.min(page, Math.max(0, pageCount - 1));
 
     return <View style={styles.lyrics}>
-        <Text accessibilityRole="header" style={styles.lyricHeading}>Letra</Text>
+        <View style={styles.lyricHeader}>
+            <Text accessibilityRole="header" style={styles.lyricHeading}>Letra</Text>
+            {!!lyrics.provider && <Text style={styles.lyricProvider} numberOfLines={1}>{lyrics.provider}</Text>}
+        </View>
         {lyrics.isLoading ? <Text style={tvStyles.body}>Buscando la letra…</Text>
             : lyrics.instrumental ? <Text style={tvStyles.body}>Esta canción es instrumental.</Text>
             : !lyrics.lyrics?.length ? <>
-                <Text style={tvStyles.body}>La letra no está disponible.</Text>
-                <TVAction label="Reintentar" icon="refresh" focusKey="lyrics/retry" onPress={lyrics.reload} />
+                <Text style={tvStyles.body}>{lyrics.error || 'La letra no está disponible.'}</Text>
+                {!isOffline && <TVAction label="Reintentar" icon="refresh" focusKey="lyrics/retry" onPress={lyrics.reload} />}
             </> : lyrics.isSynced ? verse.map((line, index) => (
                 <Text key={windowStart + index} numberOfLines={2}
                     style={[styles.lyricLine, windowStart + index === lyrics.activeIndex && styles.activeLyric]}>{line.text}</Text>
@@ -42,6 +49,10 @@ function TVLyrics({ song }: { song: Song }) {
                         onPress={() => setPage(Math.min(pageCount - 1, currentPage + 1))} />
                 </View>}
             </>}
+        {!!lyrics.warning && <Text accessibilityLiveRegion="polite" style={styles.lyricProvider}>{lyrics.warning}</Text>}
+        {!!lyrics.lyrics?.length && !isOffline && <TVAction
+            label={lyrics.isRefreshing ? 'Actualizando letra…' : 'Actualizar letra'} icon="refresh"
+            focusKey="lyrics/refresh" onPress={() => { if (!lyrics.isRefreshing) lyrics.forceRefresh(); }} />}
     </View>;
 }
 
@@ -51,6 +62,7 @@ export function TVPlayerScreen({ navigation }: TVScreenProps<'TVPlayer'>) {
     const [showLyrics, setShowLyrics] = useState(false);
     const { width } = useWindowDimensions();
     const song = player.currentSong ?? saved?.currentSong;
+    const liked = useRadio(state => Boolean(player.radioPrivate && song && state.likedSongIds.includes(radioSongKey(song))));
     const duration = player.duration || saved?.duration || (song?.duration ?? 0) * 1000;
     const position = player.currentSong ? player.position : saved?.position ?? 0;
     const percent = duration ? Math.max(0, Math.min(100, position / duration * 100)) : 0;
@@ -81,6 +93,8 @@ export function TVPlayerScreen({ navigation }: TVScreenProps<'TVPlayer'>) {
         <View style={styles.top}>
             <TVBack onPress={navigation.goBack} />
             <Text style={styles.playerLabel}>Reproductor</Text>
+            <TVAction label="Radio" icon="radio-outline" focusKey="player/radio" selected={player.radioPrivate}
+                onPress={() => navigation.navigate('TVRadio')} />
             <TVAction label="Cola" icon="list-outline" focusKey="player/queue" onPress={() => navigation.push('TVQueue')} />
             <TVAction label="Sonido" icon="options-outline" focusKey="player/sound" onPress={() => navigation.push('TVSound')} />
         </View>
@@ -89,7 +103,7 @@ export function TVPlayerScreen({ navigation }: TVScreenProps<'TVPlayer'>) {
                 <View style={styles.sleeve}><AlbumArt coverArtId={song.coverArt} size={coverSize} borderRadius={10} iconSize={66} /></View>
             )}
             <View style={styles.player}>
-                <Text style={styles.status}>{player.isPlaying ? 'Reproduciendo' : 'En pausa'}</Text>
+                <Text style={styles.status}>{player.radioPrivate ? 'Radio · ' : ''}{player.isPlaying ? 'Reproduciendo' : 'En pausa'}</Text>
                 <Text style={styles.songTitle} accessibilityRole="header" numberOfLines={2}>{song.title}</Text>
                 <Text style={styles.artist} numberOfLines={2}>{[song.artist, song.album].filter(Boolean).join(' · ')}</Text>
                 <View style={styles.progress} accessible accessibilityRole="progressbar" accessibilityLabel="Progreso"
@@ -113,10 +127,14 @@ export function TVPlayerScreen({ navigation }: TVScreenProps<'TVPlayer'>) {
             </View>
         </LinearGradient>
         <View style={[tvStyles.row, styles.bottom]}>
-            <TVAction label="Aleatorio" icon="shuffle" selected={player.shuffleMode} focusKey="player/shuffle"
+            {player.radioPrivate ? <TVAction label={liked ? 'Quitar me gusta de Radio' : 'Me gusta en Radio'}
+                icon={liked ? 'heart' : 'heart-outline'} selected={liked} focusKey="player/radio-like"
+                onPress={() => void useRadio.getState().like(!liked)} /> : <>
+                <TVAction label="Aleatorio" icon="shuffle" selected={player.shuffleMode} focusKey="player/shuffle"
                 onPress={() => usePlayerStore.getState().toggleShuffle()} />
-            <TVAction label={repeatLabel[player.repeatMode]} icon="repeat" selected={player.repeatMode !== 'none'} focusKey="player/repeat"
+                <TVAction label={repeatLabel[player.repeatMode]} icon="repeat" selected={player.repeatMode !== 'none'} focusKey="player/repeat"
                 onPress={() => usePlayerStore.getState().setRepeatMode(player.repeatMode === 'none' ? 'all' : player.repeatMode === 'all' ? 'one' : 'none')} />
+            </>}
         </View>
     </TVPage>;
 }
@@ -137,7 +155,9 @@ const styles = StyleSheet.create({
     time: { color: tv.muted, fontSize: 14, fontVariant: ['tabular-nums'] },
     lyrics: { flex: 1, minWidth: 200, gap: 8, alignSelf: 'stretch', justifyContent: 'center',
         paddingRight: 15, borderRightWidth: 1, borderRightColor: tv.line },
+    lyricHeader: { flexDirection: 'row', alignItems: 'baseline', gap: 10 },
     lyricHeading: { color: tv.accent, fontWeight: '700', fontSize: 15 },
+    lyricProvider: { color: tv.muted, flexShrink: 1, fontSize: 14 },
     lyricLine: { color: tv.muted, fontSize: 17, lineHeight: 23 },
     activeLyric: { color: tv.text, fontSize: 23, lineHeight: 28, fontWeight: '700' },
     bottom: { marginTop: 12 },

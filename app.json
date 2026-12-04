@@ -18,8 +18,23 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.subsonic.player",
+      "version": "1.9.3",
+      "buildNumber": "1",
       "newArchEnabled": false,
       "infoPlist": {
+        "NSCameraUsageDescription": "Permite escanear códigos QR y tomar fotos para las portadas.",
+        "NSLocalNetworkUsageDescription": "Permite conectar con tu servidor de música Subsonic o Navidrome en la red local.",
+        "NSPhotoLibraryUsageDescription": "Permite elegir fotos para las portadas.",
+        "NSPhotoLibraryAddUsageDescription": "Permite guardar en Fotos las tarjetas de tu resumen musical.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true,
+          "NSExceptionDomains": {
+            "10.0.0.0/8": { "NSExceptionAllowsInsecureHTTPLoads": true },
+            "100.64.0.0/10": { "NSExceptionAllowsInsecureHTTPLoads": true },
+            "172.16.0.0/12": { "NSExceptionAllowsInsecureHTTPLoads": true },
+            "192.168.0.0/16": { "NSExceptionAllowsInsecureHTTPLoads": true }
+          }
+        },
         "UIBackgroundModes": [
           "audio"
         ]
@@ -60,6 +75,9 @@
         {
           "android": {
             "usesCleartextTraffic": true
+          },
+          "ios": {
+            "deploymentTarget": "16.0"
           }
         }
       ]

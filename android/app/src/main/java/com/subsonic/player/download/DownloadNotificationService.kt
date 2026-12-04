@@ -10,6 +10,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.subsonic.player.MainActivity
@@ -22,6 +24,8 @@ import com.subsonic.player.MainActivity
  * la barra de notificaciones aunque la app esté en segundo plano.
  */
 class DownloadNotificationService : Service() {
+    private var backgroundTaskStarted = false
+    private var wakeLock: PowerManager.WakeLock? = null
 
     companion object {
         const val CHANNEL_ID = "subsonic_downloads_v1"
@@ -148,15 +152,30 @@ class DownloadNotificationService : Service() {
     private fun handleShow(intent: Intent) {
         createChannel(this)
         val notification = buildProgressNotification(this, intent)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                PROGRESS_NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(PROGRESS_NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(PROGRESS_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(PROGRESS_NOTIFICATION_ID, notification)
+            }
+        } catch (error: IllegalStateException) {
+            Log.w(CHANNEL_ID, "Android pausó las descargas", error)
+            pauseDownloads()
+            return
         }
+        if (!backgroundTaskStarted) backgroundTaskStarted = DownloadNotificationModule.keepDownloadRuntime()
+        if (wakeLock == null) {
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Subsonic:OfflineDownloads")
+                .apply { acquire(6 * 60 * 60 * 1000L) }
+        }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) = pauseDownloads()
+
+    private fun pauseDownloads() {
+        DownloadNotificationModule.emitInterrupted()
+        handleStop(null)
     }
 
     private fun handleCancel() {
@@ -176,6 +195,8 @@ class DownloadNotificationService : Service() {
     }
 
     override fun onDestroy() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

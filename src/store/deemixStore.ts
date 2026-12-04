@@ -20,6 +20,7 @@ import { useAuthStore } from './authStore';
 const PREFS_KEY = 'deemix_prefs';
 const ACTIVE_POLL_MS = 2500;
 const IDLE_POLL_MS = 20000;
+const CSV_ABORT_RECHECK_MS = 30000;
 
 type DeemixPrefs = { libraryId: string | null; bitrate: number };
 
@@ -72,7 +73,7 @@ interface DeemixState {
   browseBack: () => void;
   resetBrowse: () => void;
   loadJobs: (current?: () => boolean) => Promise<void>;
-  importCsv: (name: string, csv: string) => Promise<{ ok: boolean; error?: string }>;
+  importCsv: (name: string, csv: string, signal?: AbortSignal) => Promise<{ ok: boolean; error?: string }>;
   loadImports: (current?: () => boolean) => Promise<void>;
   retryImport: (id: string) => Promise<{ ok: boolean; error?: string }>;
   cancelJob: (id: string) => Promise<void>;
@@ -138,6 +139,9 @@ let pollingGeneration = 0;
 const pendingStatusRequests = new Map<string, Promise<void>>();
 let statusToken: string | null = null;
 let importsToken: string | null = null;
+let abortedUpload: { token: string; recheckUntil: number } | null = null;
+let importsRequestId = 0;
+let lastImportsUpdate = 0;
 
 export const useDeemixStore = create<DeemixState>((set, get) => ({
   status: null,
@@ -401,18 +405,34 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
     }
   },
 
-  importCsv: async (name: string, csv: string) => {
+  importCsv: async (name: string, csv: string, signal?: AbortSignal) => {
     const token = useAuthStore.getState().token;
     if (!token) return { ok: false, error: describeDeemixError('session_required') };
+    if (signal?.aborted) return { ok: false };
     const { libraryId, status, bitrate } = get();
     try {
-      await deemixApi.createImport(token, { name, csv, libraryId: status?.allowed ? libraryId ?? undefined : undefined, bitrate });
+      const { import: item } = await deemixApi.createImport(token, {
+        name, csv, libraryId: status?.allowed ? libraryId ?? undefined : undefined, bitrate,
+      }, signal);
       if (useAuthStore.getState().token === token) {
-        await get().loadImports();
+        const previous = importsToken === token ? get().imports : [];
+        importsToken = token;
+        lastImportsUpdate = ++importsRequestId;
+        set({ imports: [item, ...previous.filter(existing => existing.id !== item.id)], importsError: null });
+        void get().loadImports();
         if (pollingRequested) get().startPolling();
       }
       return { ok: true };
     } catch (error: any) {
+      if (signal?.aborted) {
+        if (useAuthStore.getState().token === token) {
+          // El POST puede quedar guardado después de que el cliente cierre la conexión.
+          abortedUpload = { token, recheckUntil: Date.now() + CSV_ABORT_RECHECK_MS };
+          void get().loadImports();
+          if (pollingRequested) get().startPolling();
+        }
+        return { ok: false };
+      }
       return { ok: false, error: describeDeemixError(error?.code) };
     }
   },
@@ -424,12 +444,17 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
       importsToken = token;
       set({ imports: [], importsError: null });
     }
+    const requestId = ++importsRequestId;
+    let update: Partial<Pick<DeemixState, 'imports' | 'importsError'>>;
     try {
       const { imports } = await deemixApi.listImports(token);
-      if (current() && useAuthStore.getState().token === token) set({ imports, importsError: null });
+      update = { imports, importsError: null };
     } catch (error: any) {
-      if (current() && useAuthStore.getState().token === token) set({ importsError: describeDeemixError(error?.code) });
+      update = { importsError: describeDeemixError(error?.code) };
     }
+    if (!current() || useAuthStore.getState().token !== token || requestId <= lastImportsUpdate) return;
+    lastImportsUpdate = requestId;
+    set(update);
   },
 
   retryImport: async (id: string) => {
@@ -484,13 +509,14 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
       const tick = async () => {
         pollTimer = null;
         if (!current()) return;
-        const importsActive = () => get().imports.some(item => item.status !== 'done' && item.status !== 'failed');
+        const shouldPollImports = () => get().imports.some(item => item.status !== 'done' && item.status !== 'failed')
+          || Boolean(abortedUpload && abortedUpload.token === useAuthStore.getState().token && Date.now() < abortedUpload.recheckUntil);
         const shouldLoadJobs = get().status?.allowed !== false;
         if (shouldLoadJobs) await get().loadJobs(current);
         if (!current()) return;
-        if (get().importsError || importsActive()) await get().loadImports(current);
+        if (get().importsError || shouldPollImports()) await get().loadImports(current);
         if (!current()) return;
-        const hasActive = (shouldLoadJobs && get().jobs.some(isJobActive)) || importsActive();
+        const hasActive = (shouldLoadJobs && get().jobs.some(isJobActive)) || shouldPollImports();
         pollTimer = setTimeout(tick, hasActive ? ACTIVE_POLL_MS : IDLE_POLL_MS);
       };
       if (current()) pollTimer = setTimeout(tick, 0);
@@ -513,6 +539,8 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
 
   reset: () => {
     get().stopPolling();
+    abortedUpload = null;
+    lastImportsUpdate = ++importsRequestId;
     set({
       status: null,
       searchTerm: '',

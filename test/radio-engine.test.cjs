@@ -34,6 +34,30 @@ function request(candidates, options = {}) {
 const ids = outcome => outcome.recommendations.map(pick => pick.song.id);
 const signal = fields => ({ count: 0, lastAt: 0, likes: 0, repeats: 0, skips: 0, appearances: 0, ...fields });
 
+test('la alarma ordena Radio según la franja programada y utiliza los perfiles guardados', async () => {
+  const tracks = [unmeasured('despertar'), unmeasured('tarde'), unmeasured('noche')];
+  const playlistNames = ['Música para despertar', 'La tarde', 'Música de noche'];
+  const settings = { ...defaultRadioSettings, timeContextEnabled: false, moodText: 'noche', customContextId: 'road' };
+  const alarmLoader = createLoader({
+    '../mashup/catalog': { catalogScope: () => 'biblioteca' },
+    './catalog': { RadioCatalog: class {
+      async load() { return tracks.map((track, index) => ({ song: track.song, playlistNames: [playlistNames[index]] })); }
+      async playable() { return true; }
+    } },
+    './memory': { recall: async () => ({ settings }) },
+    './profiles': { RadioProfiles: class {
+      async get(song) { return tracks.find(track => track.song.id === song.id); }
+      close() {}
+    } },
+  });
+  const { selectAlarmRadioSongs } = alarmLoader('src/features/radio/alarm.ts');
+  for (const [hour, expected] of [[7, 'despertar'], [14, 'tarde'], [22, 'noche']]) {
+    const { songs, downloadedOnly } = await selectAlarmRadioSongs({ hour, minute: 0, sessionId: 'alarm', offline: true, guard() {} });
+    assert.equal(songs[0].id, expected);
+    assert.equal(downloadedOnly, true);
+  }
+});
+
 test('consulta únicamente la membresía autorizada cuando hay IDs, incluso si el nombre coincide', () => {
   const entries = [candidate(make('dentro')), candidate(make('fuera'), ['unrelated'])];
   const settings = { scope: 'playlists', playlistIds: ['chosen'] };

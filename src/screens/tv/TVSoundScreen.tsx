@@ -1,9 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
-import { useIsFocused } from '@react-navigation/native';
-import { AnalysisStatus, autoMix, type AutoMixSettings } from '../../features/automix/native';
 import { soundEnhancement, type SoundSettings } from '../../features/automix/soundNative';
-import { useAutoMixPreparation } from '../../features/automix/preparation';
 import { useAudioFxStore } from '../../store/audioFxStore';
 import { useSleepTimerStore } from '../../store/sleepTimerStore';
 import { isEqSupported } from '../../services/equalizerNative';
@@ -15,9 +12,7 @@ import { useTVNativeState } from './useTVNativeState';
 const modes = ['Desactivado', 'Suave', 'Inmersivo'];
 const profiles = ['KEMAR', 'KU100', 'CIPIC'];
 const comparison = ['A · Original', 'B · Efectos', 'C · Efectos al mismo volumen'];
-const mixes = ['Suave', 'DJ', 'Adaptativo', 'DJ forzado'];
 const readSound = () => soundEnhancement?.getSoundEnhancement() ?? Promise.resolve(undefined);
-const readMix = () => autoMix?.getAutoMixConfiguration() ?? Promise.resolve(undefined);
 
 function Choices({ labels, selected, namespace, choose, disabled }: {
     labels: readonly string[]; selected: number; namespace: string; choose: (index: number) => void;
@@ -61,65 +56,6 @@ function TVEnhancement() {
             </>}
         </> : <Text style={tvStyles.body}>{values ? 'El efecto no está disponible en esta salida.' : 'Comprobando la salida…'}</Text>}
         {(state.error || values?.failed) && <Text style={tvStyles.error}>{state.error || 'La mejora se desactivó. La música sigue con el audio original.'}</Text>}
-    </View>;
-}
-
-function TVAutoMix() {
-    const focused = useIsFocused();
-    const state = useTVNativeState(readMix);
-    const prep = useAutoMixPreparation();
-    const { poll, scan, status } = prep;
-    const values = state.value;
-    const eligible = prep.songs.filter(item => item.status === AnalysisStatus.Missing || item.status === AnalysisStatus.Quick).length;
-    const running = Boolean(status && status.remaining > 0 && !status.paused);
-
-    useEffect(() => {
-        if (!focused || !values?.enabled) return;
-        void scan();
-        void poll();
-        const timer = setInterval(() => void poll(), 1000);
-        return () => clearInterval(timer);
-    }, [focused, values?.enabled, poll, scan]);
-
-    const update = (changes: Partial<AutoMixSettings>) => {
-        const bridge = autoMix;
-        if (!bridge || !values?.available || state.busy) return;
-        const next = { ...values, ...changes };
-        void state.run(async () => {
-            await bridge.configureAutoMix(next.enabled, next.fadeSeconds, next.personality);
-            if (changes.enabled === false && running) await prep.pause();
-        });
-    };
-
-    return <View style={tvStyles.section}>
-        <Text style={tvStyles.sectionTitle}>AutoMix</Text>
-        <Text style={tvStyles.body}>Mezcla las transiciones entre canciones descargadas y preparadas.</Text>
-        {values?.available ? <>
-            <View style={tvStyles.row}>
-                <TVAction label={values.enabled ? 'AutoMix activado' : 'Activar AutoMix'} icon="shuffle" selected={values.enabled}
-                    focusKey="automix/toggle" onPress={() => update({ enabled: !values.enabled })} />
-            </View>
-            {values.enabled && <>
-                <Choices labels={mixes} selected={values.personality} namespace="automix/mode" choose={personality => update({ personality })} />
-                <View style={tvStyles.row}>
-                    <Text style={tvStyles.body}>Fundido · {values.fadeSeconds} s</Text>
-                    <TVAction label="−1 s" focusKey="automix/fade-minus" disabled={values.fadeSeconds <= 2}
-                        onPress={() => update({ fadeSeconds: values.fadeSeconds - 1 })} />
-                    <TVAction label="+1 s" focusKey="automix/fade-plus" disabled={values.fadeSeconds >= 16}
-                        onPress={() => update({ fadeSeconds: values.fadeSeconds + 1 })} />
-                </View>
-                {status && <Text style={tvStyles.body}>{status.progress ? `${status.progress.title} · ${status.progress.percent}%`
-                    : running ? `${status.remaining} canciones pendientes` : `${eligible} descargas listas para analizar`}</Text>}
-                <View style={tvStyles.row}>
-                    <TVAction label={status?.fast ? 'Modo rápido activado' : 'Modo rápido'} icon="flash-outline" selected={status?.fast}
-                        focusKey="automix/fast" onPress={() => void prep.setFast(!status?.fast)} />
-                    <TVAction label={running ? 'Pausar preparación' : 'Preparar descargas'} icon={running ? 'pause' : 'download-outline'}
-                        focusKey="automix/prepare" disabled={!running && (!eligible || prep.scanning)}
-                        onPress={() => void (running ? prep.pause() : prep.prepare())} />
-                </View>
-            </>}
-        </> : <Text style={tvStyles.body}>{values ? 'AutoMix no está disponible en este dispositivo.' : 'Comprobando AutoMix…'}</Text>}
-        {(state.error || prep.error) && <Text style={tvStyles.error}>{state.error || prep.error}</Text>}
     </View>;
 }
 
@@ -185,7 +121,6 @@ export function TVSoundScreen({ navigation }: TVScreenProps<'TVSound'>) {
         <View style={tvStyles.row}><TVBack onPress={navigation.goBack} /></View>
         <View style={tvStyles.section}><TVHeading title="Sonido" detail="Ajusta cómo suena la música en esta televisión." /></View>
         {soundEnhancement && <TVEnhancement />}
-        {autoMix && <TVAutoMix />}
         <TVEqualizer />
         <TVTimer />
     </TVPage>;

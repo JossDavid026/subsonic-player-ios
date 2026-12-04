@@ -1,5 +1,6 @@
 import { create } from 'zustand/react';
 import { randomUUID } from 'expo-crypto';
+import { isTelevision } from '../../services/television';
 import { usePlayerStore } from '../../store/playerStore';
 import { useNetworkStore } from '../../store/networkStore';
 import { useConfigStore } from '../../store/configStore';
@@ -82,12 +83,16 @@ function bind(active: RadioSession) {
   const guard = () => {
     if (session !== active || scope !== expected || catalogScope() !== expected) throw new Error('Cambió la sesión de Radio.');
   };
-  library = new RadioCatalog(guard);
+  library = new RadioCatalog(guard, isTelevision);
   profiles = new RadioProfiles(library.catalog, scope, active.id, pending => {
     const metrics = state().metrics;
     if (session === active && metrics && metrics.pending !== pending) publish({ metrics: { ...metrics, pending } });
-  });
+  }, isTelevision);
   publish({ active: true, manualMoment: active.manualMoment, recommendations: [], message: '' });
+}
+
+function streamingSettings(settings: RadioSettings): RadioSettings {
+  return isTelevision ? { ...settings, downloadedOnly: false } : settings;
 }
 
 async function initializeScope() {
@@ -106,7 +111,7 @@ async function initializeScope() {
   const saved = await recall(target);
   if (catalogScope() !== target) return;
   events = saved.events;
-  publish({ settings: saved.settings, ...eventView() });
+  publish({ settings: streamingSettings(saved.settings), ...eventView() });
   if (saved.session) {
     const stored = saved.session;
     if (Date.now() - stored.updated > sessionLifetime) {
@@ -164,9 +169,12 @@ function subscribe() {
   };
   useConfigStore.subscribe(identityChanged);
   useAuthStore.subscribe(identityChanged);
-  useNetworkStore.subscribe((next, prev) => { if (session && next.isOffline !== prev.isOffline) void recalculate(); });
+  useNetworkStore.subscribe((next, prev) => {
+    const changed = isTelevision ? next.isConnected !== prev.isConnected : next.isOffline !== prev.isOffline;
+    if (session && changed) void recalculate();
+  });
   useDownloadStore.subscribe((next, prev) => {
-    if (session && (state().settings.downloadedOnly || useNetworkStore.getState().isOffline)
+    if (!isTelevision && session && (state().settings.downloadedOnly || useNetworkStore.getState().isOffline)
         && (next.downloadedSongs !== prev.downloadedSongs || next.downloadedPlaylists !== prev.downloadedPlaylists)) {
       // Invalidate membership including newly acquired downloads.
       library = undefined;
@@ -233,7 +241,7 @@ async function calculate(enrich = true) {
   const expectedScope = scope;
   const index = library ??= new RadioCatalog(() => {
     if (active !== session || catalogScope() !== expectedScope) throw new Error('Cambió la biblioteca.');
-  });
+  }, isTelevision);
   const settings = state().settings;
   const started = Date.now();
   const initialReads = provider.reads;
@@ -242,7 +250,7 @@ async function calculate(enrich = true) {
   try {
     const seedStarted = Date.now();
     const seedTask = provider.get(active.current).then(track => { profileMs += Date.now() - seedStarted; return track; });
-    const [seed, previous] = await Promise.all([seedTask, history(scope)]);
+    const [seed, previous] = await Promise.all([seedTask, isTelevision ? [] : history(scope)]);
     guard();
     const references = new Map<string, Song>();
     for (let i = events.length - 1; i >= 0 && references.size < 8; i--) {
@@ -369,7 +377,7 @@ async function calculate(enrich = true) {
     // Strict settings can leave an entire library of pending profiles ineligible.
     // Prepare a bounded in-scope candidate as well as the seed to make forward progress.
     const toPrepare = next?.track ?? candidates.find(c => c.track.analysis.state !== 'complete')?.track;
-    if (enrich && toPrepare) {
+    if (!isTelevision && enrich && toPrepare) {
       // Re-evaluate once as missing data arrives. Playback has already received its next track.
       void provider.enrich([seed, toPrepare], settings.downloadedOnly || useNetworkStore.getState().isOffline, guard)
         .then(changed => { if (changed && sequence === revision) void calculate(false); }).catch(() => {});
@@ -406,13 +414,13 @@ export const useRadio = create<RadioState>(() => ({
   loadPlaylists: async () => {
     const expected = catalogScope();
     try {
-      const catalog = new MashupCatalog(() => { if (catalogScope() !== expected) throw new Error('Cambió la biblioteca.'); });
+      const catalog = new MashupCatalog(() => { if (catalogScope() !== expected) throw new Error('Cambió la biblioteca.'); }, isTelevision);
       const playlists = await catalog.playlists();
       if (catalogScope() === expected) publish({ playlists });
     } catch (error) { if (catalogScope() === expected) report(error); }
   },
   configure: async patch => {
-    const settings = normalizeRadioSettings({ ...state().settings, ...patch });
+    const settings = streamingSettings(normalizeRadioSettings({ ...state().settings, ...patch }));
     publish({ settings });
     try { await Promise.all([remember(scope, 'settings', settings), recalculate()]); } catch (error) { report(error); }
   },
@@ -424,6 +432,9 @@ export const useRadio = create<RadioState>(() => ({
     subscribe();
     await initializeScope();
     if (session) return;
+    if (isTelevision && (!useNetworkStore.getState().isConnected || useConfigStore.getState().appMode !== 'cloud')) {
+      throw new Error('Radio necesita conexión al servidor.');
+    }
     const seed = usePlayerStore.getState().player.currentSong;
     if (!seed) throw new Error('Reproduce una canción para iniciar Radio.');
     if (state().settings.scope === 'playlists' && !state().settings.playlistIds.length) throw new Error('Elige al menos una playlist.');

@@ -29,6 +29,9 @@ for abi in "$@"; do
     esac
     cargo_features=()
     rust_flags='-C link-arg=-Wl,-z,defs'
+    if [[ ${SUBSONIC_AUTOMIX_STREAMING_ONLY:-0} == 1 ]]; then
+        cargo_features+=(--no-default-features)
+    fi
     if [[ ${SUBSONIC_AUTOMIX_MASHUP:-0} == 1 ]]; then
         cargo_features+=(--features mashup)
         if [[ "$abi" == arm64-v8a || "$abi" == x86_64 ]]; then

@@ -11,9 +11,11 @@ import { useDeviceStore } from './src/store/deviceStore';
 import { syncRemotePlaybackAvailability } from './src/services/RemotePlaybackAvailability';
 import { startListeningSync } from './src/services/ListeningRecorder';
 import { TVAccountGate } from './src/screens/tv/TVAccountsScreen';
+import { isTelevision } from './src/services/television';
 
 
 function canRunAutoDownloadSync(): boolean {
+  if (isTelevision) return false;
   const config = useConfigStore.getState();
   if (config.appMode === 'local') return false;
   if (config.appMode === 'cloud') return config.isConfigured;
@@ -31,7 +33,7 @@ function shouldRunAutoSyncNow(): boolean {
 }
 
 export default function App() {
-  if (Platform.isTV) return <TVAccountGate><PlayerApp /></TVAccountGate>;
+  if (isTelevision) return <TVAccountGate><PlayerApp /></TVAccountGate>;
   return <PlayerApp />;
 }
 

@@ -1,0 +1,28 @@
+[package]
+name = "automix-ios"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+default = ["whisper"]
+whisper = []
+
+[dependencies]
+automix-analyze.workspace = true
+automix-core.workspace = true
+automix-decode.workspace = true
+automix-dsp.workspace = true
+automix-playback.workspace = true
+automix-store.workspace = true
+automix-codec = { path = "../automix-codec" }
+automix-stems = { path = "../automix-stems" }
+mashup-render = { path = "../mashup-render" }
+hound = "=3.5.1"
+ort = { version = "=2.0.0-rc.11", default-features = false, features = ["std", "load-dynamic"] }
+serde.workspace = true
+serde_json = "1"

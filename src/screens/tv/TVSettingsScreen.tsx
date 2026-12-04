@@ -16,8 +16,6 @@ const remoteModes = [
 export function TVSettingsScreen({ navigation }: TVScreenProps<'TVSettings'>) {
     const user = useAuthStore(state => state.user);
     const config = useConfigStore(state => state.serverConfig);
-    const lyrics = useConfigStore(state => state.downloadLyricsForOffline);
-    const wifiOnly = useConfigStore(state => state.downloadWifiOnly);
     const theme = useThemeStore();
     const activeAccount = useTVAccountsStore(state => state.record.accounts.find(account => account.id === state.record.activeId));
     const remote = useDeviceStore(state => state.availabilityMode);
@@ -36,8 +34,6 @@ export function TVSettingsScreen({ navigation }: TVScreenProps<'TVSettings'>) {
                 <TVAction label="Mi resumen" icon="stats-chart-outline" focusKey="settings/recap" onPress={() => navigation.push('TVRecap')} />
                 {user && <TVAction label="Escuchar juntos" icon="people-outline" focusKey="settings/jam"
                     onPress={() => navigation.push('TVJam')} />}
-                {user && <TVAction label="Deemix" icon="cloud-download-outline" focusKey="settings/deemix"
-                    onPress={() => navigation.push('TVDeemix')} />}
             </View>
         </View>
         <View style={styles.group}>
@@ -45,15 +41,6 @@ export function TVSettingsScreen({ navigation }: TVScreenProps<'TVSettings'>) {
             <View style={tvStyles.row}>
                 {theme.installedThemes.map(item => <TVAction key={item.id} focusKey={`theme/${item.id}`}
                     label={item.name} selected={item.id === theme.currentTheme.id} onPress={() => theme.setTheme(item.id)} />)}
-            </View>
-        </View>
-        <View style={styles.group}>
-            <Text style={tvStyles.sectionTitle}>Descargas</Text>
-            <View style={tvStyles.row}>
-                <TVAction label="Guardar también las letras" icon="chatbox-ellipses-outline" selected={lyrics} focusKey="settings/lyrics"
-                    onPress={() => void useConfigStore.getState().setDownloadLyricsForOffline(!lyrics)} />
-                <TVAction label="Solo descargar con Wi-Fi" icon="wifi-outline" selected={wifiOnly} focusKey="settings/wifi"
-                    onPress={() => void useConfigStore.getState().setDownloadWifiOnly(!wifiOnly)} />
             </View>
         </View>
         {user && <View style={styles.group}>

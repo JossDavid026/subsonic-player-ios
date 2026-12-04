@@ -1,7 +1,7 @@
 import TrackPlayer, { Event, State, type Track } from 'react-native-track-player';
-import { AppState, Platform } from 'react-native';
+import { AppState } from 'react-native';
+import { isTelevision } from './television';
 import { ListeningTracker } from '../features/listening/ListeningTracker';
-import { isPrivateRadioPlayback, persistedRadioPlaybackPrivacy, subscribeRadioPlaybackPrivacy } from '../features/radio/playback';
 import { useListeningStatsStore } from '../store/listeningStatsStore';
 import { useAuthStore } from '../store/authStore';
 import { useConfigStore } from '../store/configStore';
@@ -12,7 +12,7 @@ let attached = false;
 let lastSyncAttempt = 0;
 
 function listeningSession() {
-  return Platform.isTV ? useListeningStatsStore.getState().tvSession : useAuthStore.getState();
+  return isTelevision ? useListeningStatsStore.getState().tvSession : useAuthStore.getState();
 }
 
 export function syncListening(force = false, year = new Date().getFullYear(), refreshSummary = force) {
@@ -60,7 +60,7 @@ export function startListeningSync() {
       timer = setTimeout(() => { timer = null; syncListening(); schedule(); }, 60000);
     }
   };
-  const auth = Platform.isTV ? undefined : useAuthStore.subscribe((state, previous) => {
+  const auth = isTelevision ? undefined : useAuthStore.subscribe((state, previous) => {
     if (state.token !== previous.token || state.user?.email !== previous.user?.email) { lastSyncAttempt = 0; syncListening(true); schedule(); }
   });
   const stats = useListeningStatsStore.subscribe((state, previous) => {
@@ -68,7 +68,7 @@ export function startListeningSync() {
     if (state.ready !== previous.ready || state.buckets !== previous.buckets) schedule();
   });
   const network = useNetworkStore.subscribe((state, previous) => {
-    if (!state.isOffline && previous.isOffline) syncListening(true, undefined, Platform.isTV);
+    if (!state.isOffline && previous.isOffline) syncListening(true, undefined, isTelevision);
     schedule();
   });
   const app = AppState.addEventListener('change', state => {
@@ -78,6 +78,10 @@ export function startListeningSync() {
   syncListening(true);
   schedule();
   return () => { stopped = true; auth?.(); stats(); network(); app.remove(); if (timer !== null) clearTimeout(timer); };
+}
+
+function sameTrack(first?: Track, second?: Track) {
+  return Boolean(first && second && first.id === second.id && first.radioEntryId === second.radioEntryId);
 }
 
 /** Se registra una vez en el servicio de audio, también con la pantalla bloqueada. */
@@ -90,17 +94,17 @@ export async function startListeningRecorder() {
   let source = 'local';
   let playing = false;
   let trackRevision = 0;
-  let privacyReady = false;
-  let privateAtStartup = false;
+  let progressRevision = 0;
   const tracker = new ListeningTracker((song, seconds, plays, at) => {
     if (scope) useListeningStatsStore.getState().recordListening(song, seconds, plays, at, source, scope);
   });
 
   const begin = (track?: Track, position = 0) => {
+    progressRevision++;
     tracker.reset();
     active = track;
     const stats = useListeningStatsStore.getState();
-    scope = stats.ready && privacyReady && !privateAtStartup && !isPrivateRadioPlayback(track) ? stats.scope : null;
+    scope = stats.ready ? stats.scope : null;
     source = track?.listeningSource || useConfigStore.getState().getCloudFingerprint() || 'local';
     const song: Song | null = !track ? null : track.listeningSong || {
       id: String(track.id), title: String(track.title || ''), artist: String(track.artist || ''),
@@ -110,47 +114,43 @@ export async function startListeningRecorder() {
     tracker.setPlaying(playing, Date.now());
   };
 
-  const checkInitialPrivacy = async (track: Track | undefined, revision: number, position = 0) => {
-    const privateTrack = await persistedRadioPlaybackPrivacy(track);
-    if (trackRevision !== revision) return;
-    privateAtStartup = privateTrack;
-    privacyReady = true;
-    begin(track, position);
-  };
-
   TrackPlayer.addEventListener(Event.PlaybackActiveTrackChanged, event => {
     trackRevision++;
-    if (active?.id && event.lastTrack?.id === active.id) tracker.progress(event.lastPosition, Date.now());
+    progressRevision++;
+    if (sameTrack(active, event.lastTrack)) tracker.progress(event.lastPosition, Date.now());
     index = event.index;
     // Reordenar una cola puede cambiar su índice sin iniciar otra escucha.
-    if (privacyReady && active?.id === event.track?.id && isPrivateRadioPlayback(active) === isPrivateRadioPlayback(event.track)
+    if (sameTrack(active, event.track)
         && event.lastPosition > 2 && event.lastPosition < Number(active?.duration || 0) - 2) return;
-    if (!privacyReady) {
-      begin(event.track);
-      void checkInitialPrivacy(event.track, trackRevision);
-      return;
-    }
-    privateAtStartup = false;
     begin(event.track);
   });
   TrackPlayer.addEventListener(Event.PlaybackState, event => {
+    progressRevision++;
     playing = event.state === State.Playing;
     tracker.setPlaying(playing, Date.now());
   });
   TrackPlayer.addEventListener(Event.PlaybackProgressUpdated, event => {
-    if (event.track === index) tracker.progress(event.position, Date.now());
-    if (!privateAtStartup && !isPrivateRadioPlayback(active)) syncListening();
+    const revision = ++progressRevision;
+    const now = Date.now();
+    if (event.track === index) {
+      tracker.progress(event.position, now);
+    } else if (active) {
+      // Radio quita pistas anteriores de la cola sin cambiar la pista activa.
+      void Promise.all([TrackPlayer.getActiveTrack(), TrackPlayer.getActiveTrackIndex()]).then(([track, nativeIndex]) => {
+        if (revision !== progressRevision || event.track !== nativeIndex || !sameTrack(active, track)) return;
+        index = nativeIndex;
+        tracker.progress(event.position, now);
+      }).catch(() => {});
+    }
+    syncListening();
   });
   TrackPlayer.addEventListener(Event.PlaybackQueueEnded, () => {
+    progressRevision++;
     tracker.flush();
-    if (!privateAtStartup && !isPrivateRadioPlayback(active)) syncListening(true, undefined, false);
+    syncListening(true, undefined, false);
   });
   useListeningStatsStore.subscribe((state, previous) => {
     if (state.scope !== previous.scope || state.ready !== previous.ready) begin(active);
-  });
-  subscribeRadioPlaybackPrivacy(() => {
-    privateAtStartup = false;
-    begin(active);
   });
   AppState.addEventListener('change', state => { if (state !== 'active') tracker.flush(); });
 
@@ -163,8 +163,8 @@ export async function startListeningRecorder() {
     if (revision !== trackRevision) return;
     index = nativeIndex;
     playing = playback.state === State.Playing;
-    await checkInitialPrivacy(track, revision, progress.position);
+    begin(track, progress.position);
   } catch {
-    // Aún no hay cola. El primer cambio de pista comprueba la privacidad.
+    // Aún no hay cola. El primer cambio de pista inicia el registro.
   }
 }

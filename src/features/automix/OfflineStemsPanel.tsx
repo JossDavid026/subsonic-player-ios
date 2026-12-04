@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import TrackPlayer from 'react-native-track-player';
 import { CacheManager } from '../../services/CacheManager';
 import { downloadWithStems, useDownloadStore } from '../../store/downloadStore';
@@ -9,8 +9,8 @@ import { getThemeChrome } from '../../theme/chrome';
 import type { Song } from '../../types';
 import { chooseDownloadQuality, requestSongDownload } from '../../components/downloadQualityDialog';
 import { qualityLabel } from '../../services/downloadQuality';
-import { offlineStems, type StemStatus } from './stemsNative';
-import { FastPreparationSwitch, PreparationProgress } from './PreparationControls';
+import { offlineStems, playlistStemSong, type StemStatus } from './stemsNative';
+import { FastPreparationSwitch, PreparationProgress, StemAccelerationSwitch, StemPlaybackSwitch, StemPreparationDetails } from './PreparationControls';
 import { PlaylistStemsPanel } from './PlaylistStemsPanel';
 
 import { adjustStemMix, stemChannels, stemMix, stemMixChanged, stemMuted } from './stemMix';
@@ -21,6 +21,7 @@ export function OfflineStemsPanel({ song }: { song: Song }) {
     const chrome = getThemeChrome(theme);
     const downloading = useDownloadStore(state => state.currentDownload?.songId === song.id);
     const playingSong = usePlayerStore(state => state.player.isPlaying);
+    const localIOS = Platform.OS === 'ios' && song.id.startsWith('local-');
     const [uri, setUri] = useState<string | null>(null);
     const [status, setStatus] = useState<StemStatus>();
     const [working, setWorking] = useState(false);
@@ -36,9 +37,9 @@ export function OfflineStemsPanel({ song }: { song: Song }) {
         if (!bridge) return;
         const poll = async () => {
             try {
-                const local = useDownloadStore.getState().downloadedSongs[song.id]
+                const local = localIOS ? song.path ?? null : useDownloadStore.getState().downloadedSongs[song.id]
                     ? CacheManager.getLocalUri(song.id, song.suffix) : null;
-                const state = await bridge.status(local);
+                const state = await (bridge.stemSongStatus?.(local, song.id) ?? bridge.status(local));
                 if (mounted.current) {
                     setUri(local);
                     setStatus(state);
@@ -56,7 +57,7 @@ export function OfflineStemsPanel({ song }: { song: Song }) {
             clearInterval(timer);
             void bridge.stopComparison().catch(() => {});
         };
-    }, [song.id, song.suffix]);
+    }, [localIOS, song.id, song.path, song.suffix]);
 
     const action = async (operation: () => Promise<string | void>) => {
         if (processing.current || !offlineStems) return;
@@ -66,10 +67,10 @@ export function OfflineStemsPanel({ song }: { song: Song }) {
         try {
             const result = await operation();
             if (!mounted.current) return;
-            const local = useDownloadStore.getState().downloadedSongs[song.id]
+            const local = localIOS ? song.path ?? null : useDownloadStore.getState().downloadedSongs[song.id]
                 ? CacheManager.getLocalUri(song.id, song.suffix) : null;
             setUri(local);
-            setStatus(await offlineStems.status(local));
+            setStatus(await (offlineStems.stemSongStatus?.(local, song.id) ?? offlineStems.status(local)));
             if (result) setNotice(result);
         } catch (error) {
             if (mounted.current) setNotice(message(error));
@@ -94,6 +95,10 @@ export function OfflineStemsPanel({ song }: { song: Song }) {
     }));
 
     const prepareStems = (converting = false) => chooseDownloadQuality([song], 'stems', quality => action(async () => {
+        if (offlineStems?.enqueueStemSong) {
+            await offlineStems.enqueueStemSong(JSON.stringify(playlistStemSong(song)), uri, quality);
+            return;
+        }
         if (!uri) return downloadWithStems(song, quality);
         if (offlineStems?.enqueueQuality) await offlineStems.enqueueQuality(uri, song.title, quality, null);
         else await offlineStems?.enqueue(uri, song.title);
@@ -101,7 +106,7 @@ export function OfflineStemsPanel({ song }: { song: Song }) {
 
     const bridge = offlineStems;
     if (!bridge || status?.available === false) return null;
-    if (song.id.startsWith('local-')) return (
+    if (song.id.startsWith('local-') && !localIOS) return (
         <View style={[styles.section, { borderColor: chrome.border }]}>
             <Pressable accessibilityRole="button" onPress={() => setPlaylistStemsOpen(true)}
                 style={[styles.button, { backgroundColor: chrome.mutedSurface }]}>
@@ -112,6 +117,7 @@ export function OfflineStemsPanel({ song }: { song: Song }) {
     );
 
     const disabled = working || downloading || !status;
+    const setStemAcceleration = bridge.setStemAcceleration;
     const preparing = status?.phase === 'separate' || status?.phase === 'render';
     const comparing = status?.phase === 'compare';
     const live = Boolean(bridge.setLiveMix);
@@ -139,8 +145,14 @@ export function OfflineStemsPanel({ song }: { song: Song }) {
                     {status.quality ? qualityLabel(status.quality) : 'PCM float32'}
                 </Text>
             )}
+            {status?.hasStems && status.phase !== 'separate' && <StemPreparationDetails result={status} />}
             <FastPreparationSwitch value={Boolean(status?.fast)} disabled={disabled}
                 onChange={fast => void action(() => bridge.setFast('STEMS', fast))} />
+            {bridge.setStemsWhilePlaying && <StemPlaybackSwitch value={Boolean(status?.whilePlaying)} disabled={disabled}
+                onChange={enabled => void action(() => bridge.setStemsWhilePlaying!(enabled))} />}
+            {setStemAcceleration && typeof status?.accelerated === 'boolean' &&
+                <StemAccelerationSwitch value={status.accelerated} disabled={disabled}
+                    onChange={enabled => void action(() => setStemAcceleration(enabled))} />}
             {status && status.remaining > 0
                 ? <PreparationProgress progress={status.progress} remaining={status.remaining} waiting={waiting} />
                 : <Text style={{ color: theme.colors.textSecondary }} accessibilityLiveRegion="polite">{detail}</Text>}
@@ -153,7 +165,7 @@ export function OfflineStemsPanel({ song }: { song: Song }) {
                 {!preparing && button(uri
                     ? status?.hasStems ? 'Convertir calidad de stems' : 'Preparar stems del archivo local'
                     : 'Descargar con stems', () => void prepareStems(Boolean(status?.hasStems)))}
-                {button(uri ? 'Volver a descargar canción' : 'Descargar canción', () => void downloadOriginal(), preparing)}
+                {!localIOS && button(uri ? 'Volver a descargar canción' : 'Descargar canción', () => void downloadOriginal(), preparing)}
                 {uri && (preparing || comparing) &&
                     button(preparing ? 'Cancelar preparación' : 'Editar ganancias', () => void action(() => bridge.cancel(uri)))}
                 {uri && (status?.saved || (!comparing && adjusted)) &&
@@ -183,7 +195,7 @@ export function OfflineStemsPanel({ song }: { song: Song }) {
                                         <Text style={{ color: theme.colors.text, fontSize: 18 }}>{delta < 0 ? '−' : '+'}</Text>
                                     </Pressable>
                                 ))}
-                                {live && <Switch accessibilityLabel={`Silenciar ${title}`} value={muted}
+                                {(live || Platform.OS === 'ios' && bridge.requestStemComparison) && <Switch accessibilityLabel={`Silenciar ${title}`} value={muted}
                                     disabled={disabled || comparing} onValueChange={() => controls.change(index)}
                                     trackColor={{ false: chrome.border, true: theme.colors.primary }} />}
                             </View>

@@ -64,7 +64,6 @@ type Controls = {
     resume(id: string): Promise<boolean>;
     abandon(id: string): Promise<void>;
     isPrivate(track?: Track): boolean;
-    persistedPrivacy(track?: Track): Promise<boolean>;
 };
 
 let controls: Controls | undefined;
@@ -98,10 +97,6 @@ export function isRadioTrack(track?: Track) {
 
 export function isPrivateRadioPlayback(track?: Track) {
     return isRadioTrack(track) || controls?.isPrivate(track) === true;
-}
-
-export function persistedRadioPlaybackPrivacy(track?: Track) {
-    return isRadioTrack(track) ? Promise.resolve(true) : controls?.persistedPrivacy(track) ?? Promise.resolve(false);
 }
 
 function emit(kind: RadioPlaybackEvent['kind'], entry: Entry) {
@@ -219,14 +214,6 @@ export class RadioPlayback<Manual extends ManualSession> {
         if (this.beginning) return true;
         const session = this.session;
         return !!session && (!track || sameEntry(track, session.current, session.id) || sameEntry(track, session.next, session.id));
-    }
-
-    async persistedPrivacy(track?: Track) {
-        if (this.isPrivate(track)) return true;
-        // Protect the native seed before the account has hydrated. No media is
-        // resolved until the transport checks the saved scope at adoption.
-        const saved = await this.savedRecord(false);
-        return !!saved && (sameEntry(track, saved.current, saved.id) || sameEntry(track, saved.next, saved.id));
     }
 
     begin(id: string) {
@@ -551,6 +538,14 @@ export class RadioPlayback<Manual extends ManualSession> {
         if (session.current?.played && session.position >= 10_000 && position <= 1_000) emit('repeat', session.current);
         session.position = position;
         this.checkpoint();
+    }
+
+    savePosition(position: number) {
+        return this.serialize(async () => {
+            if (!this.session) return;
+            this.session.position = position;
+            await this.save();
+        });
     }
 
     previous() {

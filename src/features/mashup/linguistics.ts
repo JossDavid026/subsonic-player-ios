@@ -13,6 +13,7 @@ interface LinguisticProfile {
   observations: MashupVocalObservation[];
   coverage: Intervals;
   voiced: Intervals;
+  phraseInteriors: Intervals;
   words: TimedObservation[];
   wordStarts: number[];
   events: Partial<Record<MashupPlanningQuality, EventIndex>>;
@@ -94,7 +95,11 @@ function profile(track: MashupTrack): LinguisticProfile | null {
   const voiced = intervals(observations.filter(timed).filter(item => item.textConfidence >= 0.62 &&
     item.timeConfidence >= (item.kind === 'word' ? 0.62 : 0.7) && (item.kind === 'word' || item.endSeconds - item.startSeconds <= 4)),
   track.durationSeconds);
-  const result = { observations, coverage, voiced, words, wordStarts: words.map(word => word.startSeconds), events: {} };
+  const phraseInteriors = intervals(observations.filter(timed).filter(item => item.kind === 'segment' &&
+    item.timeConfidence >= 0.65 && item.textConfidence >= 0.65).map(item => ({
+      startSeconds: item.startSeconds + 0.08, endSeconds: item.endSeconds - 0.08,
+    })), track.durationSeconds);
+  const result = { observations, coverage, voiced, phraseInteriors, words, wordStarts: words.map(word => word.startSeconds), events: {} };
   profiles.set(track, { evidence, notes: result });
   return result;
 }
@@ -315,6 +320,41 @@ export function vocalPhraseBoundary(track: MashupTrack, kind: 'phrase-start' | '
   return boundary;
 }
 
+export function estimatedVocalBoundary(track: MashupTrack, time: number, edge: 'start' | 'end'): number {
+  const { downbeats, energy, vocalActivity, phraseStarts } = track.analysis;
+  const index = lowerBound(downbeats, time - 0.035);
+  if (Math.abs((downbeats[index] ?? Infinity) - time) > 0.04) return 0;
+  const before = vocalActivity[index - 1];
+  const after = vocalActivity[index];
+  const beforeEnergy = energy[index - 1];
+  const afterEnergy = energy[index];
+  const direction = edge === 'start' ? 1 : -1;
+  const voice = before == null || after == null ? 0 : clamp((after - before) * direction, -0.32, 0.65);
+  const dynamics = beforeEnergy == null || afterEnergy == null ? 0 : clamp((afterEnergy - beforeEnergy) * direction, 0, 0.4);
+  const outside = edge === 'start' ? before : after;
+  const breakInVoice = outside == null ? 0 : clamp(0.25 - outside, 0, 0.25) * 0.3;
+  const structural = distanceToGrid(phraseStarts, time) < 0.04 ? 0.05 : 0;
+  return voice * 0.52 + dynamics * 0.18 + breakInVoice + structural;
+}
+
+/** Move inward on the same beat projection, using a little room for consonants and tails. */
+export function vocalClipEdges(track: MashupTrack, start: number, end: number, quality: MashupPlanningQuality) {
+  const notes = profile(track);
+  if (!notes) return { start, end, timed: false, blocked: false };
+  const barIndex = lowerBound(track.analysis.downbeats, start + 0.001);
+  const barLength = track.analysis.downbeats[barIndex] - (track.analysis.downbeats[barIndex - 1] ?? start);
+  const reach = finite(barLength) ? clamp(barLength, 0.5, 2) : 1.2;
+  const inPhrase = (time: number) => Boolean(insideWord(notes, time)) || includesRange(notes.phraseInteriors, time, time);
+  const opening = vocalPhraseBoundary(track, 'phrase-start', start - 0.025, Math.min(start + reach, end - 2), quality);
+  const closing = vocalPhraseBoundary(track, 'phrase-end', Math.max(end - reach, start + 2), end, quality);
+  const followingLine = track.linguistics?.source === 'lrc'
+    ? vocalPhraseBoundary(track, 'phrase-start', Math.max(end - reach, start + 2), end + 0.14, quality) : undefined;
+  const trimmedStart = opening ? Math.max(start, opening.startSeconds - 0.12) : start;
+  const trimmedEnd = closing ? Math.min(end, closing.startSeconds + 0.12) : followingLine ? Math.min(end, followingLine.startSeconds - 0.12) : end;
+  return { start: trimmedStart, end: trimmedEnd, timed: Boolean(opening || closing || followingLine),
+    blocked: inPhrase(trimmedStart) || inPhrase(trimmedEnd) };
+}
+
 function insideWord(notes: LinguisticProfile, time: number): TimedObservation | undefined {
   for (let index = lowerBound(notes.wordStarts, time) - 1; index >= 0 && notes.wordStarts[index] > time - 3; index--) {
     const word = notes.words[index];
@@ -338,7 +378,8 @@ export function wordCut(track: MashupTrack, time: number, boundary: 'start' | 'e
 
 export function vocalAnchorPreference(track: MashupTrack, start: number, quality: MashupPlanningQuality = 'rapid'): number {
   const notes = eventIndex(track, quality);
-  if (!notes) return 0;
+  const estimated = estimatedVocalBoundary(track, start, 'start');
+  if (!notes) return estimated;
   let preference = 0;
   for (let index = lowerBound(notes.starts, start - 0.04); index < notes.events.length && notes.starts[index] <= start + 8; index++) {
     const marker = notes.events[index];
@@ -346,7 +387,7 @@ export function vocalAnchorPreference(track: MashupTrack, start: number, quality
     const weight = marker.kind === 'count-in' ? 0.36 : marker.kind === 'hook' ? 0.26 : 0.11;
     preference = Math.max(preference, weight * marker.confidence);
   }
-  return preference;
+  return preference + estimated;
 }
 
 export function vocalWindowFit(track: MashupTrack, start: number, end: number, quality: MashupPlanningQuality = 'rapid'): number {

@@ -1,10 +1,8 @@
 import React, { useState } from 'react';
-import { Alert, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useLibrarySelection } from '../../hooks/usePersonalLibrary';
-import { useDownloadStore } from '../../store/downloadStore';
 import { usePlayerStore } from '../../store/playerStore';
 import { useNetworkStore } from '../../store/networkStore';
-import { offlineStems } from '../../features/automix/stemsNative';
 import { useLibraryStore } from '../../store/libraryStore';
 import type { TVScreenProps } from '../../navigation/tvRoutes';
 import { TVAction, TVBack, TVHeading, TVPage, tvStyles } from './TVUI';
@@ -18,8 +16,6 @@ export function TVTrackOptionsScreen({ navigation, route }: TVScreenProps<'TVTra
     const [adding, setAdding] = useState(false);
     const saved = useLibrarySelection('songs', song.id);
     const offline = useNetworkStore(state => state.isOffline);
-    const downloaded = useDownloadStore(state => Boolean(state.downloadedSongs[song.id]));
-    const downloading = useDownloadStore(state => state.currentDownload?.songId === song.id);
     const playlists = useLibraryStore(state => state.playlists);
     const [selectPlaylist, setSelectPlaylist] = useState(false);
 
@@ -61,18 +57,6 @@ export function TVTrackOptionsScreen({ navigation, route }: TVScreenProps<'TVTra
                 }} />}
             {saved.available && <TVAction label={saved.label} icon="bookmark-outline" focusKey="options/save"
                 onPress={() => { if (!saved.pending) void saved.run(); }} />}
-            {!song.id.startsWith('local-') && <TVAction label={downloaded ? 'Quitar descarga' : downloading ? 'Descargando…' : 'Descargar'}
-                icon={downloaded ? 'trash-outline' : 'download-outline'} focusKey="options/download"
-                disabled={offline && !downloaded} onPress={() => {
-                    if (downloading) return;
-                    if (downloaded) Alert.alert('Quitar descarga', `Se quitará «${song.title}» de esta televisión.`, [
-                        { text: 'Cancelar', style: 'cancel' },
-                        { text: 'Quitar', style: 'destructive', onPress: () => void useDownloadStore.getState().removeDownload(song.id) },
-                    ], { cancelable: true });
-                    else void useDownloadStore.getState().downloadSong(song);
-                }} />}
-            {offlineStems && <TVAction label="Separar pistas" icon="layers-outline" focusKey="options/stems"
-                onPress={() => navigation.push('TVStems', { song })} />}
             {song.albumId && <TVAction label="Ir al álbum" icon="disc-outline" focusKey="options/album"
                 onPress={() => navigation.push('TVAlbumDetail', { albumId: song.albumId!, albumName: song.album })} />}
         </View>

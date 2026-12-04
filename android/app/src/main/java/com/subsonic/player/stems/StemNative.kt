@@ -16,7 +16,8 @@ internal object StemNative {
     @JvmStatic external fun begin(ticket: Long)
     @JvmStatic external fun stop(ticket: Long)
     @JvmStatic external fun end(ticket: Long)
-    @JvmStatic external fun prepare(ticket: Long, source: String, cache: String, model: String, threads: Int, quality: String?, progress: Progress): String
+    @JvmStatic external fun prepare(ticket: Long, source: String, cache: String, model: String, threads: Int,
+        quality: String?, preferNnapi: Boolean, progress: Progress): String
     @JvmStatic external fun convertStorage(ticket: Long, directory: String, quality: String, progress: Progress)
     @JvmStatic external fun render(ticket: Long, cache: String, source: String, output: String, drums: Int, bass: Int, other: Int, voice: Int, muted: Int, progress: Progress)
     @JvmStatic external fun saveMix(cache: String, source: String, output: String, drums: Int, bass: Int, other: Int, voice: Int, muted: Int)

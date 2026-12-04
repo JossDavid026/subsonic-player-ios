@@ -5,6 +5,8 @@ import { useThemeStore } from '../store/themeStore';
 import { getThemeChrome } from '../theme/chrome';
 import { featuredRecapYear, recapAvailable } from '../features/listening/model';
 import { useRecapDate } from '../features/listening/useRecapDate';
+import { useRecapAvailability } from '../features/recap/RecapAvailability';
+import { RECAP_YEAR } from '../features/recap/availability';
 
 export function AnnualRecapCard({ onPress }: { onPress: (year: number) => void }) {
   const theme = useThemeStore(state => state.currentTheme);
@@ -12,6 +14,8 @@ export function AnnualRecapCard({ onPress }: { onPress: (year: number) => void }
   const now = useRecapDate();
   const year = featuredRecapYear(now);
   const available = recapAvailable(year, now);
+  const launch = useRecapAvailability();
+  if (year === RECAP_YEAR && !launch.available) return null;
   return <Pressable accessibilityRole="button" accessibilityLabel={`${available ? 'Ver resumen' : 'Ver avance'} musical de ${year}`} onPress={() => onPress(year)}
     style={({ pressed }) => [styles.card, { backgroundColor: pressed ? chrome.pressedSurface : theme.colors.surface, borderColor: chrome.border }]}>
     <View style={[styles.year, { backgroundColor: chrome.primarySoft }]}><Text style={[styles.yearText, { color: theme.colors.text }]}>{String(year).slice(0, 2)}{'\n'}{String(year).slice(2)}</Text></View>

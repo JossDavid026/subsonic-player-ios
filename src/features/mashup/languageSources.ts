@@ -60,6 +60,5 @@ export function hasTranscriptEvidence(record?: MashupLinguisticEvidence) {
 }
 
 export function chooseLanguageEvidence(whisper?: MashupLinguisticEvidence, lrc?: MashupLinguisticEvidence) {
-  if (whisper?.state === 'ready' && hasTranscriptEvidence(whisper)) return whisper;
-  return lrc ?? (whisper?.observations.length ? whisper : undefined);
+  return lrc ?? (hasTranscriptEvidence(whisper) ? whisper : undefined);
 }

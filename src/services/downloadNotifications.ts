@@ -63,3 +63,8 @@ export function onDownloadNotificationCancel(handler: () => void): () => void {
     const subscription = emitter.addListener(CANCEL_EVENT, handler);
     return () => subscription.remove();
 }
+
+export function onDownloadNotificationInterrupted(handler: () => void): () => void {
+    const subscription = emitter?.addListener('DownloadNotificationInterrupted', handler);
+    return () => subscription?.remove();
+}

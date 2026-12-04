@@ -6,6 +6,8 @@ import java.io.File
 
 object RustAutoMix {
     val available = runCatching { System.loadLibrary("automix_android") }.isSuccess
+    val offlineAvailable = available && runCatching { supportsOffline() }.getOrDefault(false)
+    @JvmStatic private external fun supportsOffline(): Boolean
 
     @JvmStatic external fun create(current: String, next: String, database: String, positionMs: Long,
         fadeSeconds: Int, personality: Int, currentOriginal: String? = null, nextOriginal: String? = null,

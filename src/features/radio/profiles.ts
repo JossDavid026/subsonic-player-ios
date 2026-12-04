@@ -22,9 +22,10 @@ export class RadioProfiles {
   get pending() { return this.preparing.size; }
 
   constructor(private catalog: MashupCatalog, private scope: string, private id: string,
-    private onPending?: (count: number) => void) {}
+    private onPending?: (count: number) => void, private readonly metadataOnly = false) {}
 
   async get(song: Song): Promise<MashupTrack> {
+    if (this.metadataOnly) return project(song);
     const uri = this.catalog.localAudio(song);
     if (!bridge || !uri || this.closed) return project(song);
     try {
@@ -46,6 +47,7 @@ export class RadioProfiles {
 
   /** Only the active seed and its proposed successor get background preparation. */
   async enrich(tracks: MashupTrack[], localOnly: boolean, guard: () => void): Promise<boolean> {
+    if (this.metadataOnly) return false;
     if (this.running) await this.running.catch(() => false);
     guard();
     if (this.closed || this.running) return false;

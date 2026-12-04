@@ -1,9 +1,9 @@
-import { DOWNLOAD_QUALITIES, estimateDownloadBytes, qualityLabel, songFormat, type DownloadQuality } from '../services/downloadQuality';
+import { DOWNLOAD_QUALITIES, estimateDownloadBytes, qualityLabel, songFormat, type DownloadQuality, type OpusDownloadQuality } from '../services/downloadQuality';
 import { downloadAudioNative } from '../services/downloadAudioNative';
 import { useConfigStore } from '../store/configStore';
 import { useDialogStore } from '../store/dialogStore';
 import { useDownloadStore } from '../store/downloadStore';
-import type { Song } from '../types';
+import type { Playlist, Song } from '../types';
 
 type QualityKind = 'song' | 'stems';
 const downloadTitle = '¿En qué calidad quieres descargarla?';
@@ -13,6 +13,7 @@ export function chooseDownloadQuality(
     kind: QualityKind,
     onSelect: (quality: DownloadQuality) => void | Promise<void>,
     converting = false,
+    context?: 'playlist',
 ) {
     const config = useConfigStore.getState();
     const preference = kind === 'stems' ? config.defaultStemQuality : config.defaultSongQuality;
@@ -20,7 +21,8 @@ export function chooseDownloadQuality(
     const originalFormat = songs.length === 1 ? songFormat(songs[0]) : '';
     const message = converting
         ? kind === 'song' ? 'Se usará el archivo del teléfono. Si ya fue comprimido, FLAC conserva su audio actual.' : 'Se usarán los stems guardados.'
-        : kind === 'stems' ? 'Peso total estimado de los cuatro stems por canción.'
+        : kind === 'stems' ? context === 'playlist'
+            ? 'Peso total estimado de los stems de la playlist.' : 'Peso total estimado de los cuatro stems de la canción.'
         : originalFormat && originalFormat !== 'FLAC' ? `La primera opción conserva el original del servidor (${originalFormat}).` : undefined;
     const existing = converting && kind === 'song'
         ? useDownloadStore.getState().downloadedSongs[songs[0]?.id]
@@ -60,6 +62,36 @@ export function showSongConversion(song: Song) {
                 error instanceof Error ? error.message : 'Vuelve a intentarlo.');
         }
     }, true);
+}
+
+export function showPlaylistConversion(playlist: Pick<Playlist, 'id' | 'name'>, songs: Song[]) {
+    const { showConfirm, showMessage } = useDialogStore.getState();
+    const convert = async (quality: OpusDownloadQuality) => {
+        try {
+            const result = await useDownloadStore.getState().convertPlaylist(playlist, songs, quality);
+            if (!result) return;
+            const { converted, skipped, failed } = result;
+            const counts = [`${converted} ${converted === 1 ? 'canción convertida' : 'canciones convertidas'} a ${qualityLabel(quality)}`];
+            if (skipped) counts.push(`${skipped} ${skipped === 1 ? 'omitida' : 'omitidas'}`);
+            if (failed.length) counts.push(`${failed.length} con error`);
+            const failures = failed.length ? `\n\n${failed.slice(0, 5).join('\n')}${failed.length > 5 ? '\n…' : ''}` : '';
+            showMessage('Conversión de playlist', `${counts.join(' · ')}${failures}`);
+        } catch (error) {
+            showMessage('No se pudo convertir la playlist', error instanceof Error ? error.message : 'Vuelve a intentarlo.');
+        }
+    };
+    showConfirm({
+        title: 'Convertir calidad de la playlist',
+        message: 'Se usarán las canciones descargadas en este teléfono. El cambio se aplica también en otras playlists que comparten esas descargas.',
+        actions: [
+            ...DOWNLOAD_QUALITIES.filter(option => option.value !== 'flac').map(option => ({
+                label: option.label,
+                detail: option.detail,
+                onPress: () => { void convert(option.value); },
+            })),
+            { label: 'Cancelar', variant: 'cancel' },
+        ],
+    });
 }
 
 export function showQualityPreference(kind: QualityKind, quality: DownloadQuality | null) {

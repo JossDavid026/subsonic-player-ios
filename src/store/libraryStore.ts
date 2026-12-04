@@ -1,5 +1,6 @@
 import { create } from 'zustand/react';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { NativeModules, Platform } from 'react-native';
 import { accountStorage as AsyncStorage } from '../services/tvAccountStorage';
 import { accountSecureStorage as SecureStore } from '../services/tvAccountSecureStorage';
 import { readAsStringAsync, StorageAccessFramework } from 'expo-file-system/legacy';
@@ -469,11 +470,14 @@ export const useLibraryStore = create<LibraryStore>()(
         };
 
         // Phase 1: Discover all audio file URIs via SAF
-        const audioFileUris: string[] = [];
+        let audioFileUris: string[] = [];
         const dirsToScan = [path];
 
         try {
-            while (dirsToScan.length > 0) {
+            if (Platform.OS === 'ios') {
+                audioFileUris = await NativeModules.LocalLibraryIOS.listFiles(path);
+            }
+            while (Platform.OS !== 'ios' && dirsToScan.length > 0) {
                 const currentDir = dirsToScan.pop()!;
                 const files = await StorageAccessFramework.readDirectoryAsync(currentDir);
 
@@ -494,8 +498,7 @@ export const useLibraryStore = create<LibraryStore>()(
         console.log(`[LocalScan] Found ${audioFileUris.length} audio files. Extracting metadata...`);
 
         // Phase 2: Extract metadata in batches using native module
-        const { NativeModules } = require('react-native');
-        const MusicMetadata = NativeModules.MusicMetadataModule;
+        const MusicMetadata = Platform.OS === 'ios' ? NativeModules.LocalLibraryIOS : NativeModules.MusicMetadataModule;
 
         const BATCH_SIZE = 50;
         const localSongs: Song[] = [];
@@ -523,7 +526,7 @@ export const useLibraryStore = create<LibraryStore>()(
 
                     const artistId = `local-artist-${artist}`;
                     const albumId = `local-album-${artist}-${album}`;
-                    const songId = `local-${idCounter++}`;
+                    const songId = `local-${Platform.OS === 'ios' && meta.id ? meta.id : idCounter++}`;
 
                     // Track unique artists
                     if (!artistMap[artistId]) {
@@ -562,6 +565,7 @@ export const useLibraryStore = create<LibraryStore>()(
                         year: year,
                         genre: genre,
                         path: fileUri,
+                        ...(Platform.OS === 'ios' ? { coverArt: meta.coverArt, suffix: meta.suffix } : {}),
                     });
                 }
             } catch (batchError) {

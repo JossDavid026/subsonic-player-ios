@@ -194,3 +194,59 @@ test('un evento de cola vacía al arrancar y un evento tardío al cambiar de cue
   assert.equal(JSON.parse(disk.get('playback_session_v1')).currentSong.id, 'current');
   assert.equal(JSON.parse(disk.get('playback_session_v1')).position, 21000);
 });
+
+test('una cola de TV heredada cambia a streaming y conserva la pista activa y su posición', async () => {
+  const calls = [];
+  const legacy = { id: 'downloaded', title: 'En escucha', duration: 100, url: 'file:///music_cache/downloaded.mp3' };
+  const online = { id: 'online', title: 'En línea', duration: 100, url: 'https://music.test/rest/stream?id=online' };
+  const local = { id: 'local-only', url: 'file:///local.mp3', listeningSong: { id: 'local-only', title: 'Local', path: 'file:///local.mp3' } };
+  let queue = [local, online, legacy];
+  const subscription = { subscribe() {} };
+  const load = createLoader({
+    'react-native': { Platform: { OS: 'android', isTV: true }, DeviceEventEmitter: { addListener() {} } },
+    'react-native-track-player': {
+      State: { Playing: 'playing' }, Capability: {}, AppKilledPlaybackBehavior: {},
+      Event: { PlaybackState: 0, PlaybackActiveTrackChanged: 1, PlaybackQueueEnded: 2, PlaybackProgressUpdated: 3, PlaybackError: 4 },
+      async setupPlayer() {}, async updateOptions() {}, addEventListener() {},
+      async getQueue() { return queue; },
+      async getPlaybackState() { return { state: 'playing' }; },
+      async getActiveTrackIndex() { return 2; },
+      async getProgress() { return { position: 19 }; },
+      async pause() { calls.push('pause'); },
+      async setQueue(tracks) { queue = tracks; },
+      async skip(index, position) { calls.push(['skip', index, position]); },
+      async play() { calls.push('play'); },
+    },
+    '../api/subsonic': { subsonicApi: {
+      getStreamUrl: id => `https://music.test/rest/stream?id=${id}`,
+      getCoverArtUrl: () => null,
+    } },
+    '../services/CacheManager': { CacheManager: {
+      getLocalUri() { throw new Error('La cola de TV no busca un archivo'); }, getCoverArtUri: () => null,
+    } },
+    '../services/tvAccountStorage': { accountStorage: { async getItem() { return null; } } },
+    '../features/automix/stemsNative': {},
+    './sleepTimerStore': {},
+    './configStore': { useConfigStore: { getState: () => ({ getCloudFingerprint: () => 'source' }) } },
+    './themeStore': { useThemeStore: subscription },
+    './widgetStore': { useWidgetStore: subscription },
+    './networkStore': { useNetworkStore: subscription },
+    './audioFxStore': { registerNormalizationListener() {} },
+    '../services/WidgetPlayback': { hasLyricWidgetConsumer: () => false, hasWidgetConsumers: () => false, observeWidgetConsumers() {} },
+    '../services/WidgetLyrics': {},
+    './lyricsStore': { useLyricsStore: subscription },
+    '../services/LyricsService': {},
+    '../services/equalizerNative': { syncEqAudioSession() {} },
+  });
+  const { usePlayerStore } = load('src/store/playerStore.ts');
+  await Promise.all([usePlayerStore.getState().initTrackPlayer(), usePlayerStore.getState().initTrackPlayer()]);
+
+  assert.equal(usePlayerStore.getState().isTrackPlayerReady, true);
+  assert.deepEqual(queue.map(track => track.url), [online.url, 'https://music.test/rest/stream?id=downloaded']);
+  assert.deepEqual(calls, ['pause', ['skip', 1, 19], 'play']);
+  const { currentSong, currentIndex, position, isPlaying } = usePlayerStore.getState().player;
+  assert.equal(currentSong.id, legacy.id);
+  assert.equal(currentIndex, 1);
+  assert.equal(position, 19000);
+  assert.equal(isPlaying, true);
+});

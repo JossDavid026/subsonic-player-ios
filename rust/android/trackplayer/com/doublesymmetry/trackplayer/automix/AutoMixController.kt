@@ -60,7 +60,7 @@ class AutoMixController(
     private var underruns = 0
     private var returning: ReturnToTransport? = null
     private var volume = exo.volume
-    private var enabled = preferences.getBoolean("enabled", false)
+    private var enabled = RustAutoMix.offlineAvailable && preferences.getBoolean("enabled", false)
     private var fade = preferences.getInt("fade", 6)
     private var personality = preferences.getInt("personality", ADAPTIVE)
         .takeIf { it in 0..FORCED_DJ } ?: ADAPTIVE
@@ -103,7 +103,7 @@ class AutoMixController(
     }
 
     fun configuration() = Bundle().apply {
-        putBoolean("available", RustAutoMix.available)
+        putBoolean("available", RustAutoMix.offlineAvailable)
         putBoolean("enabled", enabled)
         putInt("fadeSeconds", fade)
         putInt("personality", personality)
@@ -124,6 +124,7 @@ class AutoMixController(
     }
 
     fun configure(enabled: Boolean, fade: Int, personality: Int) {
+        if (!RustAutoMix.offlineAvailable) return
         if (this.enabled == enabled && this.fade == fade && this.personality == personality) return
         this.enabled = enabled
         this.fade = fade.coerceIn(0, 12)
@@ -189,7 +190,7 @@ class AutoMixController(
 
     private fun schedule(delay: Long = 0) {
         main.removeCallbacks(tick)
-        if (!closed && RustAutoMix.available && (output != null || (enabled && (fade > 0 || personality == FORCED_DJ)))) {
+        if (!closed && RustAutoMix.offlineAvailable && (output != null || (enabled && (fade > 0 || personality == FORCED_DJ)))) {
             main.postDelayed(tick, delay)
         }
     }

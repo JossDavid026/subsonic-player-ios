@@ -13,19 +13,18 @@ import { useReducedMotion } from '../hooks/useReducedMotion';
 import { TVHomeScreen } from '../screens/tv/TVHomeScreen';
 import { TVPlayerScreen } from '../screens/tv/TVPlayerScreen';
 import { TVSearchScreen } from '../screens/tv/TVSearchScreen';
+import { TVRadioScreen } from '../screens/tv/TVRadioScreen';
 import { TVConnectScreen } from '../screens/tv/TVConnectScreen';
 import { TVAlbumDetailScreen } from '../screens/tv/TVAlbumDetailScreen';
 import { TVArtistDetailScreen } from '../screens/tv/TVArtistDetailScreen';
 import { TVPlaylistDetailScreen } from '../screens/tv/TVPlaylistDetailScreen';
 import { TVLibraryScreen } from '../screens/tv/TVLibraryScreen';
 import { TVSettingsScreen } from '../screens/tv/TVSettingsScreen';
-import { TVDownloadsScreen } from '../screens/tv/TVDownloadsScreen';
 import { TVQueueScreen } from '../screens/tv/TVQueueScreen';
 import { TVSoundScreen } from '../screens/tv/TVSoundScreen';
-import { TVStemsScreen, TVPlaylistStemsScreen } from '../screens/tv/TVStemsScreens';
 import { TVTrackOptionsScreen } from '../screens/tv/TVTrackOptionsScreen';
 import { TVRecapScreen } from '../screens/tv/TVRecapScreen';
-import { TVDeemixScreen } from '../screens/tv/TVDeemixScreen';
+import { useRecapAvailability } from '../features/recap/RecapAvailability';
 import { TVDialogs } from '../screens/tv/TVDialogs';
 import { JamScreen } from '../screens/JamScreen';
 import { tv } from '../theme/tv';
@@ -69,6 +68,7 @@ export function TVNavigator() {
     const ready = useStartupStore(state => state.isReady);
     const theme = useThemeStore(state => state.currentTheme);
     const reducedMotion = useReducedMotion();
+    const recap = useRecapAvailability();
     const assets = getIdentityAssets(theme.flags?.assetPack);
     const photo = assets?.wallpaperWide ?? (theme.flags?.useBackgroundImage
         ? theme.flags.backgroundImageName === 'spicetify-cat'
@@ -89,20 +89,19 @@ export function TVNavigator() {
                         : configured ? <Stack.Group navigationKey="configured">
                             <Stack.Screen name="TVHome" component={TVHomeScreen} />
                             <Stack.Screen name="TVSearch" component={TVSearchScreen} />
+                            <Stack.Screen name="TVRadio" component={TVRadioScreen} />
                             <Stack.Screen name="TVLibrary" component={TVLibraryScreen} />
-                            <Stack.Screen name="TVDownloads" component={TVDownloadsScreen} />
                             <Stack.Screen name="TVPlayer" component={TVPlayerScreen} />
                             <Stack.Screen name="TVQueue" component={TVQueueScreen} />
                             <Stack.Screen name="TVSound" component={TVSoundScreen} />
-                            <Stack.Screen name="TVStems" component={TVStemsScreen} />
-                            <Stack.Screen name="TVPlaylistStems" component={TVPlaylistStemsScreen} />
                             <Stack.Screen name="TVTrackOptions" component={TVTrackOptionsScreen} />
                             <Stack.Screen name="TVAlbumDetail" component={TVAlbumDetailScreen} />
                             <Stack.Screen name="TVArtistDetail" component={TVArtistDetailScreen} />
                             <Stack.Screen name="TVPlaylistDetail" component={TVPlaylistDetailScreen} />
                             <Stack.Screen name="TVSettings" component={TVSettingsScreen} />
                             <Stack.Screen name="TVRecap" component={TVRecapScreen} />
-                            <Stack.Screen name="TVDeemix" component={TVDeemixScreen} />
+                            {recap.available && <Stack.Screen name="ListeningRecap2026"
+                                getComponent={() => require('../features/recap/RecapScreen').RecapScreen} />}
                             <Stack.Screen name="TVJam" component={TVJamScreen} />
                             <Stack.Screen name="TVConnect" component={TVConnectScreen} />
                         </Stack.Group> : <Stack.Screen navigationKey="connect" name="TVConnect" component={TVConnectScreen} />}

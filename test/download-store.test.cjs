@@ -131,6 +131,37 @@ test('los registros de una versión anterior se migran y siguen ahí tras reinic
   assert.ok(second.store.getState().downloadedPlaylists.p1);
 });
 
+test('la variante TV ignora descargas y trabajos heredados, y reproduce por streaming', async () => {
+  const fake = createFakeStorage();
+  fake.mocks['react-native'].NativeModules.TVAccountSession = { isTVRelease: true };
+  fake.dirs.add('file:///private/music_cache');
+  const uri = fake.cacheUri('old.mp3');
+  fake.putFile(uri, 4 * MB);
+  const old = song('old');
+  fake.store.set('@downloaded_songs:guest', JSON.stringify({ old: { song: old, downloadedAt: 1, fileSize: 4 * MB } }));
+  fake.store.set('@downloaded_playlists:guest', JSON.stringify({ p1: { playlist: playlist('p1'), songs: [old], downloadedAt: 1 } }));
+  fake.store.set('@download_pending:guest', JSON.stringify(['p1']));
+
+  const { store, CacheManager } = setup({ fake });
+  await CacheManager.init();
+  await store.getState().loadDownloads();
+  await store.getState().syncAutoDownloadPlaylists();
+  await store.getState().resumePendingDownloads({ manual: true });
+  await store.getState().downloadSong(old, 'opus-192');
+  await store.getState().downloadPlaylist(playlist('p2'), [old]);
+
+  assert.equal(CacheManager.getLocalUri(old.id, old.suffix), null);
+  assert.equal(await CacheManager.getPlaybackUri(old, streamUrl(old.id)), streamUrl(old.id));
+  assert.equal(await CacheManager.downloadSong(old, streamUrl(old.id)), 0);
+  await assert.rejects(CacheManager.convertDownload(old, 'opus-192', () => true), /no está disponible/);
+  assert.deepEqual(store.getState().downloadedSongs, {});
+  assert.deepEqual(store.getState().downloadedPlaylists, {});
+  assert.deepEqual(store.getState().pendingPlaylistIds, []);
+  assert.equal(fake.transfers.length, 0);
+  assert.equal(fake.files.get(uri).size, 4 * MB);
+  assert.deepEqual(fake.storage.writes, []);
+});
+
 test('una descarga cuyo archivo ya no existe se quita y aparece en diagnóstico para repetirla', async () => {
   const fake = createFakeStorage();
   fake.store.set('@music_cache_layout', '3');
@@ -142,6 +173,40 @@ test('una descarga cuyo archivo ya no existe se quita y aparece en diagnóstico 
   const [failure] = env.store.getState().failures;
   assert.equal(failure.song.id, 'lost');
   assert.match(failure.reason, /incompleto|ya no existe/);
+});
+
+test('al reabrir solo se retoman las canciones sueltas que seguían pendientes', async () => {
+  const fake = createFakeStorage({ onTransfer: transfer => setImmediate(() => transfer.finish()) });
+  const done = song('already-saved');
+  fake.dirs.add('file:///private/music_cache');
+  fake.putFile(fake.cacheUri(`${done.id}.mp3`), MB);
+  fake.store.set('@downloaded_songs:guest', JSON.stringify({ [done.id]: { song: done, fileSize: MB, downloadedAt: 50 } }));
+  const prefix = `@download_pending_song:${encodeURIComponent('@downloaded_songs:guest')}:`;
+  fake.store.set(prefix + done.id, JSON.stringify({ song: done, replaceAt: 25, quality: 'flac' }));
+  fake.store.set(prefix + 'interrupted', JSON.stringify({ song: song('interrupted'), quality: 'flac' }));
+
+  const env = setup({ fake });
+  await env.store.getState().loadDownloads();
+  await env.store.getState().resumePendingDownloads();
+  await settle(12);
+  assert.equal([...fake.store.keys()].some(key => key.startsWith(prefix)), false);
+  assert.deepEqual(downloadedIds(env), ['already-saved', 'interrupted']);
+  assert.deepEqual(fake.transfers.map(transfer => transfer.url), [streamUrl('interrupted') + '&format=raw']);
+});
+
+test('la preparación de stems verifica en disco una descarga que desapareció del índice en memoria', async () => {
+  const env = setup();
+  const track = song('missing-stem-input');
+  await env.store.getState().loadDownloads();
+  await env.store.getState().downloadSong(track);
+  const uri = env.CacheManager.getLocalUri(track.id, track.suffix);
+  assert.ok(uri);
+  env.fake.files.delete(uri);
+  assert.equal(env.CacheManager.getLocalUri(track.id, track.suffix), uri);
+  assert.equal(env.CacheManager.getVerifiedLocalUri(track.id, track.suffix), null);
+  await env.store.getState().downloadSong(track);
+  assert.equal(env.CacheManager.getVerifiedLocalUri(track.id, track.suffix), uri);
+  assert.equal(env.fake.transfers.length, 2);
 });
 
 test('una playlist se descarga entera con un solo guardado agrupado del registro', async () => {
@@ -483,4 +548,111 @@ test('guarda el original byte a byte o el Opus elegido y convierte el mismo arch
   const document = [...env.documents.values()].map(JSON.parse).find(value => value.flac);
   assert.equal(document.flac.quality, 'opus128');
   assert.equal(document.flac.fileSize, saved.fileSize);
+});
+
+test('convierte una playlist offline una vez por canción y conserva los archivos omitidos o fallidos', async () => {
+  const encoded = [];
+  const published = [];
+  const track = id => song(id, { suffix: 'flac' });
+  const originalSize = 10 * MB;
+  const smallerSize = 1 * MB;
+  const outputSizes = { opus192: 4 * MB, opus128: 3 * MB };
+  const env = setup({
+    respond: url => ({ body: audioBody(url.includes('id=small') ? smallerSize : originalSize, Buffer.from('fLaC')) }),
+    nativeAudio: fake => ({
+      async transcode(input, output, quality) {
+        encoded.push(input);
+        if (input.endsWith('/broken.flac')) throw new Error('encode failed');
+        fake.putFile(output, outputSizes[quality], Buffer.from(`OggS OpusHead OpusTags SUBSONIC_QUALITY=${quality}`));
+      },
+      async publish(input, output, preserveStems) {
+        published.push({ output, preserveStems });
+        fake.files.set(output, fake.files.get(input));
+        fake.files.delete(input);
+      },
+    }),
+  });
+  await env.store.getState().loadDownloads();
+  await env.store.getState().downloadSong(track('already192'), 'opus192');
+  await env.store.getState().downloadSong(track('already128'), 'opus128');
+  const songs = ['original', 'broken', 'original', 'already192', 'already128', 'small', 'last'].map(track);
+  await env.store.getState().downloadPlaylist(playlist('p1'), songs, { quality: 'flac' });
+  const untouched = ['already192', 'already128', 'broken', 'small'].map(id => env.store.getState().downloadedSongs[id]);
+  const transfers = env.fake.transfers.length;
+  encoded.length = published.length = 0;
+  env.network.setState({ isOffline: true, isWifi: false });
+  const progress = [];
+  env.store.subscribe((state, previous) => {
+    if (state.playlistConversionProgress !== previous.playlistConversionProgress) progress.push(state.playlistConversionProgress);
+  });
+
+  const result = await env.store.getState().convertPlaylist(playlist('p1'), [...songs, track('never-downloaded')], 'opus192');
+  assert.equal(result.converted, 2);
+  assert.equal(result.skipped, 3);
+  assert.deepEqual([...result.failed], [track('broken').title]);
+  assert.deepEqual(encoded, ['original', 'broken', 'small', 'last'].map(id => env.fake.cacheUri(`${id}.flac`)));
+  assert.deepEqual(published, ['original', 'last'].map(id => ({ output: env.fake.cacheUri(`${id}.flac`), preserveStems: true })));
+  assert.equal(env.fake.transfers.length, transfers);
+  assert.equal(env.store.getState().downloadedPlaylists.p1.quality, 'flac');
+  assert.deepEqual(progress.map(entry => entry && [entry.completed, entry.total]), [
+    [0, 6], [1, 6], [2, 6], [3, 6], [4, 6], [5, 6], [6, 6], null,
+  ]);
+  assert.ok(env.notifications.some(entry => entry.show?.title === 'Convirtiendo Lista p1 a Opus 192' && entry.show.total === 6));
+  assert.equal(env.notifications.at(-1).hide, 'Lista p1 · 2 de 6 convertidas a Opus 192');
+
+  const { downloadedSongs } = env.store.getState();
+  for (const original of untouched) assert.equal(downloadedSongs[original.song.id], original);
+  assert.equal(env.fake.files.get(env.fake.cacheUri('broken.flac')).size, originalSize);
+  assert.equal(env.fake.files.get(env.fake.cacheUri('small.flac')).size, smallerSize);
+  assert.equal(env.fake.files.size, 6);
+  const document = [...env.documents.values()].map(JSON.parse).find(value => value.original);
+  assert.equal(document.original.quality, 'opus192');
+  assert.equal(document.last.fileSize, outputSizes.opus192);
+  assert.equal(document.last.via, 'playlist');
+});
+
+test('omitir una canción borrada durante la conversión no interrumpe el resto de la playlist', async () => {
+  let signalEncoding;
+  const encoding = new Promise(resolve => { signalEncoding = resolve; });
+  let finishEncoding;
+  const paused = new Promise(resolve => { finishEncoding = resolve; });
+  const published = [];
+  const env = setup({
+    respond: () => ({ body: audioBody(8 * MB, Buffer.from('fLaC')) }),
+    nativeAudio: fake => ({
+      async transcode(input, output) {
+        if (input.endsWith('/removed.flac')) {
+          signalEncoding();
+          await paused;
+        }
+        fake.putFile(output, 2 * MB, Buffer.from('OggS OpusHead OpusTags SUBSONIC_QUALITY=opus128'));
+      },
+      async publish(input, output) {
+        published.push(output);
+        fake.files.set(output, fake.files.get(input));
+        fake.files.delete(input);
+      },
+    }),
+  });
+  await env.store.getState().loadDownloads();
+  const songs = ['removed', 'remaining'].map(id => song(id, { suffix: 'flac' }));
+  const { convertPlaylist, convertSong, downloadPlaylist, removeDownload } = env.store.getState();
+  await downloadPlaylist(playlist('p1'), songs, { quality: 'flac' });
+  published.length = 0;
+  const conversion = convertPlaylist(playlist('p1'), songs, 'opus128');
+  await encoding;
+  await assert.rejects(convertPlaylist(playlist('p1'), songs, 'opus128'), /Ya se está convirtiendo/);
+  await assert.rejects(convertSong('removed', 'opus128'), /Ya hay trabajo en curso/);
+
+  const removal = removeDownload('removed');
+  finishEncoding();
+  await removal;
+  const result = await conversion;
+  assert.equal(result.converted, 1);
+  assert.equal(result.skipped, 1);
+  assert.equal(result.failed.length, 0);
+  assert.deepEqual(published, [env.fake.cacheUri('remaining.flac')]);
+  assert.deepEqual(downloadedIds(env), ['remaining']);
+  assert.equal(env.fake.files.has(env.fake.cacheUri('removed.flac')), false);
+  assert.equal(env.store.getState().playlistConversionProgress, null);
 });

@@ -5,7 +5,7 @@
  * one drives the standalone `android.media.audiofx` effects exposed by the
  * native `AudioEffectsModule`. Kept separate so each concern owns its own bridge
  * (Single Responsibility). Every call degrades to a no-op when the native module
- * is missing (iOS, or an Android build without the module) so callers never need
+ * is missing on the current build so callers never need
  * platform guards.
  *
  * Units: strengths are normalized 0..1; the loudness make-up gain is in decibels.
@@ -22,7 +22,7 @@ interface AudioEffectsNativeModule {
 }
 
 const native: AudioEffectsNativeModule | undefined =
-    Platform.OS === 'android'
+    (Platform.OS === 'android' || Platform.OS === 'ios')
         ? (NativeModules.AudioEffectsModule as AudioEffectsNativeModule | undefined)
         : undefined;
 

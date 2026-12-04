@@ -2,7 +2,8 @@ import React, { useRef, useState } from 'react';
 import { Modal, Platform, SectionList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
-import { comparePlaylistCsv, type CsvComparisonResult, type CsvComparisonTrack } from '../utils/playlistCsv';
+import { readCsvFile, useCsvOperation } from '../hooks/useCsvOperation';
+import { comparePlaylistCsvAsync, type CsvComparisonResult, type CsvComparisonTrack } from '../utils/playlistCsv';
 import { useDialogStore } from '../store/dialogStore';
 import { useThemeStore } from '../store/themeStore';
 import type { Song } from '../types';
@@ -19,17 +20,19 @@ const csvErrors: Record<string, string> = {
 export function usePlaylistCsvCompare(songs: Song[]) {
   const colors = useThemeStore(state => state.currentTheme.colors);
   const showMessage = useDialogStore(state => state.showMessage);
-  const [busy, setBusy] = useState(false);
+  const { busy, run, cancel } = useCsvOperation();
   const [comparison, setComparison] = useState<{ filename: string; result: CsvComparisonResult } | null>(null);
   const close = () => setComparison(null);
 
   const webInput = useRef<HTMLInputElement | null>(null);
 
-  async function compareFile(filename: string, size: number, read: () => Promise<string>) {
+  async function compareFile(filename: string, size: number, source: string | File, signal: AbortSignal) {
     if (size > maxBytes) throw Object.assign(new Error(), { code: 'csv_body_limit' });
-    const csv = await read();
+    const csv = await readCsvFile(source, signal);
+    if (signal.aborted) return;
     if (csv.length > maxBytes) throw Object.assign(new Error(), { code: 'csv_body_limit' });
-    setComparison({ filename, result: comparePlaylistCsv(csv, songs) });
+    const result = await comparePlaylistCsvAsync(csv, songs, signal);
+    if (result && !signal.aborted) setComparison({ filename, result });
   }
 
   function reportError(error: unknown) {
@@ -37,40 +40,38 @@ export function usePlaylistCsvCompare(songs: Song[]) {
     showMessage('No se pudo comparar el CSV', csvErrors[code ?? ''] ?? 'Vuelve a intentarlo o selecciona otro archivo.');
   }
 
-  async function pickCsv() {
+  function pickCsv() {
     if (busy) return;
     if (Platform.OS === 'web') {
       webInput.current?.click();
       return;
     }
-    try {
-      setBusy(true);
-      const selection = await DocumentPicker.getDocumentAsync({
-        type: ['text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel', 'text/plain'],
-        copyToCacheDirectory: true,
-      });
-      if (selection.canceled || !selection.assets.length) return;
-      const file = selection.assets[0];
-      await compareFile(file.name, file.size ?? 0, async () => (await fetch(file.uri)).text());
-    } catch (error) {
-      reportError(error);
-    } finally {
-      setBusy(false);
-    }
+    return run(async signal => {
+      try {
+        const selection = await DocumentPicker.getDocumentAsync({
+          type: ['text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel', 'text/plain'],
+          copyToCacheDirectory: true,
+        });
+        if (signal.aborted || selection.canceled || !selection.assets.length) return;
+        const file = selection.assets[0];
+        await compareFile(file.name, file.size ?? 0, file.uri, signal);
+      } catch (error) {
+        if (!signal.aborted) reportError(error);
+      }
+    });
   }
 
-  async function selectWebFile(event: React.ChangeEvent<HTMLInputElement>) {
+  function selectWebFile(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (!file) return;
-    setBusy(true);
-    try {
-      await compareFile(file.name, file.size, () => file.text());
-    } catch (error) {
-      reportError(error);
-    } finally {
-      setBusy(false);
-    }
+    return run(async signal => {
+      try {
+        await compareFile(file.name, file.size, file, signal);
+      } catch (error) {
+        if (!signal.aborted) reportError(error);
+      }
+    });
   }
 
   const result = comparison?.result;
@@ -82,6 +83,7 @@ export function usePlaylistCsvCompare(songs: Song[]) {
   return {
     busy,
     pickCsv,
+    cancel,
     report: (
       <>
         {Platform.OS === 'web' && React.createElement('input', {

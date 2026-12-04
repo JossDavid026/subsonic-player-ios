@@ -176,7 +176,7 @@ internal class MashupModule(private val context: ReactApplicationContext) :
             val staged = File(output.parentFile, "${output.name}.part")
             val plan = JSONObject(encoded)
             val duration = plan.getDouble("durationSeconds")
-            require(duration.isFinite() && duration > 0 && duration * 48000 * 4 < output.parentFile!!.usableSpace) {
+            require(duration.isFinite() && duration > 0 && duration * 48000 * 8 + 44 < output.parentFile!!.usableSpace) {
                 "Duración inválida o espacio insuficiente para la mezcla."
             }
             val descriptors = mutableListOf<ParcelFileDescriptor>()
@@ -285,7 +285,8 @@ internal class MashupModule(private val context: ReactApplicationContext) :
             require(source.scheme in listOf("file", "content"))
             RustAutoMix.withLocalPath(context, source) { path ->
                 val db = RustAutoMix.database(context)
-                val transcript = if (includeWhisper && whisper.canRead(scope)) WhisperNative.read(db, scope, path, fingerprint) else null
+                // Turning recognition off leaves this recording's saved timing evidence available.
+                val transcript = if (includeWhisper && whisper.isScope(scope)) WhisperNative.read(db, scope, path, fingerprint) else null
                 JSONObject().put("whisper", transcript?.let(::JSONObject))
                     .put("lrc", WhisperNative.readLrc(db, scope, path, fingerprint)?.let(::JSONObject)).toString()
             }

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { createLoader } = require('./helpers/load-typescript.cjs');
 
 const load = createLoader();
-const { arrangementSignature, combinationSignature, discoverMashup, discoverMashupAsync, editMashup, evaluateMashup,
+const { arrangementContentSignature, arrangementSignature, combinationSignature, discoverMashup, discoverMashupAsync, editMashup, evaluateMashup,
   planMashup, planMashupAsync, toMashupTrack, validateMashup } =
   load('src/features/mashup/planner.ts');
 
@@ -152,6 +152,37 @@ test('reintentar usa las notas en memoria y devuelve otro arreglo sin cambiar la
   assert.ok(next.arrangement.clips.some((clip, index) => clip.sourceStartSeconds !== first.arrangement.clips[index].sourceStartSeconds ||
     clip.timelineStartSeconds !== first.arrangement.clips[index].timelineStartSeconds || clip.stem !== first.arrangement.clips[index].stem ||
     clip.durationSeconds !== first.arrangement.clips[index].durationSeconds));
+});
+
+test('el reintento excluye fragmentos ya mostrados aunque cambie su mezcla y acaba cuando se agotan', () => {
+  const tracks = [fixture('base'), fixture('voz')];
+  const result = plan('automatic', tracks);
+  const shown = result.candidates.map(candidate => arrangementContentSignature(candidate.arrangement));
+  const original = result.candidates[0].arrangement;
+  const adjusted = { ...original, clips: original.clips.map(clip => ({ ...clip, gainDb: clip.gainDb - 1 })) };
+  assert.notEqual(arrangementSignature(original), arrangementSignature(adjusted));
+  assert.equal(arrangementContentSignature(original), arrangementContentSignature(adjusted));
+  assert.ok(plan('automatic', tracks, { excludeSignatures: shown }).candidates.every(candidate =>
+    !shown.includes(arrangementContentSignature(candidate.arrangement))));
+  const editable = plan('manual', tracks, { manualClips: adjusted.clips }).candidates[0];
+  const exhausted = plan('manual', tracks, { manualClips: adjusted.clips,
+    excludeSignatures: [arrangementContentSignature(editable.arrangement)] });
+  assert.deepEqual(exhausted.issues, [{ code: 'alternatives-exhausted', severity: 'warning' }]);
+});
+
+test('las propuestas dejan las voces cerca de su tempo y tono originales', () => {
+  const base = fixture('base');
+  for (const track of [fixture('tempo', { bpm: 110 }), fixture('tono', { camelot: '10B' })]) {
+    const result = plan('professional', [base, track]);
+    assert.ok(result.candidates.length);
+    assert.ok(result.candidates.every(candidate => candidate.arrangement.clips.every(clip => clip.stem !== 'vocals')));
+  }
+  const compatible = fixture('voz', { camelot: '9B' });
+  const [natural] = plan('automatic', [base, compatible]).candidates;
+  const vocal = natural.arrangement.clips.find(clip => clip.stem === 'vocals');
+  assert.ok(vocal && vocal.pitchSemitones === 0);
+  const changed = { ...natural.arrangement, clips: natural.arrangement.clips.map(clip => clip === vocal ? { ...clip, pitchSemitones: 1 } : clip) };
+  assert.ok(natural.evaluation.vocals > evaluateMashup(changed, [base, compatible]).vocals);
 });
 
 test('la capacidad limita clips simultáneos y permite más canciones en relevos', () => {

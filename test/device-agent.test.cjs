@@ -27,6 +27,7 @@ function harness(commands, { fail = false, platform = 'android', storage = new M
   const modules = {
     'react-native': { Platform: { OS: platform }, AppState: { currentState: 'active', addEventListener: (_, fn) => { onAppState = fn; return { remove() {} }; } } },
     './tvAccountStorage': { accountStorage: { async getItem(k) { return storage.get(k) || null; }, async setItem(k, v) { storage.set(k, v); } } },
+    './television': { isTelevision: false },
     '../api/auth': { AUTH_API_BASE: 'https://example.test' },
     '../api/devices': { async createDeviceWsTicket() { return 'one-time-ticket'; }, async deviceRequest(t, path, body) {
       requests.push(path);

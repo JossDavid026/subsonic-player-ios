@@ -19,6 +19,7 @@ import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.uimanager.ViewManager
+import com.subsonic.player.BuildConfig
 import java.io.File
 import java.util.concurrent.Executors
 import org.json.JSONArray
@@ -52,22 +53,37 @@ internal class StemModule(private val context: ReactApplicationContext) : ReactC
     }
 
     @ReactMethod
-    fun status(uri: String?, promise: Promise) = call(promise) {
+    fun status(uri: String?, promise: Promise) = call(promise) { stemStatus(uri, null) }
+
+    @ReactMethod
+    fun stemSongStatus(uri: String?, songId: String, promise: Promise) = call(promise) { stemStatus(uri, songId) }
+
+    private fun stemStatus(uri: String?, songId: String?): WritableMap {
         val file = uri?.let(library::localFile)
         val item = file?.let { library.entry(it) }
+        val single = playlists.singleTrack(songId)
+        val pendingSingle = single?.done == false
         val draft = LiveStemPlayback.draft?.takeIf { it.original == file?.path && it.identity == item?.identity }
-        Arguments.createMap().apply {
+        return Arguments.createMap().apply {
             putBoolean("available", StemNative.available)
-            putString("phase", item?.phase ?: "none")
+            putString("phase", if (pendingSingle) "separate" else item?.phase ?: "none")
             putInt("done", item?.done ?: 0)
             putInt("total", item?.total ?: 0)
-            putString("error", item?.error)
+            putString("error", if (item?.phase in listOf("separate", "ready")) item?.error else single?.reason ?: item?.error)
             putBoolean("hasStems", library.hasStems(item))
             putString("quality", item?.let(library::storageQuality))
             putBoolean("active", item != null && PreparationService.active(item.task))
             putBoolean("fast", PreparationService.fast(context, PreparationKind.STEMS))
+            if (!BuildConfig.TV_RELEASE) {
+                putBoolean("accelerated", PreparationService.prefersNnapi(context))
+                putBoolean("whilePlaying", PreparationService.stemsWhilePlaying(context))
+                val preparation = item?.preparation?.takeIf { it.engine != null }
+                putString("engine", preparation?.engine)
+                putString("engineReason", preparation?.reason)
+                if (preparation == null) putNull("preparationMs") else putDouble("preparationMs", preparation.elapsedMs.toDouble())
+            }
             putBoolean("plugged", PreparationService.plugged(context))
-            putInt("remaining", library.pending().size + if (PreparationService.transferring()) 1 else 0)
+            putInt("remaining", library.pending().size + if (pendingSingle || PreparationService.transferring()) 1 else 0)
             putProgress(PreparationService.progress(PreparationKind.STEMS))
             putArray("gains", Arguments.createArray().apply { item?.gains?.forEach { pushInt(it) } })
             putInt("muted", item?.muted ?: 0)
@@ -76,7 +92,8 @@ internal class StemModule(private val context: ReactApplicationContext) : ReactC
             })
             putInt("editedMuted", draft?.muted ?: item?.takeIf { it.saved }?.approvedMuted ?: 0)
             putBoolean("playing", item != null && StemAudio.playing(item.task))
-            putBoolean("waitingForPlayback", StemAudio.busy(audio))
+            putBoolean("waitingForPlayback", StemAudio.busy(audio) &&
+                (item?.isRender == true || !PreparationService.stemsWhilePlaying(context)))
             putBoolean("compared", item?.compared == true)
             putBoolean("saved", item?.saved == true)
         }
@@ -119,6 +136,27 @@ internal class StemModule(private val context: ReactApplicationContext) : ReactC
     }
 
     @ReactMethod
+    fun prioritizePlaylistStem(id: String, task: String, promise: Promise) = call(promise) {
+        playlists.prioritize(id, task)
+        PreparationService.playlistChanged(context)
+        null
+    }
+
+    @ReactMethod
+    fun enqueueStemSong(encoded: String, uri: String?, quality: String, promise: Promise) = call(promise) {
+        check(StemNative.available) { "Stems requiere Android de 64 bits." }
+        val song = JSONObject(encoded)
+        val file = uri?.takeUnless { song.getString("id").startsWith("local-") }?.let(library::localFile)
+        if (file?.isFile == true) {
+            library.enqueue(file, song.getString("title"), quality = quality, prioritize = true)
+        } else {
+            playlists.enqueueSingle(song, uri, quality)
+            PreparationService.playlistChanged(context)
+        }
+        null
+    }
+
+    @ReactMethod
     fun finishPlaylistStemDownload(ticket: String, uri: String?, error: String?, promise: Promise) = call(promise) {
         if (uri != null) library.localFile(uri)
         PreparationService.finishPlaylistTransfer(context, ticket, uri, error)
@@ -131,11 +169,16 @@ internal class StemModule(private val context: ReactApplicationContext) : ReactC
         JSONObject().apply {
             put("available", StemNative.available)
             put("fast", PreparationService.fast(context, PreparationKind.STEMS))
+            if (!BuildConfig.TV_RELEASE) {
+                put("accelerated", PreparationService.prefersNnapi(context))
+                put("whilePlaying", PreparationService.stemsWhilePlaying(context))
+            }
             put("plugged", PreparationService.plugged(context))
             put("playing", StemAudio.busy(audio))
             put("networkWaiting", PreparationService.playlistNetworkWaiting())
             val batches = playlists.read()
-            put("batches", JSONArray(batches.map { batch ->
+            val priority = playlists.prioritized(batches.filter { it.pending })?.track?.task
+            put("batches", JSONArray(batches.filter { !it.single || it.id == selected }.map { batch ->
                 val item = active?.takeIf { it.batch.id == batch.id && playlists.isCurrent(it) }
                 val position = item?.index ?: batch.tracks.indexOfFirst { !it.done }.takeIf { it >= 0 }
                 val percent = batch.percent(item?.index, progress?.percent)
@@ -155,8 +198,12 @@ internal class StemModule(private val context: ReactApplicationContext) : ReactC
                                 else -> "pending"
                             }
                             JSONObject().put("id", track.task).put("title", track.title).put("state", state)
+                                .put("priority", track.task == priority)
                                 .put("skipped", track.skipped).put("reason", track.reason)
                                 .put("percent", if (item?.index == index) maxOf(track.percent, progress?.percent ?: 0) else track.percent)
+                                .apply {
+                                    if (!BuildConfig.TV_RELEASE) putStemPreparation(track.preparation?.takeIf { it.engine != null })
+                                }
                         }))
                     }
             }))
@@ -203,6 +250,18 @@ internal class StemModule(private val context: ReactApplicationContext) : ReactC
     @ReactMethod
     fun setFast(kind: String, fast: Boolean, promise: Promise) = call(promise) {
         PreparationService.setFast(context, PreparationKind.valueOf(kind), fast)
+        null
+    }
+
+    @ReactMethod
+    fun setStemAcceleration(enabled: Boolean, promise: Promise) = call(promise) {
+        PreparationService.setStemAcceleration(context, enabled)
+        null
+    }
+
+    @ReactMethod
+    fun setStemsWhilePlaying(enabled: Boolean, promise: Promise) = call(promise) {
+        PreparationService.setStemsWhilePlaying(context, enabled)
         null
     }
 

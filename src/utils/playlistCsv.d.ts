@@ -15,3 +15,4 @@ export interface CsvComparisonResult {
 }
 
 export function comparePlaylistCsv(csv: string, songs: Song[]): CsvComparisonResult;
+export function comparePlaylistCsvAsync(csv: string, songs: Song[], signal: AbortSignal): Promise<CsvComparisonResult | undefined>;

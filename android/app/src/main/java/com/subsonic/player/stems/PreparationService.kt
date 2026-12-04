@@ -25,9 +25,11 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.doublesymmetry.trackplayer.automix.AutoMixLibrary
 import com.doublesymmetry.trackplayer.automix.RustAutoMix
+import com.subsonic.player.BuildConfig
 import com.subsonic.player.MainActivity
 import com.subsonic.player.R
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.ceil
@@ -95,11 +97,7 @@ internal class PreparationService : Service() {
         publish(null, null, 0)
         main.removeCallbacks(refresh)
         main.post(refresh)
-        return START_NOT_STICKY
-    }
-
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        close()
+        return START_STICKY
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) = close()
@@ -143,13 +141,26 @@ internal class PreparationService : Service() {
         val analysisItems = if (!analysis.paused && RustAutoMix.available && autoMixEnabled(this)) analysis.items else emptyList()
         val powered = plugged(this)
         val playing = StemAudio.busy(audio)
+        val stemPlaybackBlocked = playing && !stemsWhilePlaying(this)
         val stemFast = fast(this, PreparationKind.STEMS)
         val optional = optionalQueue?.invoke().orEmpty()
+        val priorityStem = stemItems.filter { !it.second.isRender && it.second.priority > 0 }.maxByOrNull { it.second.priority }
+        val priorityPlaylist = playlists.prioritized(batches)
+        val playlistWins = priorityPlaylist != null && priorityPlaylist.track.priority >= (priorityStem?.second?.priority ?: 0)
+        val priorityTask = if (playlistWins) priorityPlaylist?.track?.task else priorityStem?.second?.task
+        val prioritiesReady = !stemPlaybackBlocked && (powered || stemFast)
+        fun hasPriority(task: String) = !prioritiesReady || priorityTask == null || priorityTask == task
+        fun stemAllowed(item: StemEntry) = if (item.isRender) !playing && hasPriority(item.task)
+            else prioritiesReady && hasPriority(item.task)
+        val playlistItem = if (prioritiesReady) {
+            if (priorityTask == null) nextPlaylistTrack(batches)
+            else priorityPlaylist?.takeIf { playlistWins && (it.track.uri != null || playlistNetworkReady()) }
+        } else null
         val transfer = transfer
         if (transfer != null) {
             work?.stop()
             val item = transfer.work.playlist
-            if (item == null || (playlists.isCurrent(item) && (powered || stemFast) && !playing && playlistNetworkReady())) {
+            if (item == null || (playlists.isCurrent(item) && prioritiesReady && hasPriority(item.track.task) && playlistNetworkReady())) {
                 publish(PreparationKind.STEMS, transfer.work.progress, stemItems.size + 1, playlist = item)
                 main.postDelayed(refresh, 500)
                 return
@@ -160,12 +171,11 @@ internal class PreparationService : Service() {
         if (current != null) {
             val fast = fast(this, current.kind)
             val permitted = when (current.kind) {
-                PreparationKind.STEMS -> !playing && (current.render || powered || fast) &&
-                    (current.playlist?.let(playlists::isCurrent) ?: stemItems.any { it.second.task == current.task })
-                PreparationKind.AUTOMIX -> (powered || fast) && analysisItems.any { it.ticket == current.task }
+                PreparationKind.STEMS -> current.playlist?.let { prioritiesReady && hasPriority(current.task) && playlists.isCurrent(it) }
+                    ?: stemItems.any { it.second.task == current.task && stemAllowed(it.second) }
+                PreparationKind.AUTOMIX -> (powered || fast) && hasPriority(current.task) && analysisItems.any { it.ticket == current.task }
                 PreparationKind.OPTIONAL -> optional.any { it.id == current.task && it.canStart(powered, playing) } &&
-                    stemItems.none { (_, item) -> !playing && (item.phase == "render" || powered || stemFast) } &&
-                    (playing || (!powered && !stemFast) || nextPlaylistTrack(batches) == null) &&
+                    hasPriority(current.task) && stemItems.none { (_, item) -> stemAllowed(item) } && playlistItem == null &&
                     (analysisItems.isEmpty() || (!powered && !fast(this, PreparationKind.AUTOMIX)))
             }
             if (!permitted || current.fast != fast) current.stop()
@@ -176,12 +186,9 @@ internal class PreparationService : Service() {
                     PreparationKind.OPTIONAL -> optional.size
                 }, playlist = current.playlist)
         } else {
-            val stem = stemItems.firstOrNull { (_, item) ->
-                !playing && (item.phase == "render" || powered || stemFast)
-            }
-            val playlistItem = if (!playing && (powered || stemFast)) nextPlaylistTrack(batches) else null
-            val analysisItem = analysisItems.firstOrNull()
-            val extra = optional.firstOrNull { it.canStart(powered, playing) }
+            val stem = stemItems.firstOrNull { (_, item) -> stemAllowed(item) }
+            val analysisItem = analysisItems.firstOrNull { hasPriority(it.ticket) }
+            val extra = optional.firstOrNull { hasPriority(it.id) && it.canStart(powered, playing) }
             when {
                 stem != null -> {
                     val (file, item) = stem
@@ -197,12 +204,13 @@ internal class PreparationService : Service() {
                     extra.run({ run.stopped || !extra.current() }, { run.report(6, it) })
                 }
                 stemItems.isNotEmpty() -> publish(PreparationKind.STEMS, null, stemItems.size,
-                    if (playing) "En espera de que se pause la reproducción" else "En espera de carga")
+                    if (stemPlaybackBlocked || (playing && stemItems.all { it.second.isRender })) "En espera de que se pause la reproducción"
+                    else if (!powered && !stemFast) "En espera de carga" else "En cola")
                 batches.isNotEmpty() -> {
                     val first = batches.first()
-                    val item = PlaylistStemWork(first, first.tracks.indexOfFirst { !it.done })
+                    val item = priorityPlaylist ?: PlaylistStemWork(first, first.tracks.indexOfFirst { !it.done })
                     val waiting = when {
-                        playing -> "En espera de que se pause la reproducción"
+                        stemPlaybackBlocked -> "En espera de que se pause la reproducción"
                         !powered && !stemFast -> "En espera de carga"
                         else -> playlistNetworkWaiting() ?: "En espera de conexión"
                     }
@@ -256,6 +264,7 @@ internal class PreparationService : Service() {
     private fun separate(run: Work, file: File, item: StemEntry) {
         val output = stems.candidate(item)
         var started = false
+        var attempt: StemAttempt? = null
         try {
             System.loadLibrary("onnxruntime")
             StemNative.begin(run.ticket)
@@ -265,7 +274,9 @@ internal class PreparationService : Service() {
             val progress = StemNative.Progress { stage, percent, done, total ->
                 if (run.stopped) false else {
                     if (stage == 2 && done > savedDone) {
-                        if (!stems.update(file, item) { it.copy(done = done, total = total) }) run.stop()
+                        if (!stems.update(file, item) {
+                                it.copy(done = done, total = total, preparation = attempt?.checkpoint() ?: it.preparation)
+                            }) run.stop()
                         savedDone = done
                     }
                     run.report(stage, percent)
@@ -283,8 +294,10 @@ internal class PreparationService : Service() {
                 StemNative.convertStorage(run.ticket, stems.stemDirectory(item).path, item.quality, progress)
                 if (!run.stopped) stems.update(file, item) { it.copy(phase = "ready", error = "") }
             } else {
-                val hash = StemNative.prepare(run.ticket, file.path, stems.cacheFor(item.cacheRun).path, stems.model().path, run.threads, item.quality, progress)
-                if (!run.stopped) stems.update(file, item) { it.copy(phase = "ready", hash = hash, error = "") }
+                val timing = StemAttempt(item.preparation)
+                attempt = timing
+                val (hash, preparation) = prepareStems(run, file, stems.cacheFor(item.cacheRun), item.quality, timing, progress)
+                if (!run.stopped) stems.update(file, item) { it.copy(phase = "ready", hash = hash, error = "", preparation = preparation) }
             }
         } catch (error: Exception) {
             if (run.render) output.deleteRecursively()
@@ -297,7 +310,25 @@ internal class PreparationService : Service() {
             stems.update(file, item) { it.copy(phase = "failed", error = "No se pudo cargar el motor de stems.") }
         } finally {
             if (started) StemNative.end(run.ticket)
+            if (run.stopped) attempt?.let { timing ->
+                stems.update(file, item) { if (it.phase == "separate") it.copy(preparation = timing.checkpoint()) else it }
+            }
         }
+    }
+
+    private fun prepareStems(run: Work, file: File, destination: File, quality: String?, timing: StemAttempt, progress: StemNative.Progress): Pair<String, StemPreparation> {
+        fun prepare() = StemNative.prepare(run.ticket, file.path, destination.path, stems.model().path,
+            run.threads, quality, prefersNnapi(this), progress)
+        val result = try {
+            prepare()
+        } catch (missing: FileNotFoundException) {
+            if (!file.isFile || run.stopped) throw missing
+            // Android may reclaim cache files during preparation. The original and any surviving blocks can be reused.
+            Log.w(TAG, "Volviendo a abrir la caché de stems tras una pérdida de archivo", missing)
+            prepare()
+        }
+        val (hash, engine, reason) = result.split('|', limit = 3)
+        return hash to timing.checkpoint().copy(engine = engine, reason = reason)
     }
 
     private fun nextPlaylistTrack(batches: List<PlaylistStemBatch>): PlaylistStemWork? {
@@ -323,22 +354,30 @@ internal class PreparationService : Service() {
 
     private fun separatePlaylist(run: Work, item: PlaylistStemWork) {
         val track = item.track
+        var downloaded: File? = null
         try {
             val uri = Uri.parse(requireNotNull(track.uri))
             if (track.local) RustAutoMix.withLocalPath(this, uri) { path ->
                 processPlaylistFile(run, item, File(path), if (uri.scheme == "content") uri.toString() else path)
             } else {
                 val file = stems.localFile(uri.toString())
-                if (!file.isFile) playlists.update(item) {
-                    it.copy(uri = null, reason = null, downloaded = false, blocks = 0, totalBlocks = 0)
-                }
+                downloaded = file
+                if (!file.isFile) resetPlaylistSource(item)
                 else processPlaylistFile(run, item, file, file.path)
             }
         } catch (error: Exception) {
-            if (!run.stopped) updatePlaylist(this, item) { it.copy(state = "failed", reason = error.message ?: "Falló la separación.") }
+            if (!run.stopped) {
+                Log.w(TAG, "Falló la preparación de ${track.title}", error)
+                if (downloaded?.isFile == false) resetPlaylistSource(item)
+                else updatePlaylist(this, item) { it.copy(state = "failed", reason = error.message ?: "Falló la separación.") }
+            }
         } catch (error: LinkageError) {
             if (!run.stopped) updatePlaylist(this, item) { it.copy(state = "failed", reason = "No se pudo cargar el motor de stems.") }
         }
+    }
+
+    private fun resetPlaylistSource(item: PlaylistStemWork) {
+        playlists.update(item) { it.copy(uri = null, reason = null, downloaded = false, blocks = 0, totalBlocks = 0, preparation = null) }
     }
 
     private fun processPlaylistFile(run: Work, item: PlaylistStemWork, file: File, key: String) {
@@ -347,11 +386,14 @@ internal class PreparationService : Service() {
         val existing = stems.entry(file, key)
         if (existing != null && stems.hasStems(existing) && (!track.force || existing.task == track.task) &&
             (track.quality == null || track.quality == stems.storageQuality(existing))) {
-            if (!run.stopped) updatePlaylist(this, item) { it.copy(state = "ready", skipped = existing.task != track.task, reason = null) }
+            if (!run.stopped) updatePlaylist(this, item) {
+                it.copy(state = "ready", skipped = existing.task != track.task, reason = null, preparation = existing.preparation)
+            }
             return
         }
         System.loadLibrary("onnxruntime")
         StemNative.begin(run.ticket)
+        var attempt: StemAttempt? = null
         try {
             if (run.stopped) return
             var chunks = 0
@@ -361,24 +403,35 @@ internal class PreparationService : Service() {
                 if (stage == 2 && !run.stopped) {
                     chunks = total
                     if (done > savedBlocks) {
-                        playlists.update(item) { it.copy(blocks = done, totalBlocks = total) }
+                        playlists.update(item) {
+                            it.copy(blocks = done, totalBlocks = total, preparation = attempt?.checkpoint() ?: it.preparation)
+                        }
                         savedBlocks = done
                     }
                 }
                 run.report(stage, percent)
                 !run.stopped
             }
-            val hash = if (!track.force && track.quality != null && existing != null && stems.hasStems(existing)) {
+            val (hash, preparation) = if (!track.force && track.quality != null && existing != null && stems.hasStems(existing)) {
                 StemNative.convertStorage(run.ticket, stems.stemDirectory(existing).path, track.quality, progress)
                 chunks = existing.total
-                existing.hash
-            } else StemNative.prepare(run.ticket, file.path, destination.path, stems.model().path, run.threads, track.quality, progress)
+                existing.hash to existing.preparation
+            } else {
+                val timing = StemAttempt(track.preparation)
+                attempt = timing
+                prepareStems(run, file, destination, track.quality, timing, progress)
+            }
             if (!run.stopped) updatePlaylist(this, item) {
-                if (stems.publishPlaylist(file, key, identity, track, hash, chunks)) it.copy(state = "ready", reason = null)
+                if (stems.publishPlaylist(file, key, identity, track, hash, chunks, preparation)) {
+                    it.copy(state = "ready", reason = null, preparation = preparation)
+                }
                 else it
             }
         } finally {
             StemNative.end(run.ticket)
+            if (run.stopped) attempt?.let { timing ->
+                playlists.update(item, allowPaused = true) { it.copy(preparation = timing.checkpoint()) }
+            }
         }
     }
 
@@ -444,6 +497,13 @@ internal class PreparationService : Service() {
             .setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true).setOngoing(true)
             .setProgress(100, percent.coerceAtLeast(0), percent < 0).build()
+    }
+
+    private class StemAttempt(previous: StemPreparation?) {
+        private val startedAt = SystemClock.elapsedRealtime()
+        private val previousMs = previous?.takeIf { it.engine == null }?.elapsedMs ?: 0L
+
+        fun checkpoint() = StemPreparation(previousMs + SystemClock.elapsedRealtime() - startedAt)
     }
 
     private class Work(val kind: PreparationKind, val task: String, val title: String, val fast: Boolean,
@@ -570,7 +630,7 @@ internal class PreparationService : Service() {
         }
 
         private fun updatePlaylist(context: Context, item: PlaylistStemWork, change: (PlaylistStemTrack) -> PlaylistStemTrack) {
-            val batch = PlaylistStemQueue(context).update(item, change) ?: return
+            val batch = PlaylistStemQueue(context).update(item, change = change) ?: return
             val failures = batch.tracks.filter { it.state == "failed" }
             val ready = batch.tracks.size - failures.size
             val summary = (if (ready == 1) "1 lista" else "$ready listas") + " · " +
@@ -649,6 +709,20 @@ internal class PreparationService : Service() {
             resume(context)
         }
 
+        fun stemsWhilePlaying(context: Context) = !BuildConfig.TV_RELEASE && settings(context).getBoolean("stems-while-playing", false)
+
+        fun setStemsWhilePlaying(context: Context, enabled: Boolean) {
+            check(settings(context).edit().putBoolean("stems-while-playing", enabled).commit())
+            resume(context)
+        }
+
+        fun prefersNnapi(context: Context) = !BuildConfig.TV_RELEASE && settings(context).getBoolean("stems-nnapi", true)
+
+        fun setStemAcceleration(context: Context, enabled: Boolean) {
+            if (BuildConfig.TV_RELEASE) return
+            check(settings(context).edit().putBoolean("stems-nnapi", enabled).commit())
+        }
+
         fun plugged(context: Context) = (context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             ?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
 
@@ -661,7 +735,10 @@ internal class PreparationService : Service() {
         fun transferring() = transfer != null
         fun active(task: String) = instance?.work?.let { it.task == task && !it.stopped } == true
         fun interrupt(task: String) { instance?.work?.takeIf { it.task == task }?.stop() }
-        fun interrupt() { instance?.work?.takeIf { it.kind == PreparationKind.STEMS }?.stop() }
+        fun interruptForPlayback() {
+            val service = instance ?: return
+            service.work?.takeIf { it.kind == PreparationKind.STEMS && (it.render || !stemsWhilePlaying(service)) }?.stop()
+        }
         fun interruptOptional() { instance?.work?.takeIf { it.kind == PreparationKind.OPTIONAL }?.stop() }
         fun formatTime(seconds: Int) = if (seconds < 60) "$seconds s" else "${seconds / 60} min ${seconds % 60} s"
     }

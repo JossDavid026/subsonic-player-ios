@@ -2,9 +2,6 @@ package com.subsonic.player
 
 import android.app.Application
 import android.content.res.Configuration
-import android.content.pm.PackageManager
-import android.app.UiModeManager
-import android.content.Context
 
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
@@ -23,6 +20,7 @@ import com.subsonic.player.sleeptimer.SleepTimerPackage
 import com.subsonic.player.alarm.AlarmPackage
 import com.subsonic.player.widget.WidgetPackage
 import com.subsonic.player.tv.TvPackage
+import com.subsonic.player.tv.isTelevision
 import com.subsonic.player.metadata.MusicMetadataPackage
 import com.subsonic.player.equalizer.EqualizerPackage
 import com.subsonic.player.audiofx.AudioEffectsPackage
@@ -31,13 +29,6 @@ import com.subsonic.player.remote.RemotePlaybackPackage
 import com.subsonic.player.stems.StemPackage
 
 class MainApplication : Application(), ReactApplication {
-
-  private fun isTvDevice(): Boolean {
-    val pm = packageManager
-    if (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return true
-    val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-    return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
-  }
 
   override val reactNativeHost: ReactNativeHost = ReactNativeHostWrapper(
       this,
@@ -49,16 +40,15 @@ class MainApplication : Application(), ReactApplication {
               add(SleepTimerPackage())
               add(AlarmPackage())
               add(WidgetPackage())
-              if (isTvDevice()) {
-                add(TvPackage())
-              }
               add(MusicMetadataPackage())
               add(EqualizerPackage())
               add(AudioEffectsPackage())
-              add(DownloadNotificationPackage())
               add(RemotePlaybackPackage())
-              add(StemPackage())
-              if (!isTvDevice()) {
+              if (isTelevision()) {
+                add(TvPackage())
+              } else {
+                add(DownloadNotificationPackage())
+                add(StemPackage())
                 // The mobile source set is absent from a TV release.
                 try {
                   val mashup = Class.forName("com.subsonic.player.mashup.MashupPackage")

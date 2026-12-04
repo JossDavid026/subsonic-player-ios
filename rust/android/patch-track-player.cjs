@@ -15,7 +15,9 @@ function patch(file, replacements, marker = '// Subsonic AutoMix') {
         if (next.split(anchor).length !== 2) throw new Error(`Revisar puente AutoMix: ${file}\n${anchor}`);
         next = next.replace(anchor, () => replacement);
     }
-    fs.writeFileSync(file, next);
+    const temporary = `${file}.${process.pid}.patched`;
+    fs.writeFileSync(temporary, next, { mode: fs.statSync(file).mode });
+    fs.renameSync(temporary, file);
 }
 
 const controller = 'com.doublesymmetry.trackplayer.automix.AutoMixController';
@@ -56,6 +58,30 @@ patch(path.join(source, 'service/MusicService.kt'), [
         return [anchor, anchor + '        autoMix?.beforeTransportChange()\n'];
     }),
 ]);
+
+patch(path.join(source, 'service/MusicService.kt'), [
+    ['    private lateinit var player: QueuedAudioPlayer', `    // Subsonic system media controls
+    private var systemSessionToken: android.media.session.MediaSession.Token? = null
+    private lateinit var player: QueuedAudioPlayer`],
+    ['        val notificationConfig = NotificationConfig(buttonsList, accentColor, smallIcon, pendingIntent)', `
+        if (androidOptions?.getBoolean("systemMediaControls") == true) {
+            // KotlinAudio owns the session and its callbacks. Publish the same session to the system panel.
+            systemSessionToken = runCatching {
+                val field = com.doublesymmetry.kotlinaudio.players.BaseAudioPlayer::class.java
+                    .getDeclaredField("mediaSession").apply { isAccessible = true }
+                val session = field.get(player) as android.support.v4.media.session.MediaSessionCompat
+                session.setSessionActivity(pendingIntent)
+                session.sessionToken.token as? android.media.session.MediaSession.Token
+            }.onFailure { Timber.w(it, "Subsonic: system media session unavailable") }.getOrNull()
+        }
+        val notificationConfig = NotificationConfig(buttonsList, accentColor, smallIcon, pendingIntent)`],
+    ['                        notification = it.notification;', `                        notification = it.notification.apply {
+                            systemSessionToken?.let { token ->
+                                extras.putParcelable(Notification.EXTRA_MEDIA_SESSION, token)
+                                category = Notification.CATEGORY_TRANSPORT
+                            }
+                        }`],
+], '// Subsonic system media controls');
 
 const moduleSource = path.join(source, 'module/MusicModule.kt');
 const libraryClass = 'com.doublesymmetry.trackplayer.automix.AutoMixLibrary';

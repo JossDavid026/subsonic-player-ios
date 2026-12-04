@@ -164,6 +164,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "automix-ios"
+version = "0.1.0"
+dependencies = [
+ "automix-analyze",
+ "automix-codec",
+ "automix-core",
+ "automix-decode",
+ "automix-dsp",
+ "automix-playback",
+ "automix-stems",
+ "automix-store",
+ "hound",
+ "mashup-render",
+ "ort",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "automix-output"
 version = "0.1.0"
 
@@ -189,6 +208,8 @@ dependencies = [
  "automix-store",
  "bytemuck",
  "hound",
+ "libc",
+ "libloading 0.9.1",
  "ort",
  "realfft",
  "serde",

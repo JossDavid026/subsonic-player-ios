@@ -1,14 +1,18 @@
+import { preparedIOSAudio } from '../services/downloadAudioNative';
 import { create } from 'zustand/react';
 import TrackPlayer, {
+    IOSCategory, IOSCategoryMode,
     State,
     Capability,
     RepeatMode,
     Event,
     AppKilledPlaybackBehavior,
+    type Track,
 } from 'react-native-track-player';
 import type { Song } from '../types';
 import { subsonicApi } from '../api/subsonic';
 import { CacheManager } from '../services/CacheManager';
+import { isTelevision, isTVStreamUrl } from '../services/television';
 import { offlineStems } from '../features/automix/stemsNative';
 import { handleSleepTimerTrackChange, useSleepTimerStore } from './sleepTimerStore';
 import { useThemeStore } from './themeStore';
@@ -101,6 +105,7 @@ interface PlayerStore {
     addNext: (song: Song) => void;
     removeFromQueue: (index: number) => void;
     reorderQueue: (fromIndex: number, toIndex: number) => Promise<void>;
+    playQueueIndex: (index: number) => Promise<void>;
     playNext: () => Promise<void>;
     playPrevious: () => Promise<void>;
     playFromPlaybackService: () => Promise<void>;
@@ -136,7 +141,9 @@ function buildTrack(song: Song, uri: string, allowRemoteArtwork = true) {
     const isLocal = song.id.startsWith('local-');
     const remoteArtworkUrl = isLocal || !allowRemoteArtwork ? null : subsonicApi.getCoverArtUrl(song.coverArt, 600);
     // Use cached cover art for offline support (lock screen, notifications)
-    const artworkUrl = isLocal ? null : CacheManager.getCoverArtUri(song.coverArt, remoteArtworkUrl);
+    const artworkUrl = isLocal
+        ? Platform.OS === 'ios' && song.coverArt?.startsWith('file://') ? song.coverArt : null
+        : CacheManager.getCoverArtUri(song.coverArt, remoteArtworkUrl);
     const track = {
         id: song.id,
         url: uri,
@@ -147,6 +154,9 @@ function buildTrack(song: Song, uri: string, allowRemoteArtwork = true) {
         artwork: artworkUrl || undefined,
         listeningSong: song,
         listeningSource: isLocal ? 'local' : useConfigStore.getState().getCloudFingerprint() || 'local',
+        ...(Platform.OS === 'ios' && uri.startsWith('file://') ? {
+            iosAnalysisSource: isLocal ? song.path : CacheManager.getLocalUri(song.id, song.suffix),
+        } : {}),
     };
 
     // Help ExoPlayer parse manifest URLs that don't end in standard extensions.
@@ -175,13 +185,22 @@ function notifyError(message: string) {
 }
 
 /**
- * Resolve the playback URI for a song.
- * ALWAYS prioritises the local cached/downloaded file. Only falls back
- * to remote streaming when there is no valid local file.
+ * TV resolves media to a server stream. Other clients prefer a valid local
+ * file and may cache audio while streaming.
  */
 async function getResolvedUri(song: Song, startDownload: boolean = true): Promise<string> {
+    if (isTelevision) {
+        if (song.id.startsWith('local-') && song.path) return '';
+        const streamUrl = subsonicApi.getStreamUrl(song.id);
+        return isTVStreamUrl(streamUrl) ? streamUrl : '';
+    }
+
     // 0. Check if this is a strictly local scanned file
     if (song.id.startsWith('local-') && song.path) {
+        if (Platform.OS === 'ios') {
+            const mix = await offlineStems?.resolve(song.path).catch(() => null);
+            return preparedIOSAudio(mix ?? song.path);
+        }
         return song.path;
     }
 
@@ -190,7 +209,8 @@ async function getResolvedUri(song: Song, startDownload: boolean = true): Promis
     if (localUri) {
         console.log(`[Resolve] Using local file: ${song.title}`);
         CacheManager._touchEntry(song.id).catch(() => { });
-        return (await offlineStems?.resolve(localUri).catch(() => null)) ?? localUri;
+        const resolved = (await offlineStems?.resolve(localUri).catch(() => null)) ?? localUri;
+        return Platform.OS === 'ios' ? preparedIOSAudio(resolved) : resolved;
     }
 
     // 2. Not cached locally — get remote URL
@@ -305,13 +325,13 @@ function scheduleScrobble(song: Song) {
 
 async function writePlaybackSessionToStorage(session: PlaybackSession | null) {
     if (!session) {
-        const usesDocument = !Platform.isTV && await AsyncStorage.getItem(PLAYBACK_SESSION_KEY).catch(() => null) === PLAYBACK_SESSION_DOCUMENT;
+        const usesDocument = await AsyncStorage.getItem(PLAYBACK_SESSION_KEY).catch(() => null) === PLAYBACK_SESSION_DOCUMENT;
         await AsyncStorage.removeItem(PLAYBACK_SESSION_KEY);
         if (usesDocument) await radioPlaybackStorage().removeDocument(PLAYBACK_SESSION_KEY).catch(console.warn);
         return;
     }
     const raw = JSON.stringify(session);
-    if (!Platform.isTV && raw.length > MAX_INLINE_SESSION_LENGTH) {
+    if (raw.length > MAX_INLINE_SESSION_LENGTH) {
         await radioPlaybackStorage().writeDocument(PLAYBACK_SESSION_KEY, raw);
         await AsyncStorage.setItem(PLAYBACK_SESSION_KEY, PLAYBACK_SESSION_DOCUMENT);
     } else {
@@ -411,6 +431,7 @@ function getUpcomingQueueSongs(queue: Song[], fromIndex: number, count: number):
 }
 
 async function prefetchUpcomingQueueSongs(queue: Song[], fromIndex: number, expectedSessionId: number) {
+    if (isTelevision) return;
     const upcoming = getUpcomingQueueSongs(queue, fromIndex, QUEUE_PREFETCH_COUNT);
     if (upcoming.length === 0) return;
 
@@ -436,6 +457,37 @@ function mapNativeTrackToSong(t: any): Song {
         duration: Number(t?.duration || 0),
         coverArt: typeof t?.artwork === 'string' ? t.artwork : undefined,
     };
+}
+
+async function migrateTVNativeQueue(tracks: Track[], activeIndex: number, playing: boolean) {
+    const replacements = await Promise.all(tracks.map(async track => {
+        if (isTVStreamUrl(track.url)) return track;
+        const song: Song = track.listeningSong ?? mapNativeTrackToSong(track);
+        if (!song.id) return null;
+        const replacement = await resolveTrackForQueue(song, false);
+        return replacement ? { ...track, url: replacement.url } : null;
+    }));
+    const queue = replacements.filter((track): track is Track => track !== null);
+    const restoredActiveTrack = Boolean(replacements[activeIndex]);
+    const progress = restoredActiveTrack ? await TrackPlayer.getProgress().catch(() => undefined) : undefined;
+    const position = progress?.position ?? 0;
+    const index = restoredActiveTrack ? replacements.slice(0, activeIndex).filter(Boolean).length : 0;
+    await TrackPlayer.pause();
+    await TrackPlayer.setQueue(queue);
+    if (queue.length) {
+        await TrackPlayer.skip(index, position);
+        if (playing) await TrackPlayer.play();
+    }
+    return { queue, index, position };
+}
+
+let trackPlayerInitialization: Promise<void> | undefined;
+
+function initTrackPlayerOnce(initialize: () => Promise<void>): Promise<void> {
+    if (!trackPlayerInitialization) {
+        trackPlayerInitialization = initialize().finally(() => { trackPlayerInitialization = undefined; });
+    }
+    return trackPlayerInitialization;
 }
 
 // ---- Store ----
@@ -526,7 +578,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     },
 
     restorePlaybackSession: async () => {
-        if (!Platform.isTV && await radioPlayback.hasSavedSession()) return false;
+        if (await radioPlayback.hasSavedSession()) return false;
         const existingNativeQueue = await TrackPlayer.getQueue().catch(() => []);
         if (existingNativeQueue.length > 0) return false;
 
@@ -656,7 +708,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         }
     },
 
-    initTrackPlayer: async () => {
+    initTrackPlayer: () => initTrackPlayerOnce(async () => {
         const { isTrackPlayerReady } = get();
         if (isTrackPlayerReady) {
             console.log('[TrackPlayer] Already initialized, skipping setup.');
@@ -667,6 +719,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             try {
                 await TrackPlayer.setupPlayer({
                     autoHandleInterruptions: true,
+                    ...(Platform.OS === 'ios' ? { iosCategory: IOSCategory.Playback, iosCategoryMode: IOSCategoryMode.Default } : {}),
                 });
             } catch (err: any) {
                 const message = String(err?.message || err || '');
@@ -680,6 +733,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             await TrackPlayer.updateOptions({
                 android: {
                     appKilledPlaybackBehavior: AppKilledPlaybackBehavior.ContinuePlayback,
+                    ...(Platform.OS === 'android' && !isTelevision ? { systemMediaControls: true } : {}),
                 },
                 capabilities: [
                     Capability.Play,
@@ -790,7 +844,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                         if (transitionSessionId !== queueLoadSessionId || radioPlayback.active) return;
 
                         const nextIndex = songIndex + 1;
-                        if (nextIndex < player.queue.length) {
+                        if (!isTelevision && nextIndex < player.queue.length) {
                             const nextSong = player.queue[nextIndex];
                             const nextLocal = CacheManager.getLocalUri(nextSong.id, nextSong.suffix);
                             if (!nextLocal) {
@@ -946,7 +1000,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             // Rehydrate Zustand from native player when app process returns,
             // so reopening the app does not interrupt/pause active playback.
             try {
-                const tpQueue = await TrackPlayer.getQueue();
+                let tpQueue = await TrackPlayer.getQueue();
                 if (tpQueue.length > 0) {
                     const nativeState = await TrackPlayer.getPlaybackState();
                     let activeIndex = 0;
@@ -958,7 +1012,14 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                         const idx = await anyTP.getCurrentTrack();
                         if (typeof idx === 'number' && idx >= 0) activeIndex = idx;
                     }
-                    if (!Platform.isTV && await radioPlayback.adopt(tpQueue, activeIndex, nativeState.state === State.Playing)) {
+                    let restoredPosition: number | undefined;
+                    if (isTelevision && tpQueue.some(track => !isTVStreamUrl(track.url))) {
+                        const restored = await migrateTVNativeQueue(tpQueue, activeIndex, nativeState.state === State.Playing);
+                        tpQueue = restored.queue;
+                        activeIndex = restored.index;
+                        restoredPosition = restored.position * 1000;
+                    }
+                    if (await radioPlayback.adopt(tpQueue, activeIndex, nativeState.state === State.Playing)) {
                         const progress = await TrackPlayer.getProgress();
                         radioPlayback.progress(progress.position * 1000);
                         set(state => ({ player: {
@@ -966,7 +1027,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                             position: progress.position * 1000, duration: progress.duration * 1000,
                         } }));
                         set({ playbackHistory: await readPlaybackHistoryFromStorage() });
-                    } else if (!Platform.isTV && await radioPlayback.hasOrphanedTracks(tpQueue, activeIndex)) {
+                    } else if (await radioPlayback.hasOrphanedTracks(tpQueue, activeIndex)) {
                         await TrackPlayer.pause();
                         await TrackPlayer.reset();
                     } else {
@@ -980,7 +1041,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
                                 originalQueue: queueSongs,
                                 currentIndex: queueSongs.length > 0 ? clampedIndex : -1,
                                 currentSong,
-                                isPlaying: nativeState.state === State.Playing,
+                                isPlaying: nativeState.state === State.Playing && (!isTelevision || Boolean(currentSong)),
+                                position: restoredPosition ?? state.player.position,
                                 radioPrivate: isRadioTrack(tpQueue[activeIndex]),
                             },
                         }));
@@ -998,7 +1060,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         } catch (error) {
             console.error('[TrackPlayer] Setup error:', error);
         }
-    },
+    }),
 
     // ---- Player actions ----
 
@@ -1220,6 +1282,19 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             }
         }
         get().persistPlaybackSession().catch(console.warn);
+    },
+
+    playQueueIndex: async index => {
+        const wanted = get().player.queue[index]?.id;
+        if (!wanted) throw new Error('La canción ya no está en la cola.');
+        await radioPlayback.endForManualAction(false);
+        await get().ensureNativeQueueSynced();
+        const nativeQueue = await TrackPlayer.getQueue();
+        const nativeIndex = nativeQueue[index]?.id === wanted
+            ? index : nativeQueue.findIndex(track => track.id === wanted);
+        if (nativeIndex < 0) throw new Error('La canción aún no está en la cola nativa.');
+        await TrackPlayer.skip(nativeIndex);
+        await TrackPlayer.play();
     },
 
     playNext: async () => {
@@ -1759,7 +1834,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             }
 
             // ── Pre-fetch n+1 ──
-            if (initialBatch.length > 1) {
+            if (!isTelevision && initialBatch.length > 1) {
                 const nextSong = initialBatch[1];
                 const nextLocal = CacheManager.getLocalUri(nextSong.id, nextSong.suffix);
                 if (!nextLocal) {
@@ -1794,7 +1869,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             const currentQueue = get().player.queue;
             const idx = currentQueue.findIndex((s) => s.id === song.id);
             const nextIdx = idx + 1;
-            if (nextIdx < currentQueue.length) {
+            if (!isTelevision && nextIdx < currentQueue.length) {
                 const nextSong = currentQueue[nextIdx];
                 const nextLocal = CacheManager.getLocalUri(nextSong.id, nextSong.suffix);
                 if (!nextLocal) {
@@ -1886,8 +1961,11 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
             const progress = await TrackPlayer.getProgress().catch(() => null);
             const player = get().player;
             const position = progress ? progress.position * 1000 : player.position;
-            const snapshot = buildPlaybackSessionSnapshot({ ...player, position });
-            if (mode && snapshot) await writePlaybackSessionToStorage(snapshot);
+            if (radioPlayback.active) await radioPlayback.savePosition(position);
+            else {
+                const snapshot = buildPlaybackSessionSnapshot({ ...player, position });
+                if (mode && snapshot) await writePlaybackSessionToStorage(snapshot);
+            }
             await TrackPlayer.reset();
         } finally {
             if (persistSessionTimeout) clearTimeout(persistSessionTimeout);
@@ -1991,7 +2069,7 @@ async function resolveLocalRadioTrack(song: Song, uri: string) {
             : getInfoAsync(uri).then(info => info.exists && !info.isDirectory));
         if (!readable) return null;
         const staged = await offlineStems?.resolve(uri).catch(() => null);
-        return buildTrack(song, staged ?? uri, false);
+        return buildTrack(song, Platform.OS === 'ios' ? await preparedIOSAudio(staged ?? uri) : staged ?? uri, false);
     } catch {
         return null;
     }
@@ -2004,7 +2082,6 @@ function radioPlaybackStorage() {
 const radioPlayback: RadioPlayback<PlaybackSession> = new RadioPlayback({
     native: TrackPlayer,
     async initialize() {
-        if (Platform.isTV) throw new Error('Radio no está disponible en televisión.');
         const store = usePlayerStore.getState();
         if (!store.isTrackPlayerReady) await store.initTrackPlayer();
         if (!usePlayerStore.getState().isTrackPlayerReady) {
@@ -2024,6 +2101,7 @@ const radioPlayback: RadioPlayback<PlaybackSession> = new RadioPlayback({
             TrackPlayer.getProgress(), TrackPlayer.getPlaybackState(),
         ]);
         if (track?.alarmSessionId) throw new Error('La alarma tiene el control del reproductor.');
+        if (isTelevision && !isTVStreamUrl(track?.url)) throw new Error('Elige una canción del servidor para iniciar Radio.');
         const player = usePlayerStore.getState().player;
         const queue = player.queue.length || !track ? player.queue : [track.listeningSong ?? mapNativeTrackToSong(track)];
         const queueIndex = track && index !== undefined && queue[index]?.id === track.id
@@ -2059,6 +2137,9 @@ const radioPlayback: RadioPlayback<PlaybackSession> = new RadioPlayback({
     },
     repeatOff: () => TrackPlayer.setRepeatMode(RepeatMode.Off),
     resolve: (song, localUri) => {
+        if (isTelevision) {
+            return localUri || song.id.startsWith('local-') ? Promise.resolve(null) : resolveTrackForQueue(song, false);
+        }
         if (localUri) return resolveLocalRadioTrack(song, localUri);
         if (useNetworkStore.getState().isOffline) {
             const path = song.id.startsWith('local-') ? song.path : CacheManager.getLocalUri(song.id, song.suffix);
@@ -2087,6 +2168,10 @@ const radioPlayback: RadioPlayback<PlaybackSession> = new RadioPlayback({
         };
     }),
 });
+
+export function endRadioForAlarm(): Promise<void> {
+    return radioPlayback.endForManualAction(false);
+}
 
 function afterRadio(action: () => void): boolean {
     if (!radioPlayback.active) return false;

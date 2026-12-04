@@ -4,6 +4,9 @@ import type { MashupSection, MashupTrack, RawTrackAnalysis } from './types';
 export const MIN_PLAYBACK_RATE = 0.88;
 export const MAX_PLAYBACK_RATE = 1.12;
 export const MAX_PITCH_SEMITONES = 2;
+export const MIN_VOCAL_RATE = 0.94;
+export const MAX_VOCAL_RATE = 1.06;
+export const MAX_VOCAL_PITCH = 1;
 export const MIN_SIGNAL_CONFIDENCE = 0.55;
 
 export const clamp = (value: number, minimum: number, maximum: number) => { 'worklet'; return Math.min(maximum, Math.max(minimum, value)); };
@@ -209,10 +212,15 @@ export function camelotAffinity(a: string | null, b: string | null): number | nu
   return steps === 2 && sameMode ? 0.45 : 0.10;
 }
 
-export function musicalPitch(base: MashupTrack, layer: MashupTrack, baseShift = 0) {
+export function musicalPitch(base: MashupTrack, layer: MashupTrack, baseShift = 0, maximumShift = MAX_PITCH_SEMITONES) {
   const confident = base.analysis.keyConfidence >= MIN_SIGNAL_CONFIDENCE && layer.analysis.keyConfidence >= MIN_SIGNAL_CONFIDENCE;
   const reference = shiftedCamelot(base.analysis.camelot, baseShift);
   if (!confident || !reference || !layer.analysis.camelot) return { semitones: 0, affinity: null };
-  return [0, -1, 1, -2, 2].map(semitones => ({ semitones, affinity: camelotAffinity(reference, shiftedCamelot(layer.analysis.camelot, semitones)) ?? 0 }))
-    .reduce((best, option) => best.affinity - Math.abs(best.semitones) * 0.12 >= option.affinity - Math.abs(option.semitones) * 0.12 ? best : option);
+  return [0, -1, 1, -2, 2].filter(semitones => Math.abs(semitones) <= maximumShift)
+    .map(semitones => ({ semitones, affinity: camelotAffinity(reference, shiftedCamelot(layer.analysis.camelot, semitones)) ?? 0 }))
+    .reduce((best, option) => best.affinity - Math.abs(best.semitones) * 0.19 >= option.affinity - Math.abs(option.semitones) * 0.19 ? best : option);
+}
+
+export function vocalTransformationCost(rate: number, pitch: number) {
+  return Math.min(1, Math.abs(Math.log2(rate)) * 5 + Math.abs(pitch) * 0.32);
 }

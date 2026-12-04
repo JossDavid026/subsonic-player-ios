@@ -161,8 +161,9 @@ export function selectRecording(track, candidates) {
 }
 
 export const MAX_PLAYLIST_CSV_ROWS = 5000;
+const COMPARISON_BATCH_SIZE = 128;
 
-export function comparePlaylistCsv(csv, songs) {
+function* comparePlaylistCsvBatches(csv, songs) {
   const rows = parseCsv(csv, { maxRows: MAX_PLAYLIST_CSV_ROWS });
   if (!rows.length) throw Object.assign(new Error('CSV vacío'), { code: 'csv_empty_or_unreadable' });
   const columns = detectColumns(Object.keys(rows[0]));
@@ -174,7 +175,8 @@ export function comparePlaylistCsv(csv, songs) {
     if (!map.has(key)) map.set(key, new Map());
     map.get(key).set(song.id, song);
   };
-  for (const song of songs) {
+  for (const [position, song] of songs.entries()) {
+    if (position && position % COMPARISON_BATCH_SIZE === 0) yield;
     if (!song?.id) continue;
     index(byTitle, metadata(song.title), song);
     for (const code of [song.isrc, song.isrcs].flat().map(recordingCode)) index(byIsrc, code, song);
@@ -182,7 +184,8 @@ export function comparePlaylistCsv(csv, songs) {
   const result = { matched: 0, ignored: 0, duplicates: 0, missing: [], ambiguous: [] };
   const seenRows = new Set();
   const matchedIds = new Set();
-  for (const row of rows) {
+  for (const [position, row] of rows.entries()) {
+    if (position && position % COMPARISON_BATCH_SIZE === 0) yield;
     const track = readRow(row, columns);
     const title = metadata(track.title);
     if (!title) {
@@ -215,4 +218,22 @@ export function comparePlaylistCsv(csv, songs) {
   }
   if (result.ignored === rows.length) throw Object.assign(new Error('CSV sin pistas'), { code: 'csv_no_usable_rows' });
   return result;
+}
+
+export function comparePlaylistCsv(csv, songs) {
+  const comparison = comparePlaylistCsvBatches(csv, songs);
+  let step = comparison.next();
+  while (!step.done) step = comparison.next();
+  return step.value;
+}
+
+export async function comparePlaylistCsvAsync(csv, songs, signal) {
+  const comparison = comparePlaylistCsvBatches(csv, songs);
+  while (!signal.aborted) {
+    // Let the UI handle a tap between batches.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (signal.aborted) return;
+    const step = comparison.next();
+    if (step.done) return step.value;
+  }
 }

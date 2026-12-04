@@ -1,9 +1,11 @@
 //! SCNet separation and offline remezcla from local, content-addressed audio.
 
+mod backend;
 mod mix;
 mod scnet;
 mod storage;
 use automix_codec::Quality;
+pub use backend::BackendReport;
 pub use mix::{
     StemMix, StemReader, render, render_comparison, render_comparison_source, render_saved,
     render_saved_source, render_with_progress,
@@ -44,12 +46,12 @@ impl Error for Interrupted {}
 pub struct Control {
     cancelled: AtomicBool,
     run: RunOptions<NoSelectedOutputs>,
+    prefer_nnapi: AtomicBool,
     #[cfg(feature = "benchmark")]
-    benchmark: Benchmark,
+    benchmark: Option<Benchmark>,
 }
 
 #[cfg(feature = "benchmark")]
-#[derive(Default)]
 struct Benchmark {
     nnapi: bool,
     profile: Option<PathBuf>,
@@ -60,14 +62,19 @@ impl Control {
         Ok(Self {
             cancelled: AtomicBool::new(false),
             run: RunOptions::new()?,
+            prefer_nnapi: AtomicBool::new(cfg!(target_os = "android")),
             #[cfg(feature = "benchmark")]
-            benchmark: Benchmark::default(),
+            benchmark: None,
         })
+    }
+
+    pub fn set_nnapi_preference(&self, prefer_nnapi: bool) {
+        self.prefer_nnapi.store(prefer_nnapi, Ordering::Release);
     }
 
     #[cfg(feature = "benchmark")]
     pub fn with_benchmark(mut self, nnapi: bool, profile: Option<PathBuf>) -> Self {
-        self.benchmark = Benchmark { nnapi, profile };
+        self.benchmark = Some(Benchmark { nnapi, profile });
         self
     }
 
@@ -155,17 +162,22 @@ fn stage_pcm(
 fn atomic_write(path: &Path, write: impl FnOnce(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
     let temporary = path.with_extension("part");
     let result = (|| {
-        let mut writer = BufWriter::new(File::create(&temporary)?);
+        let mut writer =
+            BufWriter::new(File::create(&temporary).map_err(stem_io("crear temporal de stems"))?);
         write(&mut writer)?;
         writer.flush()?;
         writer.get_ref().sync_all()?;
-        fs::rename(&temporary, path)?;
+        fs::rename(&temporary, path).map_err(stem_io("publicar archivo de stems"))?;
         Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(temporary);
     }
     result
+}
+
+fn stem_io(operation: &'static str) -> impl FnOnce(io::Error) -> io::Error {
+    move |error| io::Error::new(error.kind(), format!("No se pudo {operation}: {error}"))
 }
 
 fn chunk_path(directory: &Path, index: usize) -> PathBuf {
@@ -189,6 +201,7 @@ pub struct Prepared {
     pub seconds: f64,
     pub chunks: usize,
     pub inferred: usize,
+    pub backend: BackendReport,
 }
 
 pub enum PreparationProgress {
@@ -255,7 +268,7 @@ pub fn prepare_with_quality(
     quality: Option<Quality>,
     mut progress: impl FnMut(PreparationProgress),
 ) -> Result<Prepared> {
-    let mut file = File::open(source)?;
+    let mut file = File::open(source).map_err(stem_io("abrir el audio de origen"))?;
     let bytes = file.metadata()?.len();
     progress(PreparationProgress::Verify(0, bytes));
     let hash = Fingerprint::read_progress(&mut file, |done| {
@@ -268,7 +281,7 @@ pub fn prepare_with_quality(
     .sha256;
     control.check()?;
     let directory = cache.join(&hash);
-    fs::create_dir_all(&directory)?;
+    fs::create_dir_all(&directory).map_err(stem_io("crear la caché de stems"))?;
     if let Some(existing) = storage::Storage::read(&directory)
         .ok()
         .filter(|stored| stored.complete(&directory))
@@ -294,6 +307,7 @@ pub fn prepare_with_quality(
             seconds: audio.frames as f64 / f64::from(RATE),
             chunks: total,
             inferred: 0,
+            backend: BackendReport::cache(),
         });
     }
     let audio_path = directory.join("audio.json");
@@ -312,8 +326,11 @@ pub fn prepare_with_quality(
     };
     let total = chunks(audio.frames);
     let mut session = None;
-    let mut original = BufReader::new(File::open(directory.join("source.f32"))?);
+    let mut original = BufReader::new(
+        File::open(directory.join("source.f32")).map_err(stem_io("abrir el audio intermedio"))?,
+    );
     let mut inferred = 0;
+    let mut backend = BackendReport::cache();
     progress(PreparationProgress::Separate {
         done: 0,
         total,
@@ -328,7 +345,7 @@ pub fn prepare_with_quality(
         {
             let session = match &mut session {
                 Some(session) => session,
-                slot @ None => slot.insert(Scnet::open(model, threads, control)?),
+                slot @ None => slot.insert(Scnet::new(model, &directory, threads, control)),
             };
             original.seek(SeekFrom::Start((index * STEP * size_of::<Frame>()) as u64))?;
             let mut segment = vec![[0.0; 2]; length];
@@ -347,6 +364,7 @@ pub fn prepare_with_quality(
                 Ok(())
             })?;
             inferred += 1;
+            backend.record(session.report());
         }
         progress(PreparationProgress::Separate {
             done: index + 1,
@@ -373,6 +391,7 @@ pub fn prepare_with_quality(
         seconds: audio.frames as f64 / f64::from(RATE),
         chunks: total,
         inferred,
+        backend: backend.with_reused_blocks(total - inferred),
     })
 }
 
@@ -393,6 +412,22 @@ pub fn convert_storage(
     storage::store(directory, &audio, quality, || control.check(), progress)
 }
 
+/// Whether the complete separated audio is present, including uncompressed caches.
+pub fn is_prepared(directory: &Path) -> bool {
+    if let Ok(storage) = storage::Storage::read(directory) {
+        if storage.complete(directory) {
+            return true;
+        }
+    }
+    read_audio(directory).is_ok_and(|audio| {
+        (0..chunks(audio.frames)).all(|index| {
+            fs::metadata(chunk_path(directory, index)).is_ok_and(|metadata| {
+                metadata.len() == (frame_count(audio.frames, index) * size_of::<StemFrame>()) as u64
+            })
+        })
+    })
+}
+
 fn read_audio(directory: &Path) -> Result<Audio> {
     let audio: Audio =
         serde_json::from_reader(BufReader::new(File::open(directory.join("audio.json"))?))?;
@@ -403,4 +438,32 @@ fn read_audio(directory: &Path) -> Result<Audio> {
         return Err("Incomplete SCNet source cache".into());
     }
     Ok(audio)
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    #[test]
+    fn missing_source_identifies_failed_operation() -> Result<()> {
+        let missing =
+            std::env::temp_dir().join(format!("missing-stem-input-{}.wav", std::process::id()));
+        let prepared = prepare_with_quality(
+            &missing,
+            Path::new("unused-cache"),
+            Path::new("unused-model"),
+            NonZeroUsize::MIN,
+            &Control::new()?,
+            usize::MAX,
+            None,
+            |_| {},
+        );
+        let error = prepared.err().ok_or("A missing file was prepared")?;
+        assert_eq!(
+            error.downcast_ref::<io::Error>().map(io::Error::kind),
+            Some(io::ErrorKind::NotFound)
+        );
+        assert!(error.to_string().contains("abrir el audio de origen"));
+        Ok(())
+    }
 }

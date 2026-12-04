@@ -9,6 +9,7 @@
  *
  * La validación es pura (sin E/S) para poder probarla con `node --test`.
  */
+import { iosDownloadAudio } from './downloadAudioNative';
 import * as LegacyFileSystem from 'expo-file-system/legacy';
 
 export interface TransferProgress {
@@ -25,6 +26,7 @@ export interface Transfer {
     outcome: Promise<TransferOutcome>;
     /** Corta la transferencia nativa. `outcome` se resuelve como `cancelled`. */
     cancel: () => void;
+    finish?: () => void;
 }
 
 /**
@@ -35,7 +37,30 @@ export function startTransfer(
     url: string,
     fileUri: string,
     onProgress?: (progress: TransferProgress) => void,
+    restoreKey?: string,
 ): Transfer {
+    if (iosDownloadAudio && restoreKey) {
+        const native = iosDownloadAudio;
+        const token = fileUri;
+        let polling = false;
+        let finished = false;
+        const timer = onProgress && setInterval(() => {
+            if (polling || finished) return;
+            polling = true;
+            void native.transferProgress(token).then(progress => {
+                if (progress && !finished) onProgress(progress);
+            }).catch(() => {}).finally(() => { polling = false; });
+        }, 350);
+        const outcome = native.start(url, fileUri, restoreKey, token).finally(() => {
+            finished = true;
+            if (timer) clearInterval(timer);
+        });
+        return {
+            outcome,
+            cancel: () => native.cancelTransfer(token),
+            finish: () => native.discardTransfer(url, restoreKey),
+        };
+    }
     let cancelled = false;
     const resumable = LegacyFileSystem.createDownloadResumable(url, fileUri, {}, (data) => {
         if (cancelled) return;

@@ -3,7 +3,7 @@ resolver = "3"
 members = [
     "automix-core", "automix-decode", "automix-dsp", "automix-playback",
     "automix-analyze", "automix-store", "automix-output", "automix-android", "automix-wasm",
-    "automix-stems", "automix-codec", "mashup-render",
+    "automix-stems", "automix-codec", "mashup-render", "automix-ios",
 ]
 
 [workspace.package]

@@ -7,7 +7,7 @@ import { AlarmPlayback, withAlarmPlayerLock } from '../services/AlarmPlayback';
 
 const { AlarmModule } = NativeModules;
 
-export type AlarmMode = 'all_random' | 'playlist' | 'song';
+export type AlarmMode = 'all_random' | 'playlist' | 'song' | 'radio';
 
 export interface Alarm {
     id: string;
@@ -91,7 +91,7 @@ function normalize(alarm: Alarm): Alarm {
 }
 
 function native(): any {
-    if (!AlarmModule?.reconcileAlarms) throw new Error('Las alarmas requieren la versión Android con agenda nativa');
+    if (!AlarmModule?.reconcileAlarms) throw new Error('La agenda nativa de alarmas no está disponible');
     return AlarmModule;
 }
 
@@ -131,7 +131,9 @@ async function reconcile(): Promise<void> {
 async function save(alarm: Alarm): Promise<Alarm> {
     if (alarm.enabled) {
         const permissions = await native().checkAllAlarmPermissions();
-        if (!permissions.canScheduleExactAlarms) throw new Error('Permite Alarmas y recordatorios en Ajustes y vuelve a activar la alarma.');
+        if (!permissions.canScheduleExactAlarms) throw new Error(Platform.OS === 'ios'
+            ? 'Permite las notificaciones de Subsonic Player en Ajustes.'
+            : 'Permite Alarmas y recordatorios en Ajustes y vuelve a activar la alarma.');
         if (!permissions.areNotificationsEnabled) throw new Error('Activa las notificaciones para conservar los controles de la alarma.');
     }
     return normalize(JSON.parse(await native().upsertAlarm(JSON.stringify(alarm))));
@@ -267,7 +269,7 @@ export const useAlarmStore = create<AlarmStore>()(
                     await usePlayerStore.getState().initTrackPlayer();
                     // Native audio may begin while restoration runs. Its JS takeover waits for this lock.
                     if (await AlarmModule?.checkPendingAlarm()) return;
-                    if (Platform?.OS === 'android' && !Platform.isTV) {
+                    if (Platform?.OS === 'android' || Platform?.OS === 'ios') {
                         const { useRadio } = await import('../features/radio/runtime');
                         await useRadio.getState().initialize();
                         if (useRadio.getState().active || await AlarmModule?.checkPendingAlarm()) return;

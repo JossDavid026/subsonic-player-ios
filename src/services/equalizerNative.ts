@@ -40,7 +40,7 @@ interface EqualizerNativeModule {
 }
 
 const native: EqualizerNativeModule | undefined =
-    Platform.OS === 'android' ? (NativeModules.EqualizerModule as EqualizerNativeModule | undefined) : undefined;
+    (Platform.OS === 'android' || Platform.OS === 'ios') ? (NativeModules.EqualizerModule as EqualizerNativeModule | undefined) : undefined;
 
 let supportedCache: boolean | null = null;
 

@@ -22,5 +22,6 @@ interface SoundBridge {
     compareSoundEnhancement?(position: number): Promise<SoundConfiguration>;
 }
 
-const bridge = Platform.OS === 'android' ? NativeModules.TrackPlayerModule as SoundBridge | undefined : undefined;
+const bridge = Platform.OS === 'ios' ? NativeModules.SubsonicAudioProcessing as SoundBridge | undefined
+    : Platform.OS === 'android' ? NativeModules.TrackPlayerModule as SoundBridge | undefined : undefined;
 export const soundEnhancement = typeof bridge?.getSoundEnhancement === 'function' ? bridge : undefined;

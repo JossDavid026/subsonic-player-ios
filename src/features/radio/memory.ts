@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accountStorage as AsyncStorage } from '../../services/tvAccountStorage';
 import type { Song } from '../../types';
 import { defaultRadioSettings, normalizeRadioSettings, type RadioSettings } from './settings';
 import { radioSongKey } from './identity';

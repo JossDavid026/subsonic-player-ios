@@ -1,3 +1,4 @@
+#[path = "whisper/inference.rs"]
 mod inference;
 
 use automix_core::{Frame, PcmSource};

@@ -160,6 +160,10 @@ export class DeemixApiError extends Error {
 async function request(path: string, token: string, init: RequestInit = {}) {
   const url = `${AUTH_API_BASE.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
   const controller = new AbortController();
+  const signal = init.signal;
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort);
   const timeoutId = setTimeout(() => controller.abort(), DEEMIX_API_TIMEOUT_MS);
   let res: Response;
   try {
@@ -173,10 +177,11 @@ async function request(path: string, token: string, init: RequestInit = {}) {
       signal: controller.signal,
     });
   } catch (error: any) {
-    if (error?.name === 'AbortError') throw new Error('Tiempo de espera agotado');
+    if (error?.name === 'AbortError' && !signal?.aborted) throw new Error('Tiempo de espera agotado');
     throw error;
   } finally {
     clearTimeout(timeoutId);
+    signal?.removeEventListener('abort', abort);
   }
 
   if (!res.ok) {
@@ -248,9 +253,10 @@ export const deemixApi = {
 
   createImport(
     token: string,
-    payload: { name: string; csv: string; libraryId?: string; bitrate: number }
+    payload: { name: string; csv: string; libraryId?: string; bitrate: number },
+    signal?: AbortSignal,
   ): Promise<{ import: DeemixImport }> {
-    return request('/v1/library/playlist-imports', token, { method: 'POST', body: JSON.stringify(payload) });
+    return request('/v1/library/playlist-imports', token, { method: 'POST', body: JSON.stringify(payload), signal });
   },
 
   listImports(token: string): Promise<{ imports: DeemixImport[] }> {

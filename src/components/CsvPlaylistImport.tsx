@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { deemixApi, isImportActive, type CsvImportReport, type CsvReportTrack, type DeemixImport } from '../api/deemix';
+import { readCsvFile, useCsvOperation } from '../hooks/useCsvOperation';
+import { withOpacity } from '../theme/chrome';
 import { useAuthStore } from '../store/authStore';
 import { describeDeemixError, useDeemixStore } from '../store/deemixStore';
 import { useDialogStore } from '../store/dialogStore';
@@ -148,31 +150,31 @@ export function CsvPlaylistImport({ onOpenPlaylist }: { onOpenPlaylist?: (id: st
   const importsError = useDeemixStore(state => state.importsError);
   const importCsv = useDeemixStore(state => state.importCsv);
   const downloadAllowed = useDeemixStore(state => state.status?.allowed);
-  const [busy, setBusy] = useState(false);
+  const { busy, run, cancel } = useCsvOperation();
   const active = imports.some(isImportActive);
 
-  async function pickCsv() {
-    if (busy || active) return;
-    setBusy(true);
-    try {
-      const picked = await DocumentPicker.getDocumentAsync({
-        type: ['text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel', 'text/plain', '*/*'],
-        copyToCacheDirectory: true,
-      });
-      if (picked.canceled || !picked.assets?.length) return;
-      const asset = picked.assets[0];
-      if (asset.size && asset.size > MAX_BYTES) {
-        showMessage('El CSV supera el límite de 2 MB');
-        return;
+  function pickCsv() {
+    if (active) return;
+    return run(async signal => {
+      try {
+        const picked = await DocumentPicker.getDocumentAsync({
+          type: ['text/csv', 'text/comma-separated-values', 'application/vnd.ms-excel', 'text/plain', '*/*'],
+          copyToCacheDirectory: true,
+        });
+        if (signal.aborted || picked.canceled || !picked.assets?.length) return;
+        const asset = picked.assets[0];
+        if (asset.size && asset.size > MAX_BYTES) {
+          showMessage('El CSV supera el límite de 2 MB');
+          return;
+        }
+        const csv = await readCsvFile(asset.file ?? asset.uri, signal);
+        if (signal.aborted) return;
+        const result = await importCsv((asset.name || 'Importación').replace(/\.csv$/i, ''), csv, signal);
+        if (!signal.aborted && !result.ok) showMessage('No se pudo importar', result.error);
+      } catch {
+        if (!signal.aborted) showMessage('No se pudo leer el CSV', 'Vuelve a intentarlo o prueba con otro archivo.');
       }
-      const csv = asset.file ? await asset.file.text() : await (await fetch(asset.uri)).text();
-      const result = await importCsv((asset.name || 'Importación').replace(/\.csv$/i, ''), csv);
-      if (!result.ok) showMessage('No se pudo importar', result.error);
-    } catch {
-      showMessage('No se pudo leer el CSV', 'Vuelve a intentarlo o prueba con otro archivo.');
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
@@ -183,14 +185,31 @@ export function CsvPlaylistImport({ onOpenPlaylist }: { onOpenPlaylist?: (id: st
           ? 'Busca en Navidrome, descarga los faltantes y guarda la playlist en segundo plano.'
           : 'Busca en tu biblioteca y guarda la playlist en Navidrome.'}
       </Text>
-      <TouchableOpacity
-        accessibilityRole="button"
-        style={[styles.button, { backgroundColor: colors.primary, opacity: active || busy ? 0.55 : 1 }]}
-        onPress={pickCsv}
-        disabled={active || busy}
-      >
-        {busy ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.buttonLabel}>Seleccionar CSV</Text>}
-      </TouchableOpacity>
+      <View style={styles.pickerActions}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Seleccionar CSV"
+          accessibilityState={{ busy, disabled: active || busy }}
+          style={[styles.button, styles.pickerButton, { backgroundColor: colors.primary, opacity: active || busy ? 0.55 : 1 }]}
+          onPress={pickCsv}
+          disabled={active || busy}
+        >
+          {busy ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.buttonLabel}>Seleccionar CSV</Text>}
+        </TouchableOpacity>
+        {busy && Platform.OS !== 'web' && (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Cancelar importación CSV"
+            style={[styles.button, styles.secondaryButton, {
+              backgroundColor: colors.surfaceElevated ?? colors.surface,
+              borderColor: withOpacity(colors.text, 0.28),
+            }]}
+            onPress={cancel}
+          >
+            <Text style={[styles.buttonLabel, { color: colors.text }]}>Cancelar</Text>
+          </TouchableOpacity>
+        )}
+      </View>
       {!!importsError && <Text style={{ color: colors.textSecondary }}>{importsError}</Text>}
       {imports.map(item => <ImportSummary key={item.id} item={item} onOpenPlaylist={onOpenPlaylist} />)}
     </View>
@@ -203,6 +222,9 @@ const styles = StyleSheet.create({
   label: { fontSize: 14, fontWeight: '600' },
   button: { borderRadius: 10, padding: 12, alignItems: 'center' },
   buttonLabel: { color: '#fff', fontWeight: '700' },
+  pickerActions: { flexDirection: 'row', gap: 8 },
+  pickerButton: { flex: 1, justifyContent: 'center' },
+  secondaryButton: { borderWidth: StyleSheet.hairlineWidth },
   summary: { borderTopWidth: 1, paddingTop: 10, gap: 5 },
   activity: { alignSelf: 'flex-start' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, paddingVertical: 6 },

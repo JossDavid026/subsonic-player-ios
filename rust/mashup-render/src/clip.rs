@@ -158,6 +158,7 @@ impl PreparedClip {
                     self.source_frames,
                     self.end - self.start,
                     self.pitch,
+                    self.stem == Stem::Vocals,
                 )
             })
             .transpose()?;

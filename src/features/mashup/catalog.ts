@@ -33,23 +33,30 @@ export function observeMashupScope(update: (scope: string) => void) {
 
 type SourceList = { id: string; name: string };
 export class MashupCatalog {
-  constructor(private readonly guard: () => void) {}
+  constructor(private readonly guard: () => void, private readonly streamingOnly = false) {}
 
   private async downloads() {
     this.guard();
+    if (this.streamingOnly) return null;
     await useDownloadStore.getState().loadDownloads();
     this.guard();
     return useDownloadStore.getState();
   }
 
   async playlists(): Promise<SourceList[]> {
+    if (this.streamingOnly) {
+      this.guard();
+      const remote = await subsonicApi.getPlaylists();
+      this.guard();
+      return remote;
+    }
     if (useConfigStore.getState().appMode === 'local') {
       await useLocalPlaylistStore.getState().loadPlaylists();
       this.guard();
       return useLocalPlaylistStore.getState().playlists.map(({ id, name }) => ({ id, name }));
     }
     const downloads = await this.downloads();
-    const cached = Object.values(downloads.downloadedPlaylists).map(item => item.playlist);
+    const cached = Object.values(downloads?.downloadedPlaylists ?? {}).map(item => item.playlist);
     if (useNetworkStore.getState().isOffline) return cached;
     try {
       const remote = await subsonicApi.getPlaylists();
@@ -68,7 +75,7 @@ export class MashupCatalog {
     const selected = ids && new Set(ids);
     const lists = await this.playlists();
     check();
-    const local = useConfigStore.getState().appMode === 'local'
+    const local = !this.streamingOnly && useConfigStore.getState().appMode === 'local'
       ? new Map(useLocalPlaylistStore.getState().playlists.map(list => [list.id, list.songs])) : null;
     for (const list of lists) {
       if (selected && !selected.has(list.id)) continue;
@@ -86,7 +93,7 @@ export class MashupCatalog {
     const query = search.trim().toLowerCase();
     const filter = (songs: Song[]) => songs.filter(song => !query ||
       [song.title, song.artist, song.album].some(field => field?.toLowerCase().includes(query)));
-    if (config.appMode === 'local') {
+    if (!this.streamingOnly && config.appMode === 'local') {
       if (id) {
         await useLocalPlaylistStore.getState().loadPlaylists();
         check();
@@ -99,9 +106,9 @@ export class MashupCatalog {
       return filter(useLibraryStore.getState().localSongs);
     }
     const downloads = await this.downloads();
-    const offline = useNetworkStore.getState().isOffline;
+    const offline = !this.streamingOnly && useNetworkStore.getState().isOffline;
     if (id) {
-      const cached = downloads.downloadedPlaylists[id]?.songs;
+      const cached = downloads?.downloadedPlaylists[id]?.songs;
       if (!offline) {
         try {
           const list = await subsonicApi.getPlaylist(id);
@@ -112,7 +119,7 @@ export class MashupCatalog {
       if (!cached) throw new Error('Esta playlist necesita conexión al servidor.');
       return filter(cached);
     }
-    const songs = new Map(Object.values(downloads.downloadedSongs).map(({ song }) => [song.id, song]));
+    const songs = new Map(Object.values(downloads?.downloadedSongs ?? {}).map(({ song }) => [song.id, song]));
     if (!offline && query) {
       const result = await subsonicApi.search(search.trim(), 80);
       for (const song of result.song ?? []) songs.set(song.id, song);
@@ -146,10 +153,10 @@ export class MashupCatalog {
   /** Bounded, unpersonalized server sample. Sorting and listening signals stay on the phone. */
   async librarySample(size: number): Promise<Song[]> {
     this.guard();
-    if (useConfigStore.getState().appMode === 'local') return this.songs();
+    if (!this.streamingOnly && useConfigStore.getState().appMode === 'local') return this.songs();
     const downloads = await this.downloads();
-    const songs = new Map(Object.values(downloads.downloadedSongs).map(({ song }) => [song.id, song]));
-    if (!useNetworkStore.getState().isOffline) {
+    const songs = new Map(Object.values(downloads?.downloadedSongs ?? {}).map(({ song }) => [song.id, song]));
+    if (this.streamingOnly || !useNetworkStore.getState().isOffline) {
       try {
         const page = await subsonicApi.getRandomSongs(size);
         this.guard();
@@ -171,6 +178,7 @@ export class MashupCatalog {
 
   /** Uses only the selected library's owned offline copy or the scoped Mashup cache. */
   localAudio(song: Song, ownedOnly = false): string | null {
+    if (this.streamingOnly) return null;
     if (useConfigStore.getState().appMode === 'local') {
       if (song.path?.startsWith('/')) return 'file://' + song.path;
       return song.path && /^(file|content):\/\//.test(song.path) ? song.path : null;
@@ -197,6 +205,7 @@ export class MashupCatalog {
 
   async audio(song: Song): Promise<string> {
     this.guard();
+    if (this.streamingOnly) throw new Error('El catálogo de streaming solo ofrece metadatos.');
     if (useConfigStore.getState().appMode === 'local') {
       const path = song.path;
       if (path?.startsWith('/')) return 'file://' + path;

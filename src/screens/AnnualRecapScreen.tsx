@@ -11,6 +11,9 @@ import { useRecapDate } from '../features/listening/useRecapDate';
 import { AlbumArt } from '../components/AlbumArt';
 import { ScreenHeader, HeaderIconButton } from '../components/ScreenHeader';
 import { InlineNotice } from '../components/InlineNotice';
+import { RECAP_YEAR } from '../features/recap/availability';
+import { useRecapAvailability } from '../features/recap/RecapAvailability';
+import { RecapLaunch } from '../features/recap/RecapLaunch';
 
 const months = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 const number = (value: number) => Math.floor(value).toLocaleString('es-MX');
@@ -18,6 +21,15 @@ const number = (value: number) => Math.floor(value).toLocaleString('es-MX');
 export function AnnualRecapScreen({ navigation, route }: { navigation?: any; route?: { params?: { year?: number } } }) {
   const now = useRecapDate();
   const [year, setYear] = useState(route?.params?.year || featuredRecapYear(now));
+  const { available, canOpen } = useRecapAvailability();
+  const goBack = () => navigation?.goBack();
+  if (year === RECAP_YEAR && (!available || !canOpen())) return <RecapLaunch onClose={goBack} />;
+  return <AnnualRecapContent now={now} year={year} setYear={setYear} goBack={goBack} />;
+}
+
+function AnnualRecapContent({ now, year, setYear, goBack }: {
+  now: Date; year: number; setYear: (year: number) => void; goBack: () => void;
+}) {
   const [shareError, setShareError] = useState<string | null>(null);
   const journal = useListeningStatsStore();
   const { token, user } = useAuthStore();
@@ -46,7 +58,7 @@ export function AnnualRecapScreen({ navigation, route }: { navigation?: any; rou
   return <ScrollView style={{ flex: 1, backgroundColor: chrome.sheetSurface }}
     contentContainerStyle={{ paddingBottom: insets.bottom + 28, paddingLeft: insets.left, paddingRight: insets.right }}
     refreshControl={<RefreshControl refreshing={journal.syncing} onRefresh={refresh} tintColor={theme.colors.primary} />}>
-    <ScreenHeader title="Tu año en música" eyebrow={available ? 'Tu resumen anual' : 'El resumen está en marcha'} onBack={() => navigation?.goBack()}
+    <ScreenHeader title="Tu año en música" eyebrow={available ? 'Tu resumen anual' : 'El resumen está en marcha'} onBack={goBack}
       actions={<HeaderIconButton icon="refresh" label="Sincronizar escuchas" onPress={() => { void refresh(); }} />} />
     <View style={styles.content}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.yearList}>

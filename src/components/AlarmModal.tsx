@@ -17,6 +17,7 @@ import {
     KeyboardAvoidingView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { isTelevision } from '../services/television';
 import { useThemeStore, useAlarmStore, useLibraryStore, useConfigStore } from '../store';
 import { AlarmSurface } from './AlarmSurface';
 import { getThemeChrome } from '../theme/chrome';
@@ -561,6 +562,7 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
     };
 
     const getModeLabel = () => {
+        if (selectedMode === 'radio') return 'Radio según la hora';
         if (selectedMode === 'all_random') {
             if (appMode === 'local') return 'Tu música local';
             return 'Toda la música (Aleatorio)';
@@ -785,6 +787,24 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                                         </View>
                                         {selectedMode === 'all_random' && <Ionicons name="checkmark-circle" size={22} color={colors.primary} />}
                                     </TouchableOpacity>
+
+                                    {(Platform.OS === 'ios' || Platform.OS === 'android' && !isTelevision) && (
+                                        <TouchableOpacity accessibilityRole="radio" accessibilityState={{ checked: selectedMode === 'radio' }}
+                                            style={[styles.musicOptionRow, {
+                                                backgroundColor: selectedMode === 'radio' ? chrome.primarySoft : 'transparent',
+                                                borderColor: selectedMode === 'radio' ? colors.primary : chrome.border,
+                                            }]}
+                                            onPress={() => setSelectedMode('radio')}>
+                                            <View style={[styles.musicOptionIcon, { backgroundColor: chrome.primarySoft }]}>
+                                                <Ionicons name="radio-outline" size={20} color={colors.primary} />
+                                            </View>
+                                            <View style={styles.musicOptionInfo}>
+                                                <Text style={[styles.musicOptionTitle, { color: colors.text }]}>Radio</Text>
+                                                <Text style={[styles.musicOptionSub, { color: colors.textSecondary }]}>Música según la hora de la alarma</Text>
+                                            </View>
+                                            {selectedMode === 'radio' && <Ionicons name="checkmark-circle" size={22} color={colors.primary} />}
+                                        </TouchableOpacity>
+                                    )}
 
                                     <TouchableOpacity
                                         style={[styles.musicOptionRow, {

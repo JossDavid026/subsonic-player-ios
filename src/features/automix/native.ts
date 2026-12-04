@@ -1,4 +1,5 @@
 import { NativeModules, Platform } from 'react-native';
+import { isTelevision } from '../../services/television';
 
 export enum AnalysisStatus {
     Unavailable = -1,
@@ -33,7 +34,8 @@ interface AutoMixBridge {
     publishAutoMixDownload(temporary: string, destination: string, expected: string, bytes: number): Promise<void>;
 }
 
-const bridge = Platform.OS === 'android' ? NativeModules.TrackPlayerModule as AutoMixBridge | undefined : undefined;
+const bridge = Platform.OS === 'ios' ? NativeModules.SubsonicAudioProcessing as AutoMixBridge | undefined
+    : Platform.OS === 'android' && !isTelevision ? NativeModules.TrackPlayerModule as AutoMixBridge | undefined : undefined;
 export const autoMix = typeof bridge?.getAutoMixConfiguration === 'function' ? bridge : undefined;
 
 export { offlineStems, onPreparationResume, onStemTransferPaused } from './stemsNative';

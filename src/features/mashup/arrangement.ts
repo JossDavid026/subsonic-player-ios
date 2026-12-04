@@ -1,6 +1,6 @@
 import { camelotAffinity, clamp, distanceToGrid, finite, lowerBound, MAX_PITCH_SEMITONES,
   MAX_PLAYBACK_RATE, measureWindow, MIN_PLAYBACK_RATE, MIN_SIGNAL_CONFIDENCE, observedBpm,
-  shiftedCamelot, tempoMatch } from './music';
+  shiftedCamelot, tempoMatch, vocalTransformationCost } from './music';
 import { carriesVocals, hasTimedVocals, vocalEvidenceAt, vocalPhraseBoundary, vocalWindowFit, wordCut } from './linguistics';
 import type { MashupArrangement, MashupClip, MashupEvaluation, MashupIssue, MashupPlanningQuality,
   MashupStem, MashupTrack } from './types';
@@ -242,6 +242,7 @@ export function evaluateMashup(arrangement: MashupArrangement, tracks: readonly 
   const continuityScores: number[] = [];
   const transitionScores: number[] = [];
   const vocalStructure: number[] = [];
+  const vocalTransformations: number[] = [];
   const quality = arrangement.quality ?? 'rapid';
   let vocalConflicts = 0;
   let response: MashupEvaluation['vocalResponse'];
@@ -249,6 +250,9 @@ export function evaluateMashup(arrangement: MashupArrangement, tracks: readonly 
   for (const [index, clip] of arrangement.clips.entries()) {
     const track = byId.get(clip.trackId);
     if (!track || !stems.has(clip.stem)) continue;
+    if (arrangement.mode !== 'manual' && carriesVocals(clip.stem) && clip.trackId !== arrangement.baseId) {
+      vocalTransformations.push(vocalTransformationCost(clip.playbackRate, clip.pitchSemitones));
+    }
     if (clip.stem === 'mix' && !track.hasStems) issues.push(issue('missing-stem', 'warning', clip.trackId, clip.id));
     if (carriesVocals(clip.stem) && track.linguistics) {
       const start = wordCut(track, clip.sourceStartSeconds, 'start');
@@ -270,7 +274,7 @@ export function evaluateMashup(arrangement: MashupArrangement, tracks: readonly 
       const phase = distanceToGrid(baseTrack.analysis.downbeats, sourceAt(base, clip.timelineStartSeconds));
       const fadeScore = clip.fadeInSeconds >= 0.015 && clip.fadeOutSeconds >= 0.015 ? 1 : 0.45;
       const entryScore = track.analysis.downbeats.length < 2 || baseTrack.analysis.downbeats.length < 2 ? 0.5 :
-        (phase <= 0.08 && distanceToGrid(track.analysis.downbeats, clip.sourceStartSeconds) <= 0.08 ? 1 : 0.40);
+        (rhythm != null && rhythm >= 0.92 || phase <= 0.08 && distanceToGrid(track.analysis.downbeats, clip.sourceStartSeconds) <= 0.08 ? 1 : 0.40);
       transitionScores.push(fadeScore * 0.35 + entryScore * 0.65);
       if (entryScore < 0.5 || fadeScore < 0.5) issues.push(issue('transition', 'warning', clip.trackId, clip.id));
       const layerEnergy = measureWindow(track, clip.sourceStartSeconds, sourceEnd(clip)).energy;
@@ -318,7 +322,8 @@ export function evaluateMashup(arrangement: MashupArrangement, tracks: readonly 
   }
   const rhythm = avg(rhythmScores, 0.55);
   const harmony = avg(harmonyScores, 0.85);
-  const vocals = clamp(1 - vocalConflicts * (arrangement.vocalStrategy === 'overlap' ? 0.08 : 0.27), 0, 1);
+  const vocals = clamp(1 - vocalConflicts * (arrangement.vocalStrategy === 'overlap' ? 0.08 : 0.27) -
+    0.2 * avg(vocalTransformations, 0), 0, 1);
   const peak = estimatedHeadroom(arrangement.clips);
   if (peak > 1) issues.push(issue('headroom', 'warning'));
   const density = clamp(1 - crowding * 0.65 - Math.max(0, peak - 1) * 0.3, 0, 1);

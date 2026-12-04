@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { createLoader } = require('./helpers/load-typescript.cjs');
 
 const load = createLoader();
-const { detectVocalEvents, vocalEvidenceAt, vocalWindowFit, wordCut } = load('src/features/mashup/linguistics.ts');
+const { detectVocalEvents, estimatedVocalBoundary, vocalClipEdges, vocalEvidenceAt, vocalWindowFit, wordCut } = load('src/features/mashup/linguistics.ts');
 const { discoverMashup, evaluateMashup, planMashup, toMashupTrack, validateMashup } = load('src/features/mashup/planner.ts');
 
 const duration = 88;
@@ -126,6 +126,38 @@ test('el corte fiable muestra un compás alternativo y conserva la edición manu
   assert.equal(wordCut(uncertain, 4, 'start'), undefined);
   const safe = { ...candidate.arrangement, clips: [clips[0], { ...clips[1], sourceStartSeconds: warning.suggestedSourceSeconds }] };
   assert.ok(!evaluateMashup(safe, [base, notes]).issues.some(issue => issue.code === 'word-cut'));
+});
+
+test('usa las líneas LRC y la transcripción para cortar antes y después de una frase completa', () => {
+  const singer = track('vocal');
+  const lrc = evidence(singer, [
+    observation('line', 'Empieza la frase', 8.5, undefined, 0.67),
+    observation('line', 'La siguiente línea', 15.5, undefined, 0.67),
+  ], { source: 'lrc' });
+  assert.deepEqual(vocalClipEdges(lrc, 8, 16, 'rapid'), { start: 8.38, end: 15.38, timed: true, blocked: false });
+  const transcript = evidence(singer, [
+    observation('segment', 'Primera frase', 7.61, 8.35),
+    observation('segment', 'Siguiente frase', 8.8, 15.6),
+    observation('segment', 'Otra frase', 15.9, 16.6),
+  ]);
+  const edges = vocalClipEdges(transcript, 8, 16, 'rapid');
+  assert.ok(!edges.blocked && edges.start > 8.35 && edges.start < 8.8 && edges.end > 15.6 && edges.end < 15.9);
+  assert.ok(vocalClipEdges(transcript, 10, 12, 'rapid').blocked);
+  const analyzed = track('musical', { drop: 14 });
+  assert.ok(estimatedVocalBoundary(analyzed, 14, 'start') > estimatedVocalBoundary(analyzed, 16, 'start'));
+});
+
+test('el plan conserva el desfase de la entrada vocal LRC respecto al compás de la base', () => {
+  const base = track('base');
+  const singer = track('vocal');
+  const lrc = evidence(singer, Array.from({ length: 21 }, (_, index) =>
+    observation('line', 'Una frase completa', index * 4 + 0.5, undefined, 0.67)), { source: 'lrc' });
+  const result = planMashup({ mode: 'automatic', tracks: [base, lrc], baseId: base.song.id });
+  const [backing, vocal] = result.candidates.find(item => item.arrangement.clips[1].stem === 'vocals').arrangement.clips;
+  const sourcePhase = vocal.sourceStartSeconds % 2;
+  const basePhase = (backing.sourceStartSeconds + vocal.timelineStartSeconds) % 2;
+  assert.ok(Math.abs(sourcePhase - 0.38) < 0.001);
+  assert.ok(Math.abs(sourcePhase - basePhase) < 0.001);
 });
 
 test('la evaluación detallada proyecta las voces a distinta velocidad y pondera fades y automatización', () => {

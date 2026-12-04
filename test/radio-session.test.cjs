@@ -59,6 +59,7 @@ function device() {
   function boot() {
     const loader = createLoader({
       'expo-crypto': { randomUUID: () => '00000000-0000-4000-8000-000000000001' },
+      'react-native': { Platform: { isTV: false } },
       'expo-file-system/legacy': { getInfoAsync: async uri => ({ exists: playable.has(uri), isDirectory:false }) },
       '@react-native-async-storage/async-storage': { async getItem(k){return storage.get(k) ?? null;},
         async setItem(k,v){storage.set(k,v);}, async removeItem(k){storage.delete(k);} },

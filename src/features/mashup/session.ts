@@ -4,11 +4,11 @@ import TrackPlayer, { Event } from 'react-native-track-player';
 import type { Song } from '../../types';
 import { offlineStems, playlistStemSong } from '../automix/stemsNative';
 import { MashupCatalog, catalogScope, observeMashupScope } from './catalog';
-import { chooseLanguageEvidence, defaultLanguageStatus, hasTranscriptEvidence, linesForRecording, lrcForTrack, matchesDuration,
+import { chooseLanguageEvidence, defaultLanguageStatus, linesForRecording, lrcForTrack, matchesDuration,
   type LrcEvidence, type MashupLanguageStatus, type WhisperModelAction, type WhisperMode } from './languageSources';
 import { detectVocalEvents, LINGUISTIC_DETECTOR_VERSION } from './linguistics';
 import { bridge, type MusicNotes } from './native';
-import { discoverMashupAsync, evaluateMashup, planMashupAsync, toMashupTrack, validateMashup } from './planner';
+import { arrangementContentSignature, discoverMashupAsync, evaluateMashup, planMashupAsync, toMashupTrack, validateMashup } from './planner';
 import { type Progress, prepareStems } from './preparation';
 import { history, record, type MashupHistory } from './history';
 import type { MashupArrangement, MashupCandidate, MashupIssue, MashupLinguisticEvidence, MashupMode, MashupPlanningQuality, MashupTrack } from './types';
@@ -34,12 +34,22 @@ export interface MashupDraft {
 export interface SavedMashup {
   id: string; name: string; createdAt: number; durationSeconds: number; mode: MashupMode;
 }
-interface Artifact { uri: string; key: string; saved: boolean; metrics: {peak: number; frames: number; sampleRate: number; rms?: number; truePeak?: number; attenuationDb?: number} }
+interface Artifact { uri: string; key: string; saved: boolean; engineVersion: number;
+  metrics: {peak: number; frames: number; sampleRate: number; rms?: number; truePeak?: number; attenuationDb?: number} }
+const renderEngineVersion = 2;
 type AudioInput = { track: MashupTrack; uri: string };
+
+export function shownMashupProposals(draft: MashupDraft) {
+  const signatures = draft.candidates.flatMap(candidate => draft.origin === 'surprise'
+    ? candidate.combinationSignature ? [candidate.combinationSignature] : []
+    : [arrangementContentSignature(candidate.arrangement)]);
+  return [...new Set([...(draft.excluded ?? []), ...signatures])];
+}
+
 const musicalError = (issues: readonly MashupIssue[]) => {
   const names: Partial<Record<MashupIssue['code'], string>> = {
     'missing-stem': 'Faltan stems para separar las capas.',
-    'alternatives-exhausted': 'Se han agotado las combinaciones compatibles con esta selección.',
+    'alternatives-exhausted': 'No quedan propuestas nuevas en esta búsqueda. Puedes conservar la actual o cambiar las canciones.',
     'selection': 'Selecciona una base y al menos otra canción.',
     'tempo-conflict': 'Los tempos exceden el margen de sincronización.',
     'invalid-timing': 'Un fragmento rebasa la duración disponible.',
@@ -48,6 +58,15 @@ const musicalError = (issues: readonly MashupIssue[]) => {
   };
   return issues.map(item => names[item.code]).find(Boolean) || 'No hay un arreglo viable con estos fragmentos y fuentes.';
 };
+
+export class MashupAlternativesExhaustedError extends Error {
+  constructor(issues: readonly MashupIssue[]) { super(musicalError(issues)); }
+}
+
+function searchError(issues: readonly MashupIssue[]) {
+  return issues.some(item => item.code === 'alternatives-exhausted')
+    ? new MashupAlternativesExhaustedError(issues) : new Error(musicalError(issues));
+}
 function requireBridge() {
   if (!bridge) throw new Error('Mashup requiere el módulo móvil Android.');
   return bridge;
@@ -158,14 +177,13 @@ export class MashupSession {
   private async evidence(input: AudioInput, status: MashupLanguageStatus, automatic: boolean, epoch: number) {
     const { track, uri } = input;
     if (!this.native.languageEvidence) return track;
-    const considerWhisper = status.mode !== 'off' && status.supported;
     let whisper: MashupLinguisticEvidence | undefined;
     let lrc: LrcEvidence | undefined;
     try {
-      ({ whisper, lrc } = JSON.parse(await this.native.languageEvidence(this.scope, uri, track.fingerprint, considerWhisper)));
+      ({ whisper, lrc } = JSON.parse(await this.native.languageEvidence(this.scope, uri, track.fingerprint, status.supported)));
       this.guard(epoch);
-      if (whisper?.state === 'ready' && hasTranscriptEvidence(whisper)) return this.withLanguage(input, whisper, status.quality);
-      if (track.song.id.startsWith('local-') && lrc?.provenance !== 'selected') {
+      if (lrc?.provenance === 'selected') return this.withLanguage(input, lrc, status.quality);
+      if (track.song.id.startsWith('local-')) {
         const raw = await this.native.readMashupLrc?.(uri, true);
         this.guard(epoch);
         const record = raw && lrcForTrack(linesForRecording(raw, track), track, 'sidecar');
@@ -241,7 +259,7 @@ export class MashupSession {
       ...item, combinationSignature: reference.combinationSignature, sourceIds: reference.sourceIds,
       arrangement: { ...item.arrangement, selectionOrigin: 'discovery' as const },
     })) : result.candidates;
-    return { ...next, id: randomUUID(), baseId, quality, candidates, excluded: [] };
+    return { ...next, id: randomUUID(), baseId, quality, candidates, excluded: shownMashupProposals(draft) };
   }
 
   private async readTrack(song: Song, epoch: number) {
@@ -293,7 +311,7 @@ export class MashupSession {
       sources: {}, warnings, excluded: [], position, quality: status.quality };
   }
 
-  async surprise(options: DiscoveryOptions, stage: Progress, previous?: MashupCandidate): Promise<MashupDraft> {
+  async surprise(options: DiscoveryOptions, stage: Progress, previous?: MashupCandidate, excluded: string[] = []): Promise<MashupDraft> {
     const epoch = this.epoch;
     const guard = () => this.guard(epoch);
     await this.connect();
@@ -334,10 +352,11 @@ export class MashupSession {
     if (!this.native.stemSupport && inputs.every(input => !input.track.hasStems)) throw new Error('Este dispositivo no puede separar los stems de la selección.');
     // Discover with attainable roles; materialize only the winning sources and verify their actual stems.
     const result = await discoverMashupAsync({ tracks: inputs.map(input => ({ track: { ...input.track, hasStems: input.track.hasStems || this.native.stemSupport }, sourceIds: input.sourceIds })),
-      sourceIds: allowed.map(list => list.id), previous, history: past, requestedTrackCount: options.count, maximumLayers: options.maxLayers,
+      sourceIds: allowed.map(list => list.id), previous, history: past, excludeCombinations: excluded,
+      requestedTrackCount: options.count, maximumLayers: options.maxLayers,
       avoidRecent: options.avoidRecent ?? true, avoidCombinations: options.avoidCombinations ?? true, priority: options.variety === false ? 'compatibility' : 'variety' }, guard);
     const best = result.candidates[0];
-    if (!best) throw new Error(musicalError(result.issues));
+    if (!best) throw searchError(result.issues);
     const selected = new Set(best.arrangement.clips.map(clip => clip.trackId));
     const chosen = inputs.filter(input => selected.has(input.track.song.id));
     await this.separate(chosen, stage, epoch, warnings);
@@ -375,7 +394,7 @@ export class MashupSession {
       });
     }
     const draft: MashupDraft = { id: randomUUID(), baseId: best.arrangement.baseId, mode: best.arrangement.mode,
-      origin: 'surprise', songs: tracks.map(track => track.song), tracks, candidates, warnings, options, excluded: [], position: 0, quality: status.quality,
+      origin: 'surprise', songs: tracks.map(track => track.song), tracks, candidates, warnings, options, excluded, position: 0, quality: status.quality,
       sources: Object.fromEntries([...selected].map(id => [id, members.get(id)!.names])) };
     await this.outcome(draft, 'generated');
     guard();
@@ -385,13 +404,15 @@ export class MashupSession {
   async retry(draft: MashupDraft, stage: Progress, candidateIndex = 0): Promise<MashupDraft> {
     const epoch = this.epoch;
     this.guard(epoch);
+    const excluded = shownMashupProposals(draft);
     if (draft.origin === 'surprise') {
+      const next = await this.surprise(draft.options ?? {}, stage, draft.candidates[candidateIndex], excluded);
+      this.guard(epoch);
       await this.outcome(draft, 'discarded', candidateIndex);
       this.guard(epoch);
-      return this.surprise(draft.options ?? {}, stage, draft.candidates[candidateIndex]);
+      return next;
     }
     stage('Evaluando alternativas con las notas musicales');
-    const excluded = [...new Set([...draft.excluded, ...draft.candidates.map(candidate => candidate.signature)])];
     let previous = draft.candidates[candidateIndex] ?? draft.candidates[0];
     if (previous) {
       const metrics = this.artifacts.get(this.signature(draft, previous.arrangement))?.metrics;
@@ -408,7 +429,7 @@ export class MashupSession {
     const result = await planMashupAsync({ mode: draft.mode, baseId: draft.baseId, tracks: refreshed.tracks, basePositionSeconds: draft.position,
       quality: draft.quality,
       previous, excludeSignatures: excluded, vocalStrategy: previous?.arrangement.vocalStrategy }, () => this.guard(epoch));
-    if (!result.candidates.length) throw new Error(musicalError(result.issues));
+    if (!result.candidates.length) throw searchError(result.issues);
     return { ...refreshed, id: randomUUID(), candidates: result.candidates, excluded };
   }
 
@@ -469,7 +490,7 @@ export class MashupSession {
       }
       const { uri, ...metrics } = JSON.parse(rendered);
       this.guard(epoch);
-      const artifact: Artifact = { uri, key: renderId, saved: false, metrics };
+      const artifact: Artifact = { uri, key: renderId, saved: false, engineVersion: renderEngineVersion, metrics };
       this.artifacts.set(key, artifact);
       return artifact;
     })();
@@ -513,8 +534,8 @@ export class MashupSession {
     });
     const byId = new Map(songs.map(song => [song.id, song]));
     const tracks = draft.tracks.map(track => ({ ...track, song: byId.get(track.song.id)! }));
-    const project = { schemaVersion: 1, engine: { version: 1, format: 'pcm16-wav', ...art.metrics }, renderState: 'ready',
-      audioFile: 'mix.wav', header, draft: { ...draft, songs, tracks, candidates: [candidate] } };
+    const project = { schemaVersion: 1, engine: { version: art.engineVersion, format: 'pcm16-wav', ...art.metrics }, renderState: 'ready',
+      audioFile: 'mix.wav', header, draft: { ...draft, songs, tracks, candidates: [candidate], excluded: shownMashupProposals(draft) } };
     await this.native.save(this.scope, this.id, art.key, art.saved, header.id, JSON.stringify(project));
     await this.outcome(draft, 'saved', index);
   }
@@ -532,7 +553,10 @@ export class MashupSession {
     this.guard();
     if (project.schemaVersion !== 1 || project.header.id !== id) throw new Error('Versión de proyecto no compatible.');
     const draft: MashupDraft = { ...project.draft, id: randomUUID() };
-    if (uri) this.artifacts.set(this.signature(draft, draft.candidates[0].arrangement), { key: id, uri, saved: true, metrics: project.engine });
+    if (uri) {
+      const { version = 1, format, ...metrics } = project.engine;
+      this.artifacts.set(this.signature(draft, draft.candidates[0].arrangement), { key: id, uri, saved: true, engineVersion: version, metrics });
+    }
     return draft;
   }
   async remove(id: string) {

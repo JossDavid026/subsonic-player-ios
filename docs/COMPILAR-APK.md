@@ -2,6 +2,45 @@
 
 ## Resumen
 
+### Release para teléfono 1.9.2
+
+Ejecuta el comando desde `android/` en Completa. Si las dependencias ya están
+instaladas, actualiza el parche de TrackPlayer con
+`node rust/android/patch-track-player.cjs` desde la raíz de la copia de teléfono
+antes de compilar.
+
+```bash
+export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+export DVGUZMAN_KEYSTORE_PROPERTIES=/home/david/.dvguzman/keystore.properties
+./gradlew -Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk-amd64 assembleRelease -PapkPorAbi -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+```
+
+El APK ARM64 sale en `app/build/outputs/apk/release/app-arm64-v8a-release.apk`.
+El código de versión 37 y el certificado dvguzman permiten instalarlo
+encima de 1.9.1 (36). Verifica la versión con `aapt2 dump badging` y la
+firma con `apksigner verify --verbose --print-certs` antes de copiarlo a
+`app/build/outputs/apk/signed/Subsonic-Player-1.9.2-arm64-dvguzman.apk`.
+
+### Release Android TV 1.9.2
+
+Ejecuta este comando desde la raíz del proyecto en Completa.
+
+```bash
+cd android
+ANDROID_HOME=/opt/android-sdk CARGO_BUILD_JOBS=4 CARGO_NET_OFFLINE=true \
+  ./gradlew :app:assembleRelease -PtvRelease \
+  -PreleaseKeystoreProperties=/home/david/.dvguzman/keystore.properties \
+  -Dorg.gradle.java.home=/usr/lib/jvm/java-21-openjdk-amd64 --offline --max-workers=2
+```
+
+`-PtvRelease` genera el APK universal de Android TV en
+`app/build/outputs/apk/release/app-release.apk`. El código de versión 34
+actualiza la 1.9.1.1 (33) del mismo paquete y certificado. La entrega firmada
+queda en `app/build/outputs/apk/signed/tv-1.9.2/`.
+Radio usa el catálogo del servidor y el reproductor transmite el audio por red.
+El binario de TV conserva la mejora de sonido en tiempo real y omite los
+modelos y el motor de preparación de archivos locales.
+
 ### Release 1.6.2: rediseño de Gusanito
 
 APK para teléfonos ARM64, versión `1.6.2`, código Android `12`:

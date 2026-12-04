@@ -10,6 +10,7 @@ web-build/
 dist/
 
 # Native
+/android/signed/
 *.orig.*
 *.jks
 *.p8

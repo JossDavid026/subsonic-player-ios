@@ -10,6 +10,7 @@ import {
   TouchableOpacity,
   InteractionManager,
   ActivityIndicator,
+  Platform,
 } from 'react-native';
 
 import { useIsTablet } from '../hooks/useIsTablet';
@@ -24,6 +25,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ContinueListeningCard } from '../components/ContinueListeningCard';
 import { InlineNotice } from '../components/InlineNotice';
 import { AnnualRecapCard } from '../components/AnnualRecapCard';
+import { RecapEntry } from '../features/recap/RecapEntry';
+import { isTelevision } from '../services/television';
+
+const RadioScreen = React.lazy(() => import('../features/radio/RadioScreen').then(module => ({ default: module.RadioScreen })));
 
 /** Baraja y toma hasta `n` ítems (sin repetir). */
 function pickRandomSubset<T>(arr: T[], n: number): T[] {
@@ -91,6 +96,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const { getSize } = useIsTablet();
 
   const [showAlarm, setShowAlarm] = useState(false);
+  const openAlarms = () => setShowAlarm(true);
+  const [showRadio, setShowRadio] = useState(false);
+  const showRadioShortcut = Platform.OS === 'ios' || Platform.OS === 'android' && !isTelevision;
   const [currentHour, setCurrentHour] = useState(new Date().getHours());
 
 
@@ -448,6 +456,41 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     );
   }
 
+  const renderQuickActions = (offline: boolean) => {
+    const actions: { title: string; icon: React.ComponentProps<typeof ThemeIcon>['name']; run: () => void; disabled?: boolean }[] = [
+      { title: 'Aleatorio', icon: 'shuffle', run: handleQuickPlay, disabled: !canQuickPlay || quickPlayBusy },
+      { title: 'Descargas', icon: 'download-outline', run: () => offline
+        ? navigation?.navigate('Library', { tab: 'downloads' }) : navigation?.navigate('Downloads') },
+    ];
+    if (showRadioShortcut) actions.push({ title: 'Radio', icon: 'radio-outline', run: () => setShowRadio(true) });
+    if (!offline && showDeemix) actions.push({ title: 'Deemix', icon: 'cloud-download-outline', run: () => navigation?.navigate('Deemix') });
+    if (!offline && appMode === 'cloud') actions.push({ title: 'Jam', icon: 'people', run: () => navigation?.navigate('Jam') });
+
+    return (
+      <View style={styles.quickActionsContainer}>
+        <View style={styles.sectionHeader}>
+          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Accesos rápidos</Text>
+        </View>
+        <View style={styles.quickActions}>
+          {actions.map(({ title, icon, run, disabled }) => (
+            <TouchableOpacity key={title} accessibilityRole="button" accessibilityState={{ disabled }}
+              disabled={disabled} onPress={run}
+              style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border, opacity: disabled ? 0.45 : 1 }]}>
+              <ThemeIcon name={icon} size={22} color={currentTheme.colors.primary} />
+              <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>{title}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+    );
+  };
+
+  const radioModal = showRadio && (
+    <React.Suspense fallback={null}>
+      <RadioScreen onClose={() => setShowRadio(false)} closeLabel="Volver a Inicio" />
+    </React.Suspense>
+  );
+
   // ---- OFFLINE / LOCAL MODE ----
   if (isOffline || appMode === 'local') {
     return (
@@ -461,12 +504,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           subtitle={homeSubtitle}
           actions={
             <>
-              <HeaderIconButton icon="alarm-outline" label="Alarmas" onPress={() => setShowAlarm(true)} />
+              <HeaderIconButton icon="alarm-outline" label="Alarmas" onPress={openAlarms} />
               <HeaderIconButton icon="color-palette-outline" label="Cambiar tema" onPress={() => navigation?.navigate('Themes')} />
               <HeaderIconButton icon="settings-outline" label="Configuración" onPress={() => navigation?.navigate('ServerConfig')} />
             </>
           }
         />
+
+        <RecapEntry onOpen={() => navigation?.navigate('ListeningRecap2026')} />
 
         <View style={[styles.heroCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}>
           {!continueSong && <View style={styles.heroTopRow}>
@@ -499,41 +544,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           </View>
         )}
 
-        {/* Quick Actions — only shuffle available offline */}
-        {offlineSongs.length > 0 && (
-          <View style={styles.quickActionsContainer}>
-            <View style={styles.sectionHeader}>
-              <View style={styles.sectionHeadingCopy}>
-                <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>A un toque</Text>
-                <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Sigue escuchando</Text>
-              </View>
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickActionsScroll}>
-              <TouchableOpacity style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]} onPress={handleQuickPlay}>
-                <View style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}>
-                  <ThemeIcon name="shuffle" size={24} color={currentTheme.colors.text} />
-                </View>
-                <View style={styles.quickActionCopy}>
-                  <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Aleatorio</Text>
-                  <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>Mezcla lo disponible</Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
-                onPress={() => navigation?.navigate('Library', { tab: 'downloads' })}
-              >
-                <View style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}>
-                  <ThemeIcon name="download" size={24} color={currentTheme.colors.text} />
-                </View>
-                <View style={styles.quickActionCopy}>
-                  <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Descargas</Text>
-                  <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>Tu contenido guardado</Text>
-                </View>
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        )}
+        {renderQuickActions(true)}
 
         {topSongsOffline.length > 0 && (
           <View style={styles.section}>
@@ -647,6 +658,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
         <View style={styles.bottomPadding} />
 
+        {radioModal}
         {isConfigured && <AlarmModal visible={showAlarm} onClose={() => setShowAlarm(false)} />}
       </ScrollView>
     );
@@ -667,12 +679,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           subtitle={homeSubtitle}
           actions={
             <>
-              <HeaderIconButton icon="alarm-outline" label="Alarmas" onPress={() => setShowAlarm(true)} />
+              <HeaderIconButton icon="alarm-outline" label="Alarmas" onPress={openAlarms} />
               <HeaderIconButton icon="color-palette-outline" label="Cambiar tema" onPress={() => navigation?.navigate('Themes')} />
               <HeaderIconButton icon="settings-outline" label="Configuración" onPress={() => navigation?.navigate('ServerConfig')} />
             </>
           }
         />
+
+      <RecapEntry onOpen={() => navigation?.navigate('ListeningRecap2026')} />
 
       <View style={[styles.heroCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}>
         {!continueSong && <View style={styles.heroTopRow}>
@@ -699,78 +713,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       <AnnualRecapCard onPress={year => navigation?.navigate('AnnualRecap', { year })} />
 
       {/* Quick Actions */}
-      <View style={styles.quickActionsContainer}>
-        <View style={styles.sectionHeader}>
-          <View style={styles.sectionHeadingCopy}>
-            <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>A un toque</Text>
-            <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Accesos rápidos</Text>
-          </View>
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickActionsScroll}>
-          <TouchableOpacity style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]} onPress={handleQuickPlay}>
-            <View style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}>
-              <ThemeIcon name="shuffle" size={24} color={currentTheme.colors.text} />
-            </View>
-            <View style={styles.quickActionCopy}>
-              <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>
-                Aleatorio
-              </Text>
-              <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>
-                Mezcla tu música
-              </Text>
-            </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Abrir descargas"
-            style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
-            onPress={() => navigation?.navigate('Downloads')}
-          >
-            <View style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}>
-              <ThemeIcon name="download-outline" size={24} color={currentTheme.colors.text} />
-            </View>
-            <View style={styles.quickActionCopy}>
-              <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Descargas</Text>
-              <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>Música disponible offline</Text>
-            </View>
-          </TouchableOpacity>
-
-          {showDeemix && (
-            <TouchableOpacity
-              style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
-              onPress={() => navigation?.navigate('Deemix')}
-            >
-              <View
-                style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}
-              >
-                <ThemeIcon name="cloud-download-outline" size={24} color={currentTheme.colors.text} />
-              </View>
-              <View style={styles.quickActionCopy}>
-                <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Deemix</Text>
-                <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>Añadir a la biblioteca</Text>
-              </View>
-            </TouchableOpacity>
-          )}
-
-          {appMode === 'cloud' && (
-            <TouchableOpacity
-              style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}
-              onPress={() => navigation?.navigate('Jam')}
-            >
-              <View
-                style={[styles.quickActionIcon, { backgroundColor: currentTheme.colors.background }]}
-              >
-                <ThemeIcon name="people" size={24} color={currentTheme.colors.text} />
-              </View>
-              <View style={styles.quickActionCopy}>
-                <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>Jam</Text>
-                <Text style={[styles.quickActionMeta, { color: currentTheme.colors.textSecondary }]}>Escucha compartida</Text>
-              </View>
-            </TouchableOpacity>
-          )}
-        </ScrollView>
-      </View>
+      {renderQuickActions(false)}
 
       {playlists.length > 0 && (
         <View style={styles.section}>
@@ -944,6 +887,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
       <View style={styles.bottomPadding} />
 
+      {radioModal}
       {isConfigured && <AlarmModal visible={showAlarm} onClose={() => setShowAlarm(false)} />}
     </ScrollView >
   );
@@ -1071,36 +1015,28 @@ const styles = StyleSheet.create({
   quickActionsContainer: {
     marginBottom: 24,
   },
-  quickActionsScroll: {
+  quickActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
     paddingHorizontal: 20,
-    gap: 12,
   },
   quickAction: {
-    flexDirection: 'row',
+    flexBasis: '30%',
+    flexGrow: 1,
     alignItems: 'center',
-    borderRadius: 20,
-    borderWidth: 1,
-    minWidth: 180,
-    paddingVertical: 14,
-    paddingRight: 16,
-    overflow: 'hidden',
-  },
-  quickActionIcon: {
-    padding: 12,
-    marginRight: 12,
-    marginLeft: 12,
+    justifyContent: 'center',
+    gap: 6,
     borderRadius: 16,
-  },
-  quickActionCopy: {
-    flex: 1,
+    borderWidth: 1,
+    minHeight: 64,
+    paddingHorizontal: 6,
+    paddingVertical: 10,
   },
   quickActionText: {
     fontSize: 14,
     fontWeight: '700',
-  },
-  quickActionMeta: {
-    fontSize: 12,
-    marginTop: 3,
+    textAlign: 'center',
   },
   section: {
     marginBottom: 32,

@@ -14,11 +14,12 @@ const State = Object.fromEntries(['Playing', 'Paused', 'Stopped', 'None', 'Ended
 const RepeatMode = { Off: 0, Queue: 1, Track: 2 };
 const settle = () => new Promise(setImmediate);
 
-function fixture({ scope = 'first-scope', disk = new Map(), queue = [], index, position = 0, state = State.Paused } = {}) {
+function fixture({ scope = 'first-scope', disk = new Map(), queue = [], index, position = 0, state = State.Paused, television = false } = {}) {
     let nativeQueue = [...queue];
     let nativeIndex = index;
     let nativePosition = position;
     let nativeState = state;
+    let now = Date.now();
     let resolveLocal = songId => `file:///${songId}.flac`;
     let resolveStream = async (_song, url) => url;
     let fileReadable = true;
@@ -117,7 +118,7 @@ function fixture({ scope = 'first-scope', disk = new Map(), queue = [], index, p
     const load = createLoader({
         'react-native-track-player': native,
         'react-native': {
-            Platform: { OS: 'test' }, Alert: { alert() {} },
+            Platform: { OS: 'test', isTV: television }, Alert: { alert() {} },
             AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
         },
         '../api/subsonic': { subsonicApi: {
@@ -127,7 +128,7 @@ function fixture({ scope = 'first-scope', disk = new Map(), queue = [], index, p
         '../services/CacheManager': { CacheManager: {
             getLocalUri: songId => resolveLocal(songId), getPlaybackUri: (...args) => resolveStream(...args),
             getCoverArtUri: () => null, _touchEntry: async () => {},
-            cancelQueuedAutoDownloads() {}, cancelDownload() {},
+            cancelQueuedAutoDownloads() {}, cancelDownload() {}, cancelAllDownloads() {},
         } },
         '../features/automix/stemsNative': {},
         '../features/mashup/catalog': { catalogScope: () => scope },
@@ -179,6 +180,7 @@ function fixture({ scope = 'first-scope', disk = new Map(), queue = [], index, p
         '../services/equalizerNative': { syncEqAudioSession: async () => {} },
     }, {
         console: { log() {}, warn: console.warn, error: console.error },
+        Date: class extends Date { static now() { return now; } },
         setTimeout: (callback, delay) => { timers.set(++timeoutId, { callback, delay }); return timeoutId; },
         clearTimeout: id => timers.delete(id),
     });
@@ -217,6 +219,7 @@ function fixture({ scope = 'first-scope', disk = new Map(), queue = [], index, p
             await settle();
         },
         async progress(seconds) {
+            now += 1000;
             nativePosition = seconds;
             await emit(Event.PlaybackProgressUpdated, { track: nativeIndex, position: seconds, duration: 100 });
         },
@@ -354,6 +357,33 @@ test('restaura una estación en frío pausada y una estación nativa viva sin re
     assert.deepEqual(warm.calls, []);
 });
 
+test('TV transmite Radio, conserva su posición al cambiar de perfil y vuelve a la cola manual al elegir una pista', async () => {
+    const songs = [first, seed, later];
+    const queue = songs.map(song => ({ ...storedTrack(song), url: `https://media.test/${song.id}` }));
+    const tv = makeFixture({ television: true, queue });
+    await tv.setup(songs);
+    await tv.playback.beginRadioPlayback('station');
+    await assert.rejects(tv.playback.setRadioNext('station', recommendation, 'file:///old-copy.flac'), /descarga/);
+    await tv.playback.setRadioNext('station', recommendation);
+    assert.equal((await tv.native.getQueue()).at(-1).url, `https://media.test/${recommendation.id}`);
+
+    await tv.naturalEnd();
+    await tv.progress(31);
+    await tv.store.getState().prepareForTVAccountSwitch();
+    assert.equal((await tv.native.getQueue()).length, 0);
+    assert.equal(JSON.parse(tv.disk.get('radio_playback_v1')).position, 31_000);
+
+    const restored = fixture({ television: true, disk: new Map(tv.disk) });
+    await restored.setup();
+    assert.equal(await restored.playback.resumeRadioPlayback('station'), true);
+    assert.equal((await restored.native.getProgress()).position, 31);
+    await restored.store.getState().playQueueIndex(2);
+    assert.equal(restored.store.getState().player.radioPrivate, false);
+    assert.equal((await restored.native.getActiveTrack()).id, later.id);
+    assert.equal((await restored.native.getPlaybackState()).state, State.Playing);
+    assert.ok((await restored.native.getQueue()).every(track => track.url.startsWith('https://')));
+});
+
 test('cambiar la cuenta descarta un transporte ajeno y evita preparar medios de aquella cuenta', async () => {
     const f = makeFixture();
     await f.setup([first, seed, later]);
@@ -371,17 +401,22 @@ test('cambiar la cuenta descarta un transporte ajeno y evita preparar medios de 
     assert.equal(f.disk.has('radio_playback_v1'), false);
 });
 
-test('la semilla y las recomendaciones quedan fuera del recorder, historial y scrobble', async () => {
+test('la semilla y las recomendaciones suman escucha sin publicar historial ni scrobble', async () => {
     const f = makeFixture();
     await f.setup([first, seed, later]);
     await f.startRecorder();
     await f.playback.beginRadioPlayback('station');
-    await f.progress(65);
+    for (let second = 36; second <= 65; second++) await f.progress(second);
     await f.playback.setRadioNext('station', recommendation);
     await f.naturalEnd();
-    await f.progress(42);
+    for (let second = 1; second <= 42; second++) await f.progress(second);
+    await f.native.pause();
     await f.advanceScrobbleTimers();
-    assert.deepEqual(f.records, []);
+    assert.deepEqual(f.records.map(([song, seconds, plays]) => [song.id, seconds, plays]), [
+        [seed.id, 10, 0], [seed.id, 10, 0], [seed.id, 10, 1],
+        [recommendation.id, 10, 0], [recommendation.id, 10, 0], [recommendation.id, 10, 1],
+        [recommendation.id, 10, 0], [recommendation.id, 2, 0],
+    ]);
     assert.deepEqual(f.scrobbles, []);
     assert.equal(f.store.getState().playbackHistory.length, 0);
     await f.playback.endRadioPlayback('station');

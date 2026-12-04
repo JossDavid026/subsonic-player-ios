@@ -16,12 +16,13 @@ internal object StemAudio {
     private var activeTask: String? = null
     @Volatile private var preview = false
 
-    fun busy(manager: AudioManager) = preview || StemPlaybackGate.starting() || manager.isMusicActive
+    fun busy(manager: AudioManager) = preview || StemPlaybackGate.starting() || manager.isMusicActive ||
+        (Build.VERSION.SDK_INT >= 26 && manager.activePlaybackConfigurations.isNotEmpty())
 
     fun installPlaybackGate() {
         StemPlaybackGate.onStart = {
             stop()
-            PreparationService.interrupt()
+            PreparationService.interruptForPlayback()
             PreparationService.interruptOptional()
         }
     }
@@ -55,7 +56,7 @@ internal object StemAudio {
         legacyFocus = listener
         preview = true
         activeTask = task
-        PreparationService.interrupt()
+        PreparationService.interruptForPlayback()
         PreparationService.interruptOptional()
 
         try {

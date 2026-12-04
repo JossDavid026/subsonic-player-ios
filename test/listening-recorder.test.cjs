@@ -5,6 +5,7 @@ const { createLoader } = require('./helpers/load-typescript.cjs');
 
 function fixture() {
   let now = new Date(2026, 8, 15, 12).getTime();
+  let nativeIndex = 0;
   const initialTime = now;
   const events = new Map();
   const appEvents = new Set();
@@ -23,7 +24,7 @@ function fixture() {
       events.get(name).push(listener);
     },
     getActiveTrack: async () => track,
-    getActiveTrackIndex: async () => 0,
+    getActiveTrackIndex: async () => nativeIndex,
     getPlaybackState: async () => ({ state: 'playing' }),
     getProgress: async () => ({ position: 0 }),
   };
@@ -39,7 +40,10 @@ function fixture() {
     start: load('src/services/ListeningRecorder.ts').startListeningRecorder,
     events, records, song, track, stats,
     at: seconds => { now = initialTime + seconds * 1000; },
-    emit: (name, value) => events.get(name).forEach(listener => listener(value)),
+    emit: (name, value) => {
+      if (name === Event.PlaybackActiveTrackChanged) nativeIndex = value.index;
+      events.get(name).forEach(listener => listener(value));
+    },
     app: state => appEvents.forEach(listener => listener(state)),
     total: () => records.reduce((sum, [, seconds]) => sum + seconds, 0),
   };

@@ -301,6 +301,6 @@ internal class LiveStemSink(private val sink: AudioSink, private val paths: Play
 
     companion object {
         const val TAG = "LiveStems"
-        fun available() = Process.is64Bit() && RustAutoMix.available
+        fun available() = Process.is64Bit() && RustAutoMix.offlineAvailable
     }
 }

@@ -10,19 +10,17 @@ export type TVRoutes = {
     TVHome: undefined;
     TVLibrary: { section?: TVLibrarySection } | undefined;
     TVSearch: undefined;
-    TVDownloads: undefined;
+    TVRadio: undefined;
     TVPlayer: undefined;
     TVQueue: undefined;
     TVSound: undefined;
-    TVStems: { song: Song };
-    TVPlaylistStems: { playlistId: string; playlistName: string };
     TVTrackOptions: { song: Song; queueIndex?: number };
     TVAlbumDetail: { albumId: string; albumName?: string };
     TVArtistDetail: { artistId: string; artistName?: string };
     TVPlaylistDetail: { playlistId: string; playlistName?: string };
     TVSettings: undefined;
     TVRecap: undefined;
-    TVDeemix: undefined;
+    ListeningRecap2026: undefined;
     TVJam: { code?: string } | undefined;
 };
 

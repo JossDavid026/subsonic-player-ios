@@ -4,10 +4,13 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.jstasks.HeadlessJsTaskConfig
+import com.facebook.react.jstasks.HeadlessJsTaskContext
 import com.facebook.react.modules.core.DeviceEventManagerModule
 
 /**
@@ -24,21 +27,34 @@ class DownloadNotificationModule(reactContext: ReactApplicationContext) :
     companion object {
         const val NAME = "DownloadNotificationModule"
         const val EVENT_CANCEL_REQUESTED = "DownloadNotificationCancelRequested"
+        private const val EVENT_INTERRUPTED = "DownloadNotificationInterrupted"
         private const val TAG = "DownloadNotification"
 
         @Volatile
         private var instance: DownloadNotificationModule? = null
 
         /** Avisa a JS de que el usuario pulsó "Cancelar". `false` si no hay JS vivo. */
-        fun emitCancelRequested(): Boolean {
+        fun emitCancelRequested() = emit(EVENT_CANCEL_REQUESTED)
+
+        fun emitInterrupted() = emit(EVENT_INTERRUPTED)
+
+        private fun emit(event: String): Boolean {
             val module = instance ?: return false
             val context = module.reactApplicationContext
             if (!context.hasActiveReactInstance()) return false
             return runCatching {
                 context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-                    .emit(EVENT_CANCEL_REQUESTED, null)
+                    .emit(event, null)
                 true
             }.getOrDefault(false)
+        }
+
+        fun keepDownloadRuntime(): Boolean {
+            val context = instance?.reactApplicationContext ?: return false
+            if (!context.hasActiveReactInstance()) return false
+            HeadlessJsTaskContext.getInstance(context)
+                .startTask(HeadlessJsTaskConfig("KeepOfflineDownloads", Arguments.createMap(), 0, true))
+            return true
         }
     }
 

@@ -17,6 +17,8 @@ internal data class PlaylistStemTrack(
     val blocks: Int = 0,
     val totalBlocks: Int = 0,
     val quality: String? = null,
+    val preparation: StemPreparation? = null,
+    val priority: Long = 0,
 ) {
     val title: String get() = song.getString("title")
     val done: Boolean get() = state == "ready" || state == "failed"
@@ -29,12 +31,14 @@ internal data class PlaylistStemTrack(
     fun encode() = JSONObject().put("song", song).put("uri", uri).put("force", force)
         .put("task", task).put("state", state).put("reason", reason).put("skipped", skipped)
         .put("downloaded", downloaded).put("blocks", blocks).put("totalBlocks", totalBlocks).put("quality", quality)
+        .putStemPreparation(preparation).put("priority", priority)
 
     companion object {
         fun decode(value: JSONObject) = PlaylistStemTrack(value.getJSONObject("song"),
             value.optionalString("uri"), value.getBoolean("force"), value.getString("task"),
             value.getString("state"), value.optionalString("reason"), value.optBoolean("skipped"),
-            value.optBoolean("downloaded"), value.optInt("blocks"), value.optInt("totalBlocks"), value.optionalString("quality"))
+            value.optBoolean("downloaded"), value.optInt("blocks"), value.optInt("totalBlocks"), value.optionalString("quality"),
+            value.stemPreparation(), value.optLong("priority"))
     }
 }
 
@@ -43,6 +47,7 @@ internal data class PlaylistStemBatch(
     val name: String,
     val tracks: List<PlaylistStemTrack>,
     val mode: String = "running",
+    val single: Boolean = false,
 ) {
     val pending: Boolean get() = mode == "running" && tracks.any { !it.done }
 
@@ -50,12 +55,12 @@ internal data class PlaylistStemBatch(
         if (track.done) 100 else maxOf(track.percent, if (row == index) progress ?: 0 else 0)
     } / tracks.size
 
-    fun encode() = JSONObject().put("id", id).put("name", name).put("mode", mode)
+    fun encode() = JSONObject().put("id", id).put("name", name).put("mode", mode).put("single", single)
         .put("tracks", JSONArray(tracks.map { it.encode() }))
 
     companion object {
         fun decode(value: JSONObject) = PlaylistStemBatch(value.getString("id"), value.getString("name"),
-            value.getJSONArray("tracks").objects().map(PlaylistStemTrack::decode), value.getString("mode"))
+            value.getJSONArray("tracks").objects().map(PlaylistStemTrack::decode), value.getString("mode"), value.optBoolean("single"))
     }
 }
 
@@ -74,6 +79,37 @@ internal class PlaylistStemQueue(context: Context) {
     }
 
     fun read() = synchronized(lock) { batches }
+
+    fun singleTrack(songId: String?) = synchronized(lock) {
+        if (songId == null) null else batches.firstOrNull { it.single && it.id == "song:$songId" }?.tracks?.singleOrNull()
+    }
+
+    fun prioritized(batches: List<PlaylistStemBatch>): PlaylistStemWork? = batches.asSequence().flatMap { batch ->
+        batch.tracks.indices.asSequence().filter { !batch.tracks[it].done && batch.tracks[it].priority > 0 }
+            .map { PlaylistStemWork(batch, it) }
+    }.maxByOrNull { it.track.priority }
+
+    fun prioritize(id: String, task: String) = synchronized(lock) {
+        val batch = batches.find { it.id == id && it.mode == "running" } ?: return@synchronized
+        val track = batch.tracks.find { it.task == task && it.state != "ready" } ?: return@synchronized
+        val tracks = batch.tracks.map {
+            if (it == track) it.copy(state = "pending", reason = null, priority = System.currentTimeMillis()) else it
+        }
+        save(batches.map { if (it.id == batch.id) it.copy(tracks = tracks) else it })
+    }
+
+    fun enqueueSingle(song: JSONObject, uri: String?, quality: String) = synchronized(lock) {
+        checkNotNull(activeScope) { "Espera a que se cargue la biblioteca." }
+        require(quality in setOf("flac", "opus192", "opus128"))
+        val songId = song.getString("id")
+        require(!songId.startsWith("local-") || uri != null) { "El archivo local no está disponible." }
+        if (uri != null) require(android.net.Uri.parse(uri).scheme in listOf("file", "content"))
+        val id = "song:$songId"
+        val old = batches.find { it.id == id && it.single }?.tracks?.singleOrNull()
+        val track = old?.takeIf { !it.done && it.quality == quality } ?: PlaylistStemTrack(song, uri, false, quality = quality)
+        val requested = track.copy(priority = System.currentTimeMillis())
+        save(batches.filterNot { it.id == id || (it.single && !it.pending) } + PlaylistStemBatch(id, track.title, listOf(requested), single = true))
+    }
 
     fun enqueue(id: String, name: String, entries: JSONArray, force: Boolean) = synchronized(lock) {
         checkNotNull(activeScope) { "Espera a que se cargue la biblioteca." }
@@ -104,8 +140,8 @@ internal class PlaylistStemQueue(context: Context) {
 
     fun isCurrent(work: PlaylistStemWork) = synchronized(lock) { find(work) != null }
 
-    fun update(work: PlaylistStemWork, change: (PlaylistStemTrack) -> PlaylistStemTrack): PlaylistStemBatch? = synchronized(lock) {
-        val batch = find(work) ?: return@synchronized null
+    fun update(work: PlaylistStemWork, allowPaused: Boolean = false, change: (PlaylistStemTrack) -> PlaylistStemTrack): PlaylistStemBatch? = synchronized(lock) {
+        val batch = find(work, allowPaused) ?: return@synchronized null
         val tracks = batch.tracks.toMutableList()
         val updated = change(tracks[work.index])
         if (updated == tracks[work.index]) return@synchronized null
@@ -115,8 +151,8 @@ internal class PlaylistStemQueue(context: Context) {
         next.takeIf { it.tracks.all(PlaylistStemTrack::done) }
     }
 
-    private fun find(work: PlaylistStemWork) = batches.find {
-        it.id == work.batch.id && it.mode == "running" && it.tracks.getOrNull(work.index)?.let { track ->
+    private fun find(work: PlaylistStemWork, allowPaused: Boolean = false) = batches.find {
+        it.id == work.batch.id && (it.mode == "running" || (allowPaused && it.mode == "paused")) && it.tracks.getOrNull(work.index)?.let { track ->
             track.task == work.track.task && !track.done
         } == true
     }

@@ -9,6 +9,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const MAX_FRAMES: usize = 1024;
 
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_doublesymmetry_trackplayer_automix_RustAutoMix_supportsOffline(
+    _: JNIEnv,
+    _: JClass,
+) -> jboolean {
+    u8::from(cfg!(feature = "offline"))
+}
+
 struct Pcm {
     dsp: Enhancement,
     scratch: [Frame; MAX_FRAMES],

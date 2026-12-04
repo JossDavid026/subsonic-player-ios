@@ -11,6 +11,15 @@
 		3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */; };
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
 		F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748412D0307B40044C1D9 /* AppDelegate.swift */; };
+		3E49164BD8E619D22E175B66 /* Alarm.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D1511276B242D7FE04F2651 /* Alarm.swift */; };
+		2E98A8322B0482BEAEAC02C4 /* AutoMix.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C4D9BF79534406FDF1D9AF0 /* AutoMix.swift */; };
+		F4DF806C40453D5FDF1411B8 /* DownloadAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AB9A040EBB95E6223C0F1DC /* DownloadAudio.swift */; };
+		40067AC159F71B4B69B4BAB0 /* LocalLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD0CA8773D07B0444F1F7277 /* LocalLibrary.swift */; };
+		3B8D9D30A437818DC6BF1C0D /* Mashup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BD0CCF0E4E8C9A8B413F690 /* Mashup.swift */; };
+		1D8F8708EAC583101D69F940 /* NativeAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 850F50D43D83EC50FD0533DD /* NativeAudio.swift */; };
+		066A198862B0730C137821EB /* NativeModules.m in Sources */ = {isa = PBXBuildFile; fileRef = 304B5720B957B93D926A24E7 /* NativeModules.m */; };
+		EBA0CFC2510F39D0E560AA1B /* OfflineStems.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBE3D8DF86CA84EEBD917DB5 /* OfflineStems.swift */; };
+		E91942A3B19A0C4D71AD2B78 /* PlaybackTap.m in Sources */ = {isa = PBXBuildFile; fileRef = 0849D425BA2C824E4F973981 /* PlaybackTap.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -22,6 +31,17 @@
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		F11748412D0307B40044C1D9 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = SubsonicPlayer/AppDelegate.swift; sourceTree = "<group>"; };
 		F11748442D0722820044C1D9 /* SubsonicPlayer-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "SubsonicPlayer-Bridging-Header.h"; path = "SubsonicPlayer/SubsonicPlayer-Bridging-Header.h"; sourceTree = "<group>"; };
+		2D1511276B242D7FE04F2651 /* Alarm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/Alarm.swift; sourceTree = "<group>"; };
+		8C4D9BF79534406FDF1D9AF0 /* AutoMix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/AutoMix.swift; sourceTree = "<group>"; };
+		7AB9A040EBB95E6223C0F1DC /* DownloadAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/DownloadAudio.swift; sourceTree = "<group>"; };
+		CD0CA8773D07B0444F1F7277 /* LocalLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/LocalLibrary.swift; sourceTree = "<group>"; };
+		1BD0CCF0E4E8C9A8B413F690 /* Mashup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/Mashup.swift; sourceTree = "<group>"; };
+		850F50D43D83EC50FD0533DD /* NativeAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/NativeAudio.swift; sourceTree = "<group>"; };
+		304B5720B957B93D926A24E7 /* NativeModules.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SubsonicPlayer/Native/NativeModules.m; sourceTree = "<group>"; };
+		EBE3D8DF86CA84EEBD917DB5 /* OfflineStems.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/OfflineStems.swift; sourceTree = "<group>"; };
+		EF0AA92E792CAA9E115BECE0 /* PlaybackTap.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SubsonicPlayer/Native/PlaybackTap.h; sourceTree = "<group>"; };
+		0849D425BA2C824E4F973981 /* PlaybackTap.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SubsonicPlayer/Native/PlaybackTap.m; sourceTree = "<group>"; };
+		780613D70337EAE144EA0454 /* SubsonicAudio.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SubsonicPlayer/Native/SubsonicAudio.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -39,6 +59,17 @@
 			isa = PBXGroup;
 			children = (
 				F11748412D0307B40044C1D9 /* AppDelegate.swift */,
+				2D1511276B242D7FE04F2651 /* Alarm.swift */,
+				8C4D9BF79534406FDF1D9AF0 /* AutoMix.swift */,
+				7AB9A040EBB95E6223C0F1DC /* DownloadAudio.swift */,
+				CD0CA8773D07B0444F1F7277 /* LocalLibrary.swift */,
+				1BD0CCF0E4E8C9A8B413F690 /* Mashup.swift */,
+				850F50D43D83EC50FD0533DD /* NativeAudio.swift */,
+				304B5720B957B93D926A24E7 /* NativeModules.m */,
+				EBE3D8DF86CA84EEBD917DB5 /* OfflineStems.swift */,
+				EF0AA92E792CAA9E115BECE0 /* PlaybackTap.h */,
+				0849D425BA2C824E4F973981 /* PlaybackTap.m */,
+				780613D70337EAE144EA0454 /* SubsonicAudio.h */,
 				F11748442D0722820044C1D9 /* SubsonicPlayer-Bridging-Header.h */,
 				BB2F792B24A3F905000567C9 /* Supporting */,
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
@@ -104,6 +135,7 @@
 				13B07F871A680F5B00A75B9A /* Sources */,
 				13B07F8C1A680F5B00A75B9A /* Frameworks */,
 				13B07F8E1A680F5B00A75B9A /* Resources */,
+				14872B956F2B1E504ADAF1B3 /* Embed audio models and runtime */,
 				00DD1BFF1BD5951E006B06BC /* Bundle React Native code and images */,
 				800E24972A6A228C8D4807E9 /* [CP] Copy Pods Resources */,
 			);
@@ -222,6 +254,15 @@
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-SubsonicPlayer/Pods-SubsonicPlayer-resources.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
+		14872B956F2B1E504ADAF1B3 /* Embed audio models and runtime */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			name = "Embed audio models and runtime";
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "bash \"$SRCROOT/../scripts/embed-ios-audio.sh\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -230,6 +271,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */,
+				3E49164BD8E619D22E175B66 /* Alarm.swift in Sources */,
+				2E98A8322B0482BEAEAC02C4 /* AutoMix.swift in Sources */,
+				F4DF806C40453D5FDF1411B8 /* DownloadAudio.swift in Sources */,
+				40067AC159F71B4B69B4BAB0 /* LocalLibrary.swift in Sources */,
+				3B8D9D30A437818DC6BF1C0D /* Mashup.swift in Sources */,
+				1D8F8708EAC583101D69F940 /* NativeAudio.swift in Sources */,
+				066A198862B0730C137821EB /* NativeModules.m in Sources */,
+				EBA0CFC2510F39D0E560AA1B /* OfflineStems.swift in Sources */,
+				E91942A3B19A0C4D71AD2B78 /* PlaybackTap.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -243,21 +293,25 @@
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_BITCODE = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
 					"FB_SONARKIT_ENABLED=1",
 				);
 				INFOPLIST_FILE = SubsonicPlayer/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.9.3;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"-framework",
+					MediaToolbox,
+					"$(SRCROOT)/build/SubsonicAudio/libSubsonicAudio.a",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "com.subsonic.player";
 				PRODUCT_NAME = "SubsonicPlayer";
@@ -266,7 +320,6 @@
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";
 				TARGETED_DEVICE_FAMILY = "1,2";
-				CODE_SIGN_ENTITLEMENTS = SubsonicPlayer/SubsonicPlayer.entitlements;
 			};
 			name = Debug;
 		};
@@ -277,16 +330,19 @@
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = SubsonicPlayer/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.9.3;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"-framework",
+					MediaToolbox,
+					"$(SRCROOT)/build/SubsonicAudio/libSubsonicAudio.a",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "com.subsonic.player";
 				PRODUCT_NAME = "SubsonicPlayer";
@@ -294,7 +350,6 @@
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";
 				TARGETED_DEVICE_FAMILY = "1,2";
-				CODE_SIGN_ENTITLEMENTS = SubsonicPlayer/SubsonicPlayer.entitlements;
 			};
 			name = Release;
 		};
@@ -345,7 +400,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					/usr/lib/swift,
 					"$(inherited)",
@@ -397,7 +452,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					/usr/lib/swift,
 					"$(inherited)",

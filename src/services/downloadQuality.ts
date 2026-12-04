@@ -7,6 +7,7 @@ export const DOWNLOAD_QUALITIES = [
 ] as const;
 
 export type DownloadQuality = typeof DOWNLOAD_QUALITIES[number]['value'];
+export type OpusDownloadQuality = Exclude<DownloadQuality, 'flac'>;
 
 export function parseDownloadQuality(value: unknown): DownloadQuality | null {
     return DOWNLOAD_QUALITIES.find(option => option.value === value)?.value ?? null;

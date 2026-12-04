@@ -4,16 +4,14 @@ import android.os.Build
 import android.os.Bundle
 import android.content.Intent
 import android.view.WindowManager
-import android.content.pm.PackageManager
-import android.app.UiModeManager
 import android.content.Context
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
-import android.content.res.Configuration
 import androidx.core.content.ContextCompat
 import com.subsonic.player.alarm.AlarmEvents
 import com.subsonic.player.alarm.AlarmRepository
 import com.subsonic.player.stems.PreparationService
+import com.subsonic.player.tv.isTelevision
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -37,13 +35,6 @@ class MainActivity : ReactActivity() {
       if (AlarmRepository(this).active() != null) enableLockScreenOverlay()
       else disableLockScreenOverlay()
   }
-  private fun isTvDevice(): Boolean {
-    val pm = packageManager
-    if (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return true
-    val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-    return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
-  }
-
   override fun onCreate(savedInstanceState: Bundle?) {
     // Set the theme to AppTheme BEFORE onCreate to support
     // coloring the background, status bar, and navigation bar.
@@ -71,17 +62,17 @@ class MainActivity : ReactActivity() {
 
   override fun onStart() {
       super.onStart()
-      PreparationService.activityVisible = true
+      if (!isTelevision()) PreparationService.activityVisible = true
   }
 
   override fun onStop() {
-      PreparationService.activityVisible = false
+      if (!isTelevision()) PreparationService.activityVisible = false
       super.onStop()
   }
 
   override fun onResume() {
       super.onResume()
-      PreparationService.resume(this)
+      if (!isTelevision()) PreparationService.resume(this)
       syncAlarmOverlay()
   }
 
@@ -199,7 +190,7 @@ class MainActivity : ReactActivity() {
    */
   override fun onWindowFocusChanged(hasFocus: Boolean) {
       super.onWindowFocusChanged(hasFocus)
-      if (hasFocus && isTvDevice()) {
+      if (hasFocus && isTelevision()) {
           // Request focus on the root view so D-pad focus traversal
           // starts correctly in the React Native view hierarchy
           window.decorView.findViewById<android.view.View>(android.R.id.content)?.let { rootView ->

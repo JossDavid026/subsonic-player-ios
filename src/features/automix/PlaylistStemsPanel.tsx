@@ -1,6 +1,6 @@
 import { chooseDownloadQuality } from '../../components/downloadQualityDialog';
 import React, { useEffect, useRef, useState } from 'react';
-import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import TrackPlayer from 'react-native-track-player';
@@ -13,22 +13,35 @@ import { useNetworkStore } from '../../store/networkStore';
 import { useThemeStore } from '../../store/themeStore';
 import { getThemeChrome } from '../../theme/chrome';
 import type { Playlist, Song } from '../../types';
-import { offlineStems, playlistStemSong } from './stemsNative';
-import { FastPreparationSwitch } from './PreparationControls';
+import { offlineStems, playlistStemSong, type StemPreparationResult } from './stemsNative';
+import { FastPreparationSwitch, StemAccelerationSwitch, StemPlaybackSwitch, StemPreparationDetails } from './PreparationControls';
 
 type PlaylistSource = Pick<Playlist, 'id' | 'name' | 'songCount'> & { songs?: Song[] };
-type StemRow = { id: string; title: string; state: keyof typeof statusLabels; reason?: string; skipped: boolean; percent: number };
+type StemRow = StemPreparationResult & {
+    id: string; title: string; state: keyof typeof statusLabels; reason?: string; skipped: boolean; percent: number; priority?: boolean;
+};
+type StemCandidate = { id: string; song: Song };
 type StemBatch = {
     id: string; name: string; mode: 'running' | 'paused' | 'cancelled'; total: number;
     ready: number; failed: number; missing: number; percent: number; position?: number;
     active: boolean; stage?: string; tracks?: StemRow[];
 };
-type StemQueue = { available: boolean; fast: boolean; plugged: boolean; playing: boolean; networkWaiting?: string; batches: StemBatch[] };
+type StemQueue = {
+    available: boolean; fast: boolean; accelerated?: boolean; whilePlaying?: boolean; plugged: boolean; playing: boolean;
+    networkWaiting?: string; batches: StemBatch[];
+};
 
 const statusLabels = {
     pending: 'Pendiente', processing: 'Procesando', ready: 'Listo',
     failed: 'Falló', missing: 'Sin descargar · pendiente', cancelled: 'Cancelada',
 };
+
+function stemInput(song: Song) {
+    const downloads = useDownloadStore.getState().downloadedSongs;
+    const path = song.id.startsWith('local-') ? song.path : downloads[song.id] ? CacheManager.getLocalUri(song.id, song.suffix) : null;
+    const uri = path?.startsWith('/') ? `file://${path.split('/').map(encodeURIComponent).join('/')}` : path;
+    return { song: playlistStemSong(song), uri: uri && /^(file|content):/.test(uri) ? uri : null };
+}
 
 export function PlaylistStemsPanel({ visible, source, onClose }: {
     visible: boolean; source?: PlaylistSource; onClose: () => void;
@@ -44,10 +57,12 @@ export function PlaylistStemsPanel({ visible, source, onClose }: {
     const [queue, setQueue] = useState<StemQueue>();
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
+    const [songChoices, setSongChoices] = useState<StemCandidate[]>();
     const operation = useRef(false);
     const selection = source ?? selected;
     const id = selection?.id;
     const bridge = offlineStems;
+    const setStemAcceleration = bridge?.setStemAcceleration;
 
     useEffect(() => {
         if (!visible || !bridge?.playlistStemsStatus) return;
@@ -107,22 +122,22 @@ export function PlaylistStemsPanel({ visible, source, onClose }: {
         }
     };
 
-    const start = (force: boolean) => void act(async () => {
-        if (!selection || !bridge) return;
+    const getSongs = async (list: PlaylistSource) => {
         await useDownloadStore.getState().loadDownloads();
         const downloads = useDownloadStore.getState();
-        const songs = selection.songs ?? (useNetworkStore.getState().isOffline
-            ? downloads.downloadedPlaylists[selection.id]?.songs
-            : (await subsonicApi.getPlaylist(selection.id)).songs);
-        if (!songs?.length || (useNetworkStore.getState().isOffline && songs.length !== selection.songCount)) {
+        const songs = list.songs ?? (useNetworkStore.getState().isOffline
+            ? downloads.downloadedPlaylists[list.id]?.songs
+            : (await subsonicApi.getPlaylist(list.id)).songs);
+        if (!songs?.length || (useNetworkStore.getState().isOffline && songs.length !== list.songCount)) {
             throw new Error('Abre la playlist completa con conexión para poner todas sus canciones en cola.');
         }
-        const entries = songs.map(song => {
-            const candidate = song.id.startsWith('local-') ? song.path : downloads.downloadedSongs[song.id]
-                ? CacheManager.getLocalUri(song.id, song.suffix) : null;
-            const uri = candidate?.startsWith('/') ? `file://${candidate}` : candidate;
-            return { song: playlistStemSong(song), uri: uri && /^(file|content):/.test(uri) ? uri : null };
-        });
+        return songs;
+    };
+
+    const start = (force: boolean) => void act(async () => {
+        if (!selection || !bridge) return;
+        const songs = await getSongs(selection);
+        const entries = songs.map(stemInput);
         await chooseDownloadQuality(songs, 'stems', async quality => {
             const requests = entries.map(entry => ({ ...entry, quality }));
             try {
@@ -131,8 +146,19 @@ export function PlaylistStemsPanel({ visible, source, onClose }: {
             } catch (error) {
                 setError(error instanceof Error ? error.message : 'No se pudo iniciar la preparación.');
             }
-        });
+        }, false, 'playlist');
     });
+
+    const selectSong = (list: PlaylistSource) => void act(async () => {
+        const songs = await getSongs(list);
+        setSongChoices(songs.map((song, position) => ({ id: `${song.id}:${position}`, song })));
+    });
+
+    const startSong = (song: Song) => chooseDownloadQuality([song], 'stems', quality => act(async () => {
+        const input = stemInput(song);
+        await bridge?.enqueueStemSong?.(JSON.stringify(input.song), input.uri, quality);
+        setSongChoices(undefined);
+    }));
 
     const batch = queue?.batches.find(candidate => candidate.id === id);
     const complete = Boolean(batch && batch.ready + batch.failed === batch.total);
@@ -151,9 +177,9 @@ export function PlaylistStemsPanel({ visible, source, onClose }: {
     const waiting = !batch ? null : batch.mode === 'cancelled' ? 'Cola cancelada'
         : complete ? 'Preparación terminada' : batch.mode === 'paused' ? 'Cola pausada' : batch.active ? batch.stage ?? 'Preparando…'
         : batch.missing === remaining && queue?.networkWaiting ? queue.networkWaiting
-        : queue?.playing ? 'En espera de que se pause la reproducción'
+        : queue?.playing && !queue.whilePlaying ? 'En espera de que se pause la reproducción'
         : !queue?.fast && !queue?.plugged ? 'En espera de carga' : 'En cola';
-    const close = () => { setSelected(undefined); setError(''); onClose(); };
+    const close = () => { setSelected(undefined); setSongChoices(undefined); setError(''); onClose(); };
 
     return (
         <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
@@ -166,16 +192,24 @@ export function PlaylistStemsPanel({ visible, source, onClose }: {
                             <Ionicons name="close" size={24} color={colors.text} />
                         </Pressable>
                     </View>
-                    <FlatList<StemRow | PlaylistSource> contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 16 }]}
-                        data={id ? batch?.tracks ?? [] : Array.from(choices.values())}
+                    <FlatList<StemRow | PlaylistSource | StemCandidate> contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 16 }]}
+                        data={songChoices ?? (id ? batch?.tracks ?? [] : Array.from(choices.values()))}
                         keyExtractor={item => item.id}
                         ListHeaderComponent={(
                             <View style={styles.section}>
                                 {selection && <Text style={[styles.name, { color: colors.text }]}>{selection.name}</Text>}
-                                {!source && selected && button('Todas las playlists', () => { setSelected(undefined); setError(''); })}
-                                {queue?.available === false && <Text style={{ color: colors.textSecondary }}>Stems requiere Android de 64 bits.</Text>}
+                                {!source && selected && button('Todas las playlists', () => { setSelected(undefined); setSongChoices(undefined); setError(''); })}
+                                {queue?.available === false && <Text style={{ color: colors.textSecondary }}>{Platform.OS === 'ios'
+                                    ? 'El motor de Stems no está disponible en este paquete.'
+                                    : 'Stems requiere Android de 64 bits.'}</Text>}
                                 {queue?.available && <FastPreparationSwitch value={queue.fast} disabled={busy}
                                     onChange={fast => void act(() => bridge!.setFast('STEMS', fast))} />}
+                                {queue?.available && bridge?.setStemsWhilePlaying &&
+                                    <StemPlaybackSwitch value={Boolean(queue.whilePlaying)} disabled={busy}
+                                        onChange={enabled => void act(() => bridge.setStemsWhilePlaying!(enabled))} />}
+                                {queue?.available && setStemAcceleration && typeof queue.accelerated === 'boolean' &&
+                                    <StemAccelerationSwitch value={queue.accelerated} disabled={busy}
+                                        onChange={enabled => void act(() => setStemAcceleration(enabled))} />}
                                 {batch && (
                                     <View style={styles.section}>
                                         <Text accessibilityLiveRegion="polite" style={{ color: colors.text }}>
@@ -199,13 +233,16 @@ export function PlaylistStemsPanel({ visible, source, onClose }: {
                                     </View>
                                 ) : batch && (
                                     <View style={styles.actions}>
-                                        {queue.playing && button('Pausar la reproducción', () => void act(() => TrackPlayer.pause()))}
+                                        {queue.playing && !queue.whilePlaying && button('Pausar la reproducción', () => void act(() => TrackPlayer.pause()))}
                                         {batch.mode === 'paused'
                                             ? button('Continuar cola', () => void act(() => bridge!.controlPlaylistStems(batch.id, 'running')), true)
                                             : button('Pausar cola', () => void act(() => bridge!.controlPlaylistStems(batch.id, 'paused')))}
                                         {button('Cancelar cola', () => void act(() => bridge!.controlPlaylistStems(batch.id, 'cancelled')))}
                                     </View>
                                 ))}
+                                {queue?.available && selection && bridge?.enqueueStemSong && (songChoices
+                                    ? button('Volver a la cola', () => setSongChoices(undefined))
+                                    : canStart && button('Descargar stems por canción', () => selectSong(selection)))}
                                 {error !== '' && <Text accessibilityLiveRegion="polite" style={{ color: chrome.warning }}>{error}</Text>}
                                 {!id && queue?.available && choices.size === 0 && <Text style={{ color: colors.textSecondary }}>No hay playlists disponibles.</Text>}
                             </View>
@@ -216,9 +253,20 @@ export function PlaylistStemsPanel({ visible, source, onClose }: {
                                 <Text style={{ color: item.state === 'failed' ? chrome.warning : colors.textSecondary }}>
                                     {item.skipped ? 'Listo · ya tenía stems' : statusLabels[item.state]}
                                     {item.state === 'processing' ? ` · ${item.percent} %` : ''}
+                                    {item.priority ? ' · Prioridad' : ''}
                                     {item.state === 'missing' && queue?.networkWaiting ? ` · ${queue.networkWaiting}` : ''}
                                     {item.reason ? ` · ${item.reason}` : ''}
                                 </Text>
+                                {item.state === 'ready' && <StemPreparationDetails result={item} />}
+                                {bridge?.prioritizePlaylistStem && batch?.mode === 'running' && !item.priority &&
+                                    (item.state === 'pending' || item.state === 'missing' || item.state === 'failed') &&
+                                    button(item.state === 'failed' ? 'Reintentar con prioridad' : 'Dar prioridad',
+                                        () => void act(() => bridge.prioritizePlaylistStem!(batch.id, item.id)))}
+                            </View>
+                        ) : 'song' in item ? (
+                            <View style={[styles.row, { borderColor: chrome.border }]}>
+                                <Text style={{ color: colors.text }}>{item.song.title}</Text>
+                                {button('Descargar stems', () => void startSong(item.song))}
                             </View>
                         ) : (
                             <Pressable accessibilityRole="button" onPress={() => choose(item)}

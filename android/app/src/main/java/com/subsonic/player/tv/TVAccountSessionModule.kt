@@ -5,9 +5,12 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.subsonic.player.BuildConfig
 
 class TVAccountSessionModule(context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
     override fun getName() = "TVAccountSession"
+
+    override fun getConstants(): Map<String, Any> = mapOf("isTVRelease" to BuildConfig.TV_RELEASE)
 
     @ReactMethod
     fun reload(promise: Promise) {

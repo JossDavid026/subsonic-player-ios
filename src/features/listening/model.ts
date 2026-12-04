@@ -31,27 +31,39 @@ export function localDay(timestamp: number): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-export function addListening(year: ListeningYear, bucket: ListeningBucket, seconds = bucket.seconds, plays = bucket.plays): ListeningYear {
+function mergeListening(year: ListeningYear, bucket: ListeningBucket, seconds: number, plays: number) {
   const previous = year.tracks[bucket.trackKey];
-  return {
-    tracks: { ...year.tracks, [bucket.trackKey]: {
-      song: bucket.song,
-      seconds: (previous?.seconds || 0) + seconds,
-      plays: (previous?.plays || 0) + plays,
-      lastAt: Math.max(previous?.lastAt || 0, bucket.lastAt),
-    } },
-    days: { ...year.days, [bucket.day]: (year.days[bucket.day] || 0) + seconds },
-    firstAt: Math.min(year.firstAt ?? bucket.firstAt, bucket.firstAt),
-    lastAt: Math.max(year.lastAt ?? bucket.lastAt, bucket.lastAt),
+  year.tracks[bucket.trackKey] = {
+    song: previous && previous.lastAt > bucket.lastAt ? previous.song : bucket.song,
+    seconds: (previous?.seconds ?? 0) + seconds,
+    plays: (previous?.plays ?? 0) + plays,
+    lastAt: Math.max(previous?.lastAt ?? 0, bucket.lastAt),
   };
+  year.days[bucket.day] = (year.days[bucket.day] ?? 0) + seconds;
+  year.firstAt = Math.min(year.firstAt ?? bucket.firstAt, bucket.firstAt);
+  year.lastAt = Math.max(year.lastAt ?? bucket.lastAt, bucket.lastAt);
+}
+
+function copyYear(year: ListeningYear): ListeningYear {
+  return { ...year, tracks: { ...year.tracks }, days: { ...year.days } };
+}
+
+export function addListening(year: ListeningYear, bucket: ListeningBucket, seconds = bucket.seconds, plays = bucket.plays): ListeningYear {
+  const result = copyYear(year);
+  mergeListening(result, bucket, seconds, plays);
+  return result;
 }
 
 export function combinePending(cloud: ListeningYear, buckets: ListeningBucket[]): ListeningYear {
-  return buckets.reduce((year, bucket) => {
+  let year = cloud;
+  for (const bucket of buckets) {
     const seconds = Math.max(0, bucket.seconds - bucket.syncedSeconds);
     const plays = Math.max(0, bucket.plays - bucket.syncedPlays);
-    return seconds > 0 || plays > 0 ? addListening(year, bucket, seconds, plays) : year;
-  }, cloud);
+    if (!seconds && !plays) continue;
+    if (year === cloud) year = copyYear(cloud);
+    mergeListening(year, bucket, seconds, plays);
+  }
+  return year;
 }
 
 export function summarizeYear(year: ListeningYear) {

@@ -1,9 +1,10 @@
 import { activeLayerCount, clipEnd, conflictingVocals, evaluateMashup, issue, overlap, rhythmicFit,
   sourceAt, sourceEnd, withHeadroom } from './arrangement';
 import { combinationSignature, discoveryIdentity, discoveryUsage, recentDiscovery, scopedDiscoverySources } from '../discovery/selection';
-import { carriesVocals, vocalAnchorPreference, vocalWindowFit } from './linguistics';
-import { camelotAffinity, clamp, distanceToGrid, finite, lowerBound, MAX_PLAYBACK_RATE, measureWindow,
-  MIN_PLAYBACK_RATE, MIN_SIGNAL_CONFIDENCE, musicalPitch, observedBpm, shiftedCamelot, tempoMatch } from './music';
+import { carriesVocals, estimatedVocalBoundary, vocalAnchorPreference, vocalClipEdges, vocalWindowFit } from './linguistics';
+import { camelotAffinity, clamp, distanceToGrid, finite, lowerBound, MAX_PLAYBACK_RATE, MAX_VOCAL_PITCH, MAX_VOCAL_RATE,
+  measureWindow, MIN_PLAYBACK_RATE, MIN_SIGNAL_CONFIDENCE, MIN_VOCAL_RATE, musicalPitch, observedBpm, shiftedCamelot,
+  tempoMatch, vocalTransformationCost } from './music';
 import type { DiscoveryTrack, DiscoverMashupRequest, MashupArrangement, MashupCandidate, MashupClip,
   MashupIssue, MashupPlanningQuality, MashupPlanResult, MashupStem, MashupTrack, PlanMashupRequest } from './types';
 
@@ -69,6 +70,19 @@ async function finishSearchAsync<Result>(search: Search<Result>, isCurrent: () =
 const clipGain: Record<MashupStem, number> = { mix: -5, instrumental: -5, vocals: -8, drums: -15, bass: -12, other: -11 };
 const availableLayerStems = ['vocals', 'other', 'bass', 'drums', 'instrumental'] as const;
 
+function protectVocalClip(clip: MashupClip, track: MashupTrack, quality: MashupPlanningQuality, base = false) {
+  const end = sourceEnd(clip);
+  const edges = vocalClipEdges(track, clip.sourceStartSeconds, end, quality);
+  const durationSeconds = (edges.end - edges.start) / clip.playbackRate;
+  if (edges.blocked || durationSeconds < minClipSeconds) return null;
+  const timelineStartSeconds = clip.timelineStartSeconds + (edges.start - clip.sourceStartSeconds) / clip.playbackRate;
+  const fit = vocalWindowFit(track, clip.sourceStartSeconds, end, quality) + (edges.timed ? 0.26 :
+    estimatedVocalBoundary(track, clip.sourceStartSeconds, 'start') + estimatedVocalBoundary(track, end, 'end'));
+  return { fit, clip: { ...clip, sourceStartSeconds: edges.start, durationSeconds,
+    timelineStartSeconds: base ? clip.timelineStartSeconds : timelineStartSeconds,
+    fadeInSeconds: Math.min(clip.fadeInSeconds, 0.055), fadeOutSeconds: Math.min(clip.fadeOutSeconds, 0.11) } };
+}
+
 function anchors(track: MashupTrack): Anchor[] {
   if (track.analysis.downbeats.length === 0) {
     return [{ time: track.analysis.sections[0]?.startSeconds ?? 0, bar: -1, phrase: false }];
@@ -119,7 +133,12 @@ function baseClips(base: MashupTrack, request: PlanMashupRequest): MashupClip[] 
       fadeOutSeconds: Math.min(0.30, durationSeconds * 0.12), sync: anchor.bar >= 0 ? 'aligned' as const : 'free' as const,
       sourceBpm: observedBpm(base, anchor.time, anchor.time + durationSeconds) ?? undefined,
     })));
-  }).filter(clip => clip.durationSeconds >= minClipSeconds);
+  }).flatMap<MashupClip>(clip => {
+    if (clip.durationSeconds < minClipSeconds) return [];
+    if (!carriesVocals(clip.stem)) return [clip];
+    const protectedClip = protectVocalClip(clip, base, search.quality, true);
+    return protectedClip ? [protectedClip.clip] : [];
+  });
 }
 
 function targetWindows(base: MashupClip, baseTrack: MashupTrack, position: number, count: number, search: Exploration): TargetWindow[] {
@@ -208,15 +227,16 @@ function* layerOptions(base: MashupClip, baseTrack: MashupTrack, track: MashupTr
   search: Exploration, refinement?: RefinementSearch): Search<Choice[]> {
   const targets = (refinement?.targets ?? targetWindows(base, baseTrack, position, count, search)).map(target => ({ target,
     referenceBpm: observedBpm(baseTrack, target.start.time, target.start.time + target.duration) }));
-  const pitch = musicalPitch(baseTrack, track, base.pitchSemitones);
   const preferredStart = refinement ? (refinement.targets[0]?.start.time ?? base.sourceStartSeconds) - base.sourceStartSeconds :
     base.durationSeconds * (count === 1 ? 0.22 : 0.15 + 0.48 * position / (count - 1));
   const choices: Choice[] = [];
-  interface MeasuredWindow { clip: MashupClip; metrics: ReturnType<typeof measureWindow>; rhythm?: number | null; vocalFit?: number }
+  interface MeasuredWindow { clip: MashupClip; metrics: ReturnType<typeof measureWindow>; rhythm?: number | null }
   const sourceTempos = new Map<string, number | null>();
   const windows = new Map<string, MeasuredWindow | null>();
   const choicesOfStem: readonly MashupStem[] = refinement?.stems ?? (track.hasStems ? availableLayerStems : ['mix']);
   for (const stem of choicesOfStem) {
+    const voice = carriesVocals(stem);
+    const pitch = musicalPitch(baseTrack, track, base.pitchSemitones, voice ? MAX_VOCAL_PITCH : undefined);
     if (stem !== 'drums' && base.stem !== 'drums' && pitch.affinity != null && pitch.affinity < 0.55) continue;
     const ranked: (Choice & { window: MeasuredWindow })[] = [];
     const sources = yield* sourceAnchors(track, stem, search);
@@ -234,14 +254,18 @@ function* layerOptions(base: MashupClip, baseTrack: MashupTrack, track: MashupTr
         }
         const window = windows.get(key);
         if (!window) continue;
-        if (refinement && refinement.used.some(previous =>
-          Math.min(sourceEnd(previous), sourceEnd(window.clip)) - Math.max(previous.sourceStartSeconds, window.clip.sourceStartSeconds) > 0.01)) continue;
-        if (stem === 'mix' && (window.clip.durationSeconds > 8 || sourceEnd(window.clip) - source.time > track.durationSeconds * 0.75)) continue;
+        if (voice && (window.clip.playbackRate < MIN_VOCAL_RATE - 1e-8 || window.clip.playbackRate > MAX_VOCAL_RATE + 1e-8)) continue;
         const { metrics } = window;
         if (stem === 'vocals' && (refinement ? (metrics.vocalActivity ?? 0) < 0.42 : metrics.vocalActivity != null && metrics.vocalActivity < 0.19)) continue;
         if (refinement && stem !== 'vocals' && (metrics.energy ?? 0) < 0.32) continue;
-        const clip = { ...window.clip, stem, pitchSemitones: stem === 'drums' || base.stem === 'drums' ? 0 : pitch.semitones,
+        const original = { ...window.clip, stem, pitchSemitones: stem === 'drums' || base.stem === 'drums' ? 0 : pitch.semitones,
           gainDb: clipGain[stem], fadeInSeconds: stem === 'drums' ? 0.025 : 0.075, fadeOutSeconds: stem === 'drums' ? 0.04 : 0.14 };
+        const protectedClip = voice ? protectVocalClip(original, track, search.quality) : { clip: original, fit: 0 };
+        if (!protectedClip) continue;
+        const { clip, fit: vocalFit } = protectedClip;
+        if (refinement?.used.some(previous =>
+          Math.min(sourceEnd(previous), sourceEnd(clip)) - Math.max(previous.sourceStartSeconds, clip.sourceStartSeconds) > 0.01)) continue;
+        if (stem === 'mix' && (clip.durationSeconds > 8 || sourceEnd(clip) - clip.sourceStartSeconds > track.durationSeconds * 0.75)) continue;
         const fit = stem === 'mix' ? -0.22 : stem === 'vocals' ? 0.14 + (metrics.vocalActivity ?? 0.35) * 0.25 :
           stem === 'drums' ? (base.stem === 'drums' ? -0.18 : -0.07) :
             stem === 'instrumental' ? (base.stem === 'drums' ? 0.18 : -0.15) :
@@ -250,9 +274,8 @@ function* layerOptions(base: MashupClip, baseTrack: MashupTrack, track: MashupTr
           (target.bars != null && target.bars >= 4 ? 0.18 : 0);
         const length = Math.min(clip.durationSeconds / 20, 1) * 0.12;
         const spread = Math.abs(clip.timelineStartSeconds - preferredStart) / base.durationSeconds;
-        const vocalFit = carriesVocals(stem) && track.linguistics ?
-          (window.vocalFit ??= vocalWindowFit(track, clip.sourceStartSeconds, sourceEnd(clip), search.quality)) : 0;
-        const rank = fit + structure + length + vocalFit - 0.44 * spread - Math.abs(clip.pitchSemitones) * 0.025;
+        const transformation = voice ? 0.46 * vocalTransformationCost(clip.playbackRate, clip.pitchSemitones) : Math.abs(clip.pitchSemitones) * 0.025;
+        const rank = fit + structure + length + vocalFit - 0.44 * spread - transformation;
         ranked.push({ clip, rank, window });
       }
     }
@@ -262,8 +285,10 @@ function* layerOptions(base: MashupClip, baseTrack: MashupTrack, track: MashupTr
       // Keep different timeline slots in the search, so one busy entry cannot
       // exhaust every option for a layer when voices need to alternate.
       if (sampled.filter(item => Math.abs(item.clip.timelineStartSeconds - choice.clip.timelineStartSeconds) < 0.05).length >= search.choicesPerSlot) continue;
-      const rhythm = choice.window.rhythm === undefined ? rhythmicFit(base, baseTrack, choice.clip, track) : choice.window.rhythm;
-      choice.window.rhythm = rhythm;
+      const trimmed = Math.abs(choice.clip.sourceStartSeconds - choice.window.clip.sourceStartSeconds) > 0.001 ||
+        Math.abs(choice.clip.durationSeconds - choice.window.clip.durationSeconds) > 0.001;
+      const rhythm = trimmed ? rhythmicFit(base, baseTrack, choice.clip, track) :
+        choice.window.rhythm === undefined ? (choice.window.rhythm = rhythmicFit(base, baseTrack, choice.clip, track)) : choice.window.rhythm;
       if (rhythm != null && rhythm < 0.55) continue;
       sampled.push({ clip: choice.clip, rank: choice.rank + (rhythm ?? 0.4) * 0.3 });
       if (sampled.length >= search.sourceChoices) break;
@@ -330,6 +355,15 @@ export function arrangementSignature(arrangement: MashupArrangement): string {
   return JSON.stringify([arrangement.baseId, arrangement.vocalStrategy ?? 'alternate', arrangement.targetBpm, quantize(arrangement.durationSeconds), clips]);
 }
 
+export function arrangementContentSignature(arrangement: MashupArrangement): string {
+  const quarterSeconds = (value: number) => Math.round(value * 4);
+  const clips = arrangement.clips.map(clip => JSON.stringify([
+    clip.fingerprint || clip.trackId, clip.stem, quarterSeconds(clip.sourceStartSeconds), quarterSeconds(sourceEnd(clip)),
+    quarterSeconds(clip.timelineStartSeconds), quarterSeconds(clipEnd(clip)),
+  ])).sort();
+  return JSON.stringify(['clips', arrangement.baseId, clips]);
+}
+
 function planCandidate(arrangement: MashupArrangement, request: PlanMashupRequest): MashupCandidate {
   const planned = request.quality === undefined ? arrangement : { ...arrangement, quality: request.quality };
   return { arrangement: planned, evaluation: evaluateMashup(planned, request.tracks, request.maximumLayers), signature: arrangementSignature(planned) };
@@ -342,14 +376,14 @@ function planIssues(issues: readonly MashupIssue[]): MashupPlanResult {
 function retryPenalty(candidate: MashupCandidate, previous: MashupCandidate | undefined): number {
   if (!previous) return 0;
   const weakClips = new Set(previous.evaluation.issues.flatMap(problem => problem.clipId ? [problem.clipId] : []));
-  const changes = candidate.arrangement.clips.filter(clip => {
+  const repeated = candidate.arrangement.clips.map(clip => {
     const old = previous.arrangement.clips.find(item => item.trackId === clip.trackId && item.id === clip.id);
-    return old && weakClips.has(old.id) && clip.stem === old.stem && Math.abs(old.timelineStartSeconds - clip.timelineStartSeconds) <= 0.1 &&
-      Math.abs(old.sourceStartSeconds - clip.sourceStartSeconds) <= 0.1 && old.pitchSemitones === clip.pitchSemitones &&
-      Math.abs(old.playbackRate - clip.playbackRate) <= 0.002;
-  });
+    if (!old || clip.stem !== old.stem || Math.abs(old.timelineStartSeconds - clip.timelineStartSeconds) >= 1 ||
+      Math.abs(old.sourceStartSeconds - clip.sourceStartSeconds) >= 1 || Math.abs(old.durationSeconds - clip.durationSeconds) >= 1) return 0;
+    return weakClips.has(old.id) ? 0.06 : 0.025;
+  }).reduce<number>((sum, penalty) => sum + penalty, 0);
   const repeatedIssues = candidate.evaluation.issues.filter(problem => previous.evaluation.issues.some(old => old.code === problem.code && old.trackId === problem.trackId)).length;
-  return Math.min(changes.length * 0.055 + repeatedIssues * 0.012, 0.23);
+  return Math.min(repeated + repeatedIssues * 0.012, 0.25);
 }
 
 function responseWindows(base: MashupClip, track: MashupTrack, layers: readonly MashupClip[]): TargetWindow[] {
@@ -477,14 +511,16 @@ function* planSearch(request: PlanMashupRequest): Search<MashupPlanResult> {
   const badSource = request.tracks.filter(track => !track.fingerprint || !finite(track.durationSeconds) || track.durationSeconds <= 0);
   if (badSource.length) return planIssues(badSource.map(track => issue('stale-source', 'error', track.song.id)));
   const excluded = new Set(request.excludeSignatures);
-  if (request.previous) excluded.add(request.previous.signature);
+  if (request.previous) excluded.add(arrangementContentSignature(request.previous.arrangement));
+  const allowed = (candidate: MashupCandidate) => !excluded.has(candidate.signature) &&
+    !excluded.has(arrangementContentSignature(candidate.arrangement));
   const vocalStrategy = request.vocalStrategy ?? 'alternate';
   if (request.mode === 'manual' && request.manualClips !== undefined) {
     const clips = [...request.manualClips];
     const candidate = planCandidate({ mode: request.mode, baseId: request.baseId, clips, durationSeconds: Math.max(0, ...clips.map(clipEnd)),
       targetBpm: baseTrack.analysis.bpm, vocalStrategy, selectionOrigin: 'user' }, request);
     if (candidate.evaluation.issues.some(problem => problem.severity === 'error')) return planIssues(candidate.evaluation.issues);
-    return excluded.has(candidate.signature) ? planIssues([issue('alternatives-exhausted', 'warning')]) : { candidates: [candidate], issues: [] };
+    return allowed(candidate) ? { candidates: [candidate], issues: [] } : planIssues([issue('alternatives-exhausted', 'warning')]);
   }
   const layers = request.tracks.filter(track => track.song.id !== request.baseId);
   const missingStems = layers.filter(track => !track.hasStems);
@@ -506,7 +542,9 @@ function* planSearch(request: PlanMashupRequest): Search<MashupPlanResult> {
         const options = yield* layerOptions(base, baseTrack, track, position, order.length, search);
         if (!options.length) {
           const tempos = tempoMatch(base.sourceBpm ?? baseTrack.analysis.bpm, track.analysis.bpm);
-          const code = tempos && (tempos.rate < MIN_PLAYBACK_RATE || tempos.rate > MAX_PLAYBACK_RATE) ? 'tempo-conflict' :
+          const minRate = track.hasStems ? MIN_PLAYBACK_RATE : MIN_VOCAL_RATE;
+          const maxRate = track.hasStems ? MAX_PLAYBACK_RATE : MAX_VOCAL_RATE;
+          const code = tempos && (tempos.rate < minRate || tempos.rate > maxRate) ? 'tempo-conflict' :
             !tempos ? 'tempo-unknown' : 'invalid-timing';
           diagnostics.set(track.song.id, issue(code, 'error', track.song.id));
           beam = [];
@@ -536,20 +574,22 @@ function* planSearch(request: PlanMashupRequest): Search<MashupPlanResult> {
         if (candidate.evaluation.issues.some(problem => problem.severity === 'error')) continue;
         const basePenalty = base.stem === 'drums' ? 0.075 : 0;
         const rank = candidate.evaluation.score + 0.13 * proposal.rank / order.length - basePenalty - baseIndex * 0.0005 - retryPenalty(candidate, request.previous);
-        if (rank > (solutions.get(candidate.signature)?.rank ?? -Infinity)) solutions.set(candidate.signature, { candidate, rank });
+        const signature = arrangementContentSignature(candidate.arrangement);
+        if (rank > (solutions.get(signature)?.rank ?? -Infinity)) solutions.set(signature, { candidate, rank });
       }
     }
   }
   const ranked = [...solutions.values()].sort((a, b) => b.rank - a.rank);
-  const refined = request.mode === 'manual' ? [] : yield* refinePlans(ranked, { ...request, vocalStrategy }, baseTrack, byId);
-  const allowed = (item: RankedProposal) => !excluded.has(item.candidate.signature);
-  const bestInitial = ranked.find(allowed);
-  const bestRefined = refined.filter(allowed).sort((a, b) => b.rank - a.rank)[0];
-  const combined = [...ranked, ...refined].sort((a, b) => b.rank - a.rank).filter(allowed);
+  const unseen = ranked.filter(item => allowed(item.candidate));
+  const refined = request.mode === 'manual' ? [] : yield* refinePlans(unseen.length ? unseen : ranked, { ...request, vocalStrategy }, baseTrack, byId);
+  const bestInitial = unseen[0];
+  const bestRefined = refined.filter(item => allowed(item.candidate)).sort((a, b) => b.rank - a.rank)[0];
+  const combined = [...unseen, ...refined.filter(item => allowed(item.candidate))].sort((a, b) => b.rank - a.rank);
   const unique = new Set<string>();
   const choices = combined.filter(({ candidate }) => {
-    if (unique.has(candidate.signature)) return false;
-    unique.add(candidate.signature);
+    const signature = arrangementContentSignature(candidate.arrangement);
+    if (unique.has(signature)) return false;
+    unique.add(signature);
     return true;
   }).slice(0, candidateLimit);
   if (bestInitial && !choices.some(item => ranked.includes(item))) choices[choices.length - 1] = bestInitial;
@@ -557,8 +597,8 @@ function* planSearch(request: PlanMashupRequest): Search<MashupPlanResult> {
   const candidates = choices.map(item => item.candidate);
   if (candidates.length) return { candidates, issues: [] };
   const editable = request.mode === 'manual' ? yield* manualDraft(request, baseTrack, layers) : undefined;
-  if (editable && !excluded.has(editable.signature)) return { candidates: [editable], issues: [] };
-  if (ranked.length) return planIssues([issue('alternatives-exhausted', 'warning')]);
+  if (editable && allowed(editable)) return { candidates: [editable], issues: [] };
+  if (ranked.length || editable) return planIssues([issue('alternatives-exhausted', 'warning')]);
   return planIssues(diagnostics.size ? [...diagnostics.values()] : [issue('invalid-timing', 'error')]);
 }
 
@@ -570,9 +610,15 @@ function musicOnly(track: MashupTrack): MashupTrack {
 
 function* planWithFallback(request: PlanMashupRequest): Search<MashupPlanResult> {
   const result = yield* planSearch(request);
+  if (!result.candidates.length && result.issues.some(item => item.code === 'alternatives-exhausted') &&
+    request.quality !== 'detailed' && request.manualClips === undefined) {
+    const expanded = yield* planSearch({ ...request, quality: 'detailed' });
+    if (expanded.candidates.length) return expanded;
+  }
+  // Recognition provides vetoes for confirmed partial words, even when the selection is difficult.
   if (result.candidates.length || request.manualClips !== undefined ||
-    (request.quality !== 'detailed' && !request.tracks.some(track => track.linguistics))) return result;
-  const musical = yield* planSearch({ ...request, quality: undefined, tracks: request.tracks.map(musicOnly) });
+    request.quality !== 'detailed') return result;
+  const musical = yield* planSearch({ ...request, quality: undefined });
   if (!musical.candidates.length) return result;
   return { ...musical, candidates: musical.candidates.map(({ arrangement }) => planCandidate(arrangement, request)) };
 }
@@ -628,6 +674,7 @@ function* discoverySearch(request: DiscoverMashupRequest): Search<MashupPlanResu
   const count = clamp(finite(request.requestedTrackCount) ? Math.round(request.requestedTrackCount) : 3, 2, available.length);
   const history = recentDiscovery(request.history ?? []);
   const excluded = new Set(request.avoidCombinations === false ? [] : history.map(item => item.combinationSignature));
+  for (const signature of request.excludeCombinations ?? []) excluded.add(signature);
   if (request.previous?.combinationSignature) excluded.add(request.previous.combinationSignature);
   const usage = discoveryUsage(history);
   const variation = (track: MashupTrack) => request.avoidRecent === false ? 0 : Math.min(0.20, (usage.get(discoveryIdentity(track)) ?? 0) * (request.priority === 'variety' ? 0.041 : 0.018));

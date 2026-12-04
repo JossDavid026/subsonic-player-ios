@@ -30,6 +30,8 @@ import { MiniPlayer, FullPlayer, SongOptionsModal, PlaylistSelectModal, Animated
 import { usePlayerStore, useThemeStore, useModalStore, useAuthStore, useStartupStore, useConfigStore, useLibraryStore } from '../store';
 import { getThemeChrome } from '../theme/chrome';
 import { AnnualRecapScreen } from '../screens/AnnualRecapScreen';
+import { useRecapAvailability } from '../features/recap/RecapAvailability';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 
 // Type definitions
 export type RootStackParamList = {
@@ -46,6 +48,7 @@ export type RootStackParamList = {
   Downloads: undefined;
   Deemix: undefined;
   AnnualRecap: { year?: number } | undefined;
+  ListeningRecap2026: undefined;
 };
 
 export type MainTabParamList = {
@@ -182,6 +185,8 @@ const MainTabNavigator: React.FC = () => {
 // Root Navigator with Stack
 export const MobileNavigator: React.FC = () => {
   const { width: wallpaperWidth, height: wallpaperHeight } = useWallpaperDimensions();
+  const recap = useRecapAvailability();
+  const reducedMotion = useReducedMotion();
   useDeemixAccess();
   const linking = {
     prefixes: [Linking.createURL('/'), 'subsonic-player://'],
@@ -224,6 +229,10 @@ export const MobileNavigator: React.FC = () => {
         ) : null}
         <Stack.Screen name="MainTabs" component={MainTabNavigator} />
         <Stack.Screen name="AnnualRecap" component={AnnualRecapScreen} options={{ animation: 'slide_from_right' }} />
+        {recap.available && startupReady && isAuthReady && (user || skippedLocalOnly) && (
+          <Stack.Screen name="ListeningRecap2026" getComponent={() => require('../features/recap/RecapScreen').RecapScreen}
+            options={{ animation: reducedMotion ? 'none' : 'fade', gestureEnabled: false }} />
+        )}
         <Stack.Screen
           name="AlbumDetail"
           component={AlbumDetailScreen}

@@ -105,7 +105,9 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace 'com.subsonic.player'
-    if (!project.hasProperty('tvRelease')) {
+    if (project.hasProperty('tvRelease')) {
+        sourceSets.release.manifest.srcFile('src/tv/AndroidManifest.xml')
+    } else {
         sourceSets.main.java.srcDir('src/mobile/java')
     }
     defaultConfig {
@@ -113,8 +115,9 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         def tvRelease = project.hasProperty('tvRelease')
-        versionCode tvRelease ? 33 : 38
-        versionName tvRelease ? "1.9.1.1" : "1.9.3"
+        versionCode tvRelease ? 35 : 40
+        versionName tvRelease ? "1.9.2.1" : "1.9.3"
+        buildConfigField "boolean", "TV_RELEASE", tvRelease.toString()
         testInstrumentationRunner(project.hasProperty('verifyAutoMix')
             ? "com.subsonic.player.automix.AutoMixInstrumentation"
             : "com.subsonic.player.widget.WidgetRenderInstrumentation")
@@ -172,8 +175,9 @@ android {
     }
     packagingOptions {
         jniLibs {
-            def enableLegacyPackaging = findProperty('expo.useLegacyPackaging') ?: 'false'
-            useLegacyPackaging enableLegacyPackaging.toBoolean()
+            // Preserve the extracted JNI libraries used by phone 1.9.1, including on ARM translation.
+            def phoneAbiSplit = project.hasProperty('apkPorAbi') && !project.hasProperty('tvRelease')
+            useLegacyPackaging(phoneAbiSplit || (findProperty('expo.useLegacyPackaging') ?: 'false').toBoolean())
         }
     }
     androidResources {

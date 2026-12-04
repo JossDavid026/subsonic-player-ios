@@ -19,10 +19,17 @@ export class RadioCatalog {
   private complete = false;
   private pending?: { key: string; work: Promise<RadioMember[]> };
 
-  constructor(private readonly guard: () => void) { this.catalog = new MashupCatalog(guard); }
+  constructor(private readonly guard: () => void, private readonly streamingOnly = false) {
+    this.catalog = new MashupCatalog(guard, streamingOnly);
+  }
+
+  private get offline() {
+    const network = useNetworkStore.getState();
+    return this.streamingOnly ? !network.isConnected : network.isOffline;
+  }
 
   async load(settings: RadioSettings, all = false): Promise<RadioMember[]> {
-    const key = JSON.stringify([settings.scope, settings.playlistIds, settings.downloadedOnly, useNetworkStore.getState().isOffline, all]);
+    const key = JSON.stringify([settings.scope, settings.playlistIds, settings.downloadedOnly, this.offline, all]);
     if (this.pending?.key === key) return this.pending.work;
     const work = this.collect(settings, all);
     const item = { key, work };
@@ -31,10 +38,12 @@ export class RadioCatalog {
   }
 
   private async collect(settings: RadioSettings, all: boolean) {
-    const offline = useNetworkStore.getState().isOffline;
-    const local = useConfigStore.getState().appMode === 'local';
+    const offline = this.offline;
+    const local = !this.streamingOnly && useConfigStore.getState().appMode === 'local';
+    const downloadedOnly = !this.streamingOnly && settings.downloadedOnly;
+    if (this.streamingOnly && offline) throw new Error('Radio necesita conexión al servidor.');
     const selected = settings.scope === 'playlists';
-    const signature = JSON.stringify([local, offline, settings.downloadedOnly, selected, [...settings.playlistIds].sort()]);
+    const signature = JSON.stringify([local, offline, downloadedOnly, selected, [...settings.playlistIds].sort()]);
     const fresh = signature !== this.signature;
     if (fresh) {
       this.signature = signature;
@@ -46,10 +55,10 @@ export class RadioCatalog {
     const check = () => { this.guard(); if (signature !== this.signature) throw new Error('Cambió el alcance de Radio.'); };
     if (fresh || (!this.complete && (all || Date.now() - this.sampledAt > 180_000))) {
       try {
-        await useDownloadStore.getState().loadDownloads();
+        if (!this.streamingOnly) await useDownloadStore.getState().loadDownloads();
         check();
         const songs = selected ? [] : local ? await this.catalog.songs()
-          : settings.downloadedOnly || offline ? Object.values(useDownloadStore.getState().downloadedSongs).map(d => d.song)
+          : downloadedOnly || offline ? Object.values(useDownloadStore.getState().downloadedSongs).map(d => d.song)
           : all ? await this.catalog.songs(undefined, '', true, check) : await this.catalog.librarySample(96);
         check();
         for (const song of songs) this.members.set(radioSongKey(song), { song, playlistNames: [], playlistIds: [] });
@@ -68,7 +77,7 @@ export class RadioCatalog {
           if (selected || local || offline) await indexMembership();
           else void indexMembership().catch(() => {});
         }
-        this.complete = selected || settings.downloadedOnly || offline || local || all;
+        this.complete = selected || downloadedOnly || offline || local || all;
         this.sampledAt = Date.now();
       } catch (error) {
         if (this.signature === signature) this.signature = '';
@@ -84,7 +93,7 @@ export class RadioCatalog {
   get exhaustive() { return this.complete; }
 
   requiresLocal(settings: RadioSettings) {
-    return useConfigStore.getState().appMode === 'local' || settings.downloadedOnly || useNetworkStore.getState().isOffline;
+    return !this.streamingOnly && (useConfigStore.getState().appMode === 'local' || settings.downloadedOnly || useNetworkStore.getState().isOffline);
   }
 
   async playbackUri(song: Song, settings: RadioSettings): Promise<string | undefined> {
@@ -95,6 +104,7 @@ export class RadioCatalog {
   }
 
   async playable(song: Song, settings: RadioSettings): Promise<boolean> {
+    if (this.streamingOnly) return !song.id.startsWith('local-') && !this.offline;
     const local = useConfigStore.getState().appMode === 'local';
     if (!local && !settings.downloadedOnly && !useNetworkStore.getState().isOffline) return true;
     const uri = this.catalog.localAudio(song, true);

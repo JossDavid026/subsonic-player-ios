@@ -1,4 +1,5 @@
-import { AppState, DeviceEventEmitter, NativeModules, Platform } from 'react-native';
+import { AppState, DeviceEventEmitter, NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import { isTelevision } from '../../services/television';
 import type { Song } from '../../types';
 import type { DownloadQuality } from '../../services/downloadQuality';
 
@@ -19,10 +20,18 @@ export interface AutoMixPreparationStatus {
     progress: AudioPreparationProgress | null;
 }
 
-export interface StemStatus {
+export interface StemPreparationResult {
+    preparationMs?: number | null;
+    engine?: string | null;
+    engineReason?: string | null;
+}
+
+export interface StemStatus extends StemPreparationResult {
     available: boolean;
     phase: 'none' | 'separate' | 'ready' | 'render' | 'compare' | 'failed';
     fast: boolean;
+    accelerated?: boolean;
+    whilePlaying?: boolean;
     plugged: boolean;
     remaining: number;
     progress: AudioPreparationProgress | null;
@@ -42,11 +51,16 @@ export interface StemStatus {
 
 interface StemBridge {
     status(uri: string | null): Promise<StemStatus>;
+    stemSongStatus?(uri: string | null, songId: string): Promise<StemStatus>;
     setFast(kind: 'STEMS' | 'AUTOMIX', fast: boolean): Promise<void>;
+    setStemAcceleration?(enabled: boolean): Promise<void>;
+    setStemsWhilePlaying?(enabled: boolean): Promise<void>;
     setAutoMixScope(scope: string): Promise<void>;
     configurePlaylistStems(scope: string, waiting: string | null): Promise<void>;
     enqueuePlaylistStems(id: string, name: string, entries: string, force: boolean): Promise<void>;
     controlPlaylistStems(id: string, mode: 'running' | 'paused' | 'cancelled'): Promise<void>;
+    prioritizePlaylistStem?(id: string, task: string): Promise<void>;
+    enqueueStemSong?(song: string, uri: string | null, quality: DownloadQuality): Promise<void>;
     playlistStemsStatus(selected: string | null): Promise<string>;
     finishPlaylistStemDownload(ticket: string, uri: string | null, reason: string | null): Promise<void>;
     beginStemTransfer(title: string): Promise<string>;
@@ -72,7 +86,7 @@ interface StemBridge {
     resolve(uri: string): Promise<string | null>;
 }
 
-const bridge = Platform.OS === 'android' ? NativeModules?.OfflineStems as StemBridge | undefined : undefined;
+const bridge = (Platform.OS === 'ios' || Platform.OS === 'android' && !isTelevision) ? NativeModules?.OfflineStems as StemBridge | undefined : undefined;
 export const offlineStems = typeof bridge?.status === 'function' ? bridge : undefined;
 
 export function playlistStemSong(song: Song) {
@@ -83,7 +97,8 @@ export function playlistStemSong(song: Song) {
 }
 
 export function onStemTransferPaused(listener: (ticket: string) => void): () => void {
-    const subscription = DeviceEventEmitter.addListener('StemTransferPaused', listener);
+    const events = Platform.OS === 'ios' && bridge ? new NativeEventEmitter(bridge as any) : DeviceEventEmitter;
+    const subscription = events.addListener('StemTransferPaused', listener);
     return () => subscription.remove();
 }
 
@@ -92,4 +107,12 @@ export function onPreparationResume(listener: () => void): () => void {
         if (state === 'active') listener();
     });
     return () => subscription.remove();
+}
+
+export function onIOSPlaylistStemDownload(
+    listener: (request: { ticket: string; scope: string; song: string }) => void
+): void {
+    if (Platform.OS === 'ios' && bridge) {
+        new NativeEventEmitter(bridge as any).addListener('SubsonicIOSStemDownload', listener);
+    }
 }

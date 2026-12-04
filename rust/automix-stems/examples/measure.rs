@@ -6,7 +6,8 @@ fn main() -> automix_stems::Result<()> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
     let [model, audio, cache, threads, options @ ..] = arguments.as_slice() else {
         return Err(
-            "Uso: measure MODELO.onnx AUDIO DIRECTORIO_VACÍO HILOS [xnnpack|nnapi [PERFIL]]".into(),
+            "Uso: measure MODELO.onnx AUDIO DIRECTORIO_VACÍO HILOS [auto|xnnpack|nnapi [PERFIL]]"
+                .into(),
         );
     };
     let cache = Path::new(cache);
@@ -17,16 +18,20 @@ fn main() -> automix_stems::Result<()> {
     let control = automix_stems::Control::new()?;
     #[cfg(feature = "benchmark")]
     let control = match options {
-        [] => control,
+        [] => control.with_benchmark(false, None),
+        [provider] if provider == "auto" => {
+            control.set_nnapi_preference(true);
+            control
+        }
         [provider] | [provider, _] => {
             let nnapi = match provider.as_str() {
                 "xnnpack" => false,
                 "nnapi" => true,
-                _ => return Err("Usa el proveedor xnnpack o nnapi".into()),
+                _ => return Err("Usa el proveedor auto, xnnpack o nnapi".into()),
             };
             control.with_benchmark(nnapi, options.get(1).map(Into::into))
         }
-        _ => return Err("Usa [xnnpack|nnapi [PERFIL]]".into()),
+        _ => return Err("Usa [auto|xnnpack|nnapi [PERFIL]]".into()),
     };
     #[cfg(not(feature = "benchmark"))]
     if !options.is_empty() {
@@ -60,6 +65,11 @@ fn main() -> automix_stems::Result<()> {
         elapsed / prepared.seconds,
         prepared.inferred,
         prepared.chunks
+    );
+    println!(
+        "engine={} reason={}",
+        prepared.backend.engine(),
+        prepared.backend.reason
     );
     Ok(())
 }

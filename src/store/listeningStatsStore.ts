@@ -1,7 +1,7 @@
 import { create } from 'zustand/react';
-import { Platform } from 'react-native';
 import { accountStorage as AsyncStorage } from '../services/tvAccountStorage';
 import { readTVListeningSession } from '../services/tvAccountSecureStorage';
+import { isTelevision } from '../services/television';
 import { randomUUID } from 'expo-crypto';
 import md5 from 'md5';
 import type { Album, Song } from '../types';
@@ -116,13 +116,13 @@ export const useListeningStatsStore = create<ListeningStatsState>((set, get) => 
   ...blank(), scope: null, tvSession: null, ready: false, syncing: false, syncError: null, storageError: null, lastSyncedAt: null,
 
   load: async () => {
-    if (Platform.isTV && loading) return loading;
+    if (isTelevision && loading) return loading;
     const request = ++generation;
     set({ ready: false });
     const task = (async () => {
       await writes.catch(() => {});
       try {
-        const tvSession = Platform.isTV ? await readTVListeningSession() : null;
+        const tvSession = isTelevision ? await readTVListeningSession() : null;
         const user = tvSession ? tvSession.user : JSON.parse(await AsyncStorage.getItem('auth_user') || 'null');
         const scope = normalizeScope(String(user?.email || 'guest'));
         const saved = await readJournal(scope);
@@ -140,7 +140,7 @@ export const useListeningStatsStore = create<ListeningStatsState>((set, get) => 
         }
       } catch {
         if (request === generation) {
-          const retry = Platform.isTV ? 'Pulsa Sincronizar para reintentar.' : 'Vuelve a abrir la app para reintentarlo.';
+          const retry = isTelevision ? 'Pulsa Sincronizar para reintentar.' : 'Vuelve a abrir la app para reintentarlo.';
           set({ ...blank(), scope: null, tvSession: null, ready: false, syncing: false,
             storageError: `No se pudo abrir tu historial de escucha. ${retry}` });
         }

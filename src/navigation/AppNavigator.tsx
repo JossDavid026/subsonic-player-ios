@@ -1,14 +1,13 @@
 import React from 'react';
-import { Platform } from 'react-native';
+import { isTelevision } from '../services/television';
 import { MobileNavigator } from './MobileNavigator';
 import { TVNavigator } from './TVNavigator';
+import { RecapAvailabilityProvider } from '../features/recap/RecapAvailability';
 
 export const AppNavigator: React.FC = () => {
-  if (Platform.isTV) {
-    return <TVNavigator />;
-  }
-
-  return <MobileNavigator />;
+  return <RecapAvailabilityProvider>
+    {isTelevision ? <TVNavigator /> : <MobileNavigator />}
+  </RecapAvailabilityProvider>;
 };
 
 export default AppNavigator;
