@@ -212,9 +212,14 @@ void SubsonicAttachPlaybackTap(AVPlayerItem *item) {
     AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
     if (!track) { return; }
     dispatch_async(dispatch_get_main_queue(), ^{
-      MTAudioProcessingTapCallbacks callbacks = {
-        kMTAudioProcessingTapCallbacksVersion_0, NULL, tapInit, tapFinalize, tapPrepare, tapUnprepare, tapProcess
-      };
+      MTAudioProcessingTapCallbacks callbacks;
+      callbacks.version = kMTAudioProcessingTapCallbacksVersion_0;
+      callbacks.clientInfo = NULL;
+      callbacks.init = tapInit;
+      callbacks.finalize = tapFinalize;
+      callbacks.prepare = tapPrepare;
+      callbacks.unprepare = tapUnprepare;
+      callbacks.process = tapProcess;
       MTAudioProcessingTapRef tap = NULL;
       if (MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
           kMTAudioProcessingTapCreationFlag_PostEffects, &tap) != noErr || !tap) { return; }
