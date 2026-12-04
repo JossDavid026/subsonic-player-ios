@@ -453,7 +453,7 @@ final class StemsState {
 final class OfflineStemsModule: RCTEventEmitter {
   private var state: StemsState { .shared }
   override static func requiresMainQueueSetup() -> Bool { true }
-  @objc func methodQueue() -> DispatchQueue { .main }
+  override var methodQueue: DispatchQueue { .main }
   override func supportedEvents() -> [String] { [StemsState.transferEvent, "StemTransferPaused"] }
   override func startObserving() {
     state.emit = { [weak self] in self?.sendEvent(withName: $0, body: $1) }

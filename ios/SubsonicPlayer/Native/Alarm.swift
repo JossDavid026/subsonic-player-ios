@@ -241,7 +241,7 @@ final class IOSAlarmAgenda: NSObject, UNUserNotificationCenterDelegate {
 final class IOSAlarmModule: RCTEventEmitter {
   private let agenda = IOSAlarmAgenda.shared
   override static func requiresMainQueueSetup() -> Bool { true }
-  @objc func methodQueue() -> DispatchQueue { .main }
+  override var methodQueue: DispatchQueue { .main }
   override func supportedEvents() -> [String] { ["AlarmSessionChanged"] }
   override func startObserving() { agenda.emit = { [weak self] in self?.sendEvent(withName: "AlarmSessionChanged", body: $0) } }
   override func stopObserving() { agenda.emit = nil }
