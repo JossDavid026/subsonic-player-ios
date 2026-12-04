@@ -1,0 +1,13 @@
+[package]
+name = "automix-playback"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+automix-core.workspace = true
+automix-decode.workspace = true
+automix-dsp.workspace = true
+audioadapter-buffers.workspace = true
+rubato.workspace = true

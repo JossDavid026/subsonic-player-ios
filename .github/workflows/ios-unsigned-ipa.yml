@@ -1,0 +1,81 @@
+name: iOS IPA sin firma
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unsigned-ipa:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      CI: 'true'
+      COCOAPODS_DISABLE_STATS: 'true'
+      EXPO_NO_TELEMETRY: '1'
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Preparar Node.js 20
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Preparar Xcode para iPhoneOS
+        run: |
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Instalar dependencias JavaScript
+        run: npm ci
+
+      - name: Preparar Rust, Whisper y ONNX Runtime para iPhoneOS
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          bash scripts/prepare-ios-audio.sh
+
+      - name: Instalar CocoaPods
+        run: |
+          gem install cocoapods --version 1.16.2 --user-install --no-document
+          echo "$(ruby -rrubygems -e 'puts Gem.user_dir')/bin" >> "$GITHUB_PATH"
+
+      - name: Resolver los pods de iOS
+        working-directory: ios
+        run: pod _1.16.2_ install
+
+      - name: Compilar Release para dispositivo físico sin firma
+        run: |
+          xcodebuild \
+            -workspace ios/SubsonicPlayer.xcworkspace \
+            -scheme SubsonicPlayer \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/subsonic-derived-data" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            build
+
+      - name: Empaquetar y verificar el IPA
+        run: |
+          bash scripts/package-ios-unsigned-ipa.sh \
+            "$RUNNER_TEMP/subsonic-derived-data/Build/Products/Release-iphoneos" \
+            "$RUNNER_TEMP/subsonic-ipa/SubsonicPlayer-unsigned.ipa"
+
+      - name: Publicar el Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: SubsonicPlayer-iOS-unsigned
+          path: ${{ runner.temp }}/subsonic-ipa/SubsonicPlayer-unsigned.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

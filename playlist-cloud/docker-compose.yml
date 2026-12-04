@@ -1,0 +1,68 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: subsonic-playlist-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-subsonic_playlists}
+      POSTGRES_USER: ${POSTGRES_USER:-subsonic}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-subsonic_dev_password}
+    # Sólo 127.0.0.1. Docker publica por defecto en 0.0.0.0 y su cadena
+    # DOCKER-USER se evalúa antes que UFW, así que "ufw deny 5432" no cierra
+    # nada: el puerto quedaba abierto a toda la red local. La API habla con la
+    # base por la red interna de Compose, no necesita puerto publicado; se deja
+    # atado al bucle local sólo para poder usar psql desde el propio servidor.
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - playlist_db_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-subsonic} -d ${POSTGRES_DB:-subsonic_playlists}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: subsonic-playlist-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-subsonic}:${POSTGRES_PASSWORD:-subsonic_dev_password}@db:5432/${POSTGRES_DB:-subsonic_playlists}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      PLAYLIST_API_USERNAME: ${PLAYLIST_API_USERNAME:-david}
+      PLAYLIST_API_PASSWORD: ${PLAYLIST_API_PASSWORD:-change_me}
+      CREDENTIALS_ENC_KEY: ${CREDENTIALS_ENC_KEY:-}
+      # Ponlo a 1 sólo si el único camino hasta la API es cloudflared. Con eso
+      # el límite de tasa usa CF-Connecting-IP en vez de la IP del túnel, que
+      # es la misma para todo el mundo.
+      TRUST_CLOUDFLARE_HEADERS: ${TRUST_CLOUDFLARE_HEADERS:-0}
+    # Igual que la base: la exposición pública la da el túnel, no este puerto.
+    ports:
+      - "127.0.0.1:${API_PORT:-3000}:3000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: subsonic-playlist-cloudflared
+    restart: unless-stopped
+    depends_on:
+      - api
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARED_TUNNEL_TOKEN}
+    security_opt:
+      - no-new-privileges:true
+    profiles:
+      - tunnel
+
+volumes:
+  playlist_db_data:

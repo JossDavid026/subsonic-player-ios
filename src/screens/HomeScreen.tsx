@@ -1,0 +1,1152 @@
+import { ThemeIcon } from '../components/ThemeIcon';
+import React, { useEffect, useCallback, useState, useMemo } from 'react';
+import {
+  View,
+  AppState,
+  Text,
+  ScrollView,
+  StyleSheet,
+  RefreshControl,
+  TouchableOpacity,
+  InteractionManager,
+  ActivityIndicator,
+  Platform,
+} from 'react-native';
+
+import { useIsTablet } from '../hooks/useIsTablet';
+import { usePlayerStore, useLibraryStore, useConfigStore, useThemeStore, useDownloadStore, useNetworkStore, useListeningStatsStore, useAuthStore, useStartupStore, useDeemixStore } from '../store';
+import { AlbumArt, AlbumCard, AlbumCardSkeleton, ArtistCard, AlarmModal, EmptyStateCard, SongItem, SongItemSkeleton } from '../components';
+import type { Album, Artist, Playlist, Song } from '../types';
+import { subsonicApi } from '../api/subsonic';
+import { CacheManager } from '../services/CacheManager';
+import { HeaderIconButton, ScreenHeader } from '../components/ScreenHeader';
+import { getThemeChrome } from '../theme/chrome';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ContinueListeningCard } from '../components/ContinueListeningCard';
+import { InlineNotice } from '../components/InlineNotice';
+import { AnnualRecapCard } from '../components/AnnualRecapCard';
+import { RecapEntry } from '../features/recap/RecapEntry';
+import { isTelevision } from '../services/television';
+
+const RadioScreen = React.lazy(() => import('../features/radio/RadioScreen').then(module => ({ default: module.RadioScreen })));
+
+/** Baraja y toma hasta `n` ítems (sin repetir). */
+function pickRandomSubset<T>(arr: T[], n: number): T[] {
+  if (!arr.length || n <= 0) return [];
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a.slice(0, Math.min(n, a.length));
+}
+
+function isDirectImageUri(value?: string | null): boolean {
+  if (!value) return false;
+  return value.startsWith('http://') || value.startsWith('https://') || value.startsWith('file://') || value.startsWith('content://') || value.startsWith('/') || value.startsWith('data:');
+}
+
+function resolvePlaylistCoverUri(
+  playlistId: string,
+  customUri?: string | null,
+  remoteUri?: string | null
+): { localUri?: string; coverArtId?: string } {
+  if (isDirectImageUri(customUri)) {
+    return { localUri: customUri || undefined };
+  }
+  if (isDirectImageUri(remoteUri)) {
+    return {
+      localUri: CacheManager.getPlaylistCoverUri(playlistId, remoteUri || null) || undefined,
+    };
+  }
+  return { coverArtId: remoteUri || playlistId };
+}
+
+interface HomeScreenProps {
+  navigation?: any;
+}
+
+export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
+
+  const {
+    albums,
+    playlists,
+    isLoadingAlbums,
+    fetchAlbums,
+    fetchPlaylists,
+    customPlaylistImages,
+    localSongs,
+    scanLocalLibrary,
+    frequentAlbums,
+    setFrequentAlbums,
+  } = useLibraryStore();
+  const playSong = usePlayerStore(state => state.playSong);
+  const lastPlaybackSession = usePlayerStore(state => state.lastPlaybackSession);
+  const currentPlayerSong = usePlayerStore(state => state.player.currentSong);
+
+  const { isConfigured, appMode, setAppMode, localLibraryPath } = useConfigStore();
+  const startupHealth = useStartupStore(state => state.health);
+  const [refreshing, setRefreshing] = React.useState(false);
+  const [quickPlayBusy, setQuickPlayBusy] = useState(false);
+  const [homeError, setHomeError] = useState<string | null>(null);
+  const [artistSpotlightAlbums, setArtistSpotlightAlbums] = useState<Album[]>([]);
+  const { currentTheme } = useThemeStore();
+  const chrome = getThemeChrome(currentTheme);
+  const insets = useSafeAreaInsets();
+  const { getSize } = useIsTablet();
+
+  const [showAlarm, setShowAlarm] = useState(false);
+  const openAlarms = () => setShowAlarm(true);
+  const [showRadio, setShowRadio] = useState(false);
+  const showRadioShortcut = Platform.OS === 'ios' || Platform.OS === 'android' && !isTelevision;
+  const [currentHour, setCurrentHour] = useState(new Date().getHours());
+
+
+  const { isOffline, isCellular, isPoorConnection, networkQuality } = useNetworkStore();
+  const {
+    downloadedSongs,
+    downloadedPlaylists,
+    getDownloadedCountForPlaylist,
+    isPlaylistFullyDownloaded,
+    isPlaylistPartiallyDownloaded,
+  } = useDownloadStore();
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const update = () => setCurrentHour(new Date().getHours());
+    const change = (state: string) => {
+      if (timer !== null) clearInterval(timer);
+      timer = null;
+      if (state === 'active') {
+        update();
+        timer = setInterval(update, 60000);
+      }
+    };
+    change(AppState.currentState);
+    const listener = AppState.addEventListener('change', change);
+    return () => { if (timer !== null) clearInterval(timer); listener.remove(); };
+  }, []);
+
+  const greeting = useMemo(() => {
+    if (currentHour >= 5 && currentHour < 12) return 'Buenos días';
+    if (currentHour >= 12 && currentHour < 19) return 'Buenas tardes';
+    return 'Buenas noches';
+  }, [currentHour]);
+
+  const homeSubtitle = useMemo(() => {
+    if (isOffline) return 'Tu música sigue contigo, incluso sin conexión.';
+    if (networkQuality !== 'good') return 'Conexión inestable. Tu música local está lista.';
+    if (appMode === 'local') return 'Dale play a tu colección.';
+    return 'Hoy también hay algo bueno para escuchar.';
+  }, [appMode, isOffline, networkQuality]);
+
+  const albumCardSize = getSize(150, 200);
+  const artistCardSize = getSize(130, 160);
+  const continueSong = currentPlayerSong || lastPlaybackSession?.currentSong || null;
+
+  // Derived offline data
+  const offlineSongs = useMemo(() => {
+    if (appMode === 'local') return localSongs;
+    return Object.values(downloadedSongs).map(d => d.song);
+  }, [downloadedSongs, appMode, localSongs]);
+
+
+  const canQuickPlay = (appMode !== 'local' && !isOffline) || offlineSongs.length > 0;
+
+  const songPlayCounts = useListeningStatsStore((s) => s.songPlayCounts);
+
+  const topSongsForHome = useMemo(
+    () => useListeningStatsStore.getState().getTopSongs(12),
+    [songPlayCounts]
+  );
+
+  const topSongsOffline = useMemo(() => {
+    const ids = new Set(offlineSongs.map((s) => s.id));
+    return topSongsForHome.filter((s) => ids.has(s.id)).slice(0, 12);
+  }, [topSongsForHome, offlineSongs]);
+  const isConservativeBackgroundLoad =
+    isCellular ||
+    isPoorConnection ||
+    networkQuality !== 'good' ||
+    Boolean(startupHealth?.shouldUseLightStartup);
+
+  // El permiso lo confirma el servidor y se revalida desde el navegador raíz.
+  const showDeemix = useAuthStore(state => Boolean(state.token || state.user));
+  const checkDeemixStatus = useDeemixStore(state => state.checkStatus);
+
+
+
+  const offlinePlaylistsWithSongs = useMemo(() => {
+    if (!downloadedPlaylists) return [];
+
+    return Object.values(downloadedPlaylists)
+      .map(dp => {
+        // Filter songs in this playlist to only those that are downloaded
+        const availableSongs = dp.songs.filter(s => !!downloadedSongs[s.id]);
+        return {
+          playlist: dp.playlist,
+          songs: availableSongs,
+          downloadedAt: dp.downloadedAt,
+        };
+      })
+      .filter(dp => dp.songs.length > 0); // Only show playlists that have at least 1 downloaded song
+  }, [downloadedPlaylists, downloadedSongs]);
+
+  const heroTitle = useMemo(() => {
+    if (isOffline) return 'Tu música, sin conexión';
+    if (appMode === 'local') return 'Tu colección, siempre contigo';
+    return frequentAlbums.length > 0 ? 'Vuelve a lo que más suena' : 'Ponle música a tu día';
+  }, [appMode, isOffline, frequentAlbums.length]);
+
+  const heroDescription = useMemo(() => {
+    if (isOffline) return `${offlineSongs.length} canciones disponibles ahora mismo, incluso sin internet.`;
+    if (appMode === 'local') return offlineSongs.length > 0
+      ? `${offlineSongs.length} canciones en tu dispositivo. Elige una o deja que el azar decida.`
+      : 'Selecciona tu carpeta de música en Configuración para empezar a escuchar.';
+    return playlists.length > 0
+      ? `${playlists.length} playlists para volver a tus favoritos o descubrir qué escuchar después.`
+      : 'Explora tus álbumes, encuentra tus favoritos y empieza a escuchar.';
+  }, [appMode, isOffline, offlineSongs.length, playlists.length]);
+
+  const yieldToUI = useCallback(async () => {
+    await new Promise<void>((resolve) => {
+      InteractionManager.runAfterInteractions(() => {
+        setTimeout(() => resolve(), 0);
+      });
+    });
+  }, []);
+
+  const runWithTimeout = useCallback(async <T,>(task: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const timeoutPromise = new Promise<T>((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error(`${label}_timeout`)), timeoutMs);
+    });
+    try {
+      return await Promise.race([task, timeoutPromise]);
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (appMode === 'local' && localLibraryPath) {
+      scanLocalLibrary();
+    }
+  }, [appMode, localLibraryPath]);
+
+
+
+  const loadFrequentAlbums = useCallback(async () => {
+    try {
+      if (appMode === 'cloud') {
+        const frequent = await subsonicApi.getAlbums('frequent', 10);
+        setFrequentAlbums(frequent);
+        return;
+      }
+      setFrequentAlbums(useListeningStatsStore.getState().getTopAlbums(10));
+    } catch (error) {
+      console.error('Error loading frequent albums:', error);
+      setFrequentAlbums(useListeningStatsStore.getState().getTopAlbums(10));
+    }
+  }, [appMode, setFrequentAlbums]);
+
+  const loadData = useCallback(async (force = false) => {
+    await runWithTimeout(fetchPlaylists(), 7000, 'home_cloud_playlists');
+    await yieldToUI();
+    await runWithTimeout(fetchAlbums(), 9000, 'home_cloud_albums');
+    if (!isConservativeBackgroundLoad || force) {
+      await yieldToUI();
+      await runWithTimeout(loadFrequentAlbums(), 8000, 'home_cloud_frequent');
+    } else {
+      InteractionManager.runAfterInteractions(() => {
+        setTimeout(() => {
+          loadFrequentAlbums().catch(() => { });
+        }, 1200);
+      });
+    }
+  }, [fetchPlaylists, fetchAlbums, isConservativeBackgroundLoad, loadFrequentAlbums, runWithTimeout, yieldToUI]);
+
+  useEffect(() => {
+    if (!isConfigured || isOffline) return;
+
+    if (appMode === 'cloud') {
+      loadData(false).catch(() => { });
+    }
+  }, [isConfigured, isOffline, appMode, loadData]);
+
+  const onRefresh = useCallback(async () => {
+    if (isOffline) return;
+    setRefreshing(true);
+    setHomeError(null);
+    try {
+      await Promise.all([loadData(true), ...(appMode === 'cloud' ? [checkDeemixStatus()] : [])]);
+    } catch {
+      setHomeError('No se pudo actualizar la biblioteca. Desliza hacia abajo para reintentar.');
+    } finally {
+      setRefreshing(false);
+    }
+  }, [isOffline, appMode, loadData, checkDeemixStatus]);
+
+  const handleAlbumPress = (album: Album) => {
+    navigation?.navigate('AlbumDetail', { albumId: album.id, albumName: album.name });
+  };
+
+  const handleArtistPress = (artist: Artist) => {
+    navigation?.navigate('ArtistDetail', { artistId: artist.id, artistName: artist.name });
+  };
+
+  const handlePlaylistPress = (playlist: Playlist) => {
+    navigation?.navigate('PlaylistDetail', { playlistId: playlist.id, playlistName: playlist.name });
+  };
+
+  const handleQuickPlay = async () => {
+    if (quickPlayBusy) return;
+    setQuickPlayBusy(true);
+    setHomeError(null);
+    try {
+      const preferLocal = appMode === 'local' || isOffline || isCellular || isPoorConnection;
+      const songs = preferLocal && offlineSongs.length
+        ? pickRandomSubset(offlineSongs, offlineSongs.length)
+        : appMode === 'local' || isOffline ? [] : await subsonicApi.getRandomSongs(20);
+      if (!songs.length) {
+        setHomeError('No hay canciones disponibles. Añade música a tu biblioteca para empezar.');
+        return;
+      }
+      await playSong(songs[0], songs);
+      const playbackError = usePlayerStore.getState().player.lastError;
+      if (playbackError) setHomeError(playbackError);
+    } catch {
+      setHomeError('No se pudo iniciar la reproducción. Comprueba tu conexión e inténtalo de nuevo.');
+    } finally {
+      setQuickPlayBusy(false);
+    }
+  };
+
+  const handleOfflineSongPress = (song: Song) => {
+    playSong(song, offlineSongs);
+  };
+
+  const handleTopSongPress = (song: Song) => {
+    playSong(song, topSongsForHome.length > 0 ? topSongsForHome : [song]);
+  };
+
+  const handleOfflineTopSongPress = (song: Song) => {
+    playSong(song, topSongsOffline.length > 0 ? topSongsOffline : [song]);
+  };
+
+  const handleOfflinePlaylistPress = (playlistData: { playlist: Playlist; songs: Song[] }) => {
+    // Navigate to playlist detail — the PlaylistDetailScreen will also handle offline mode
+    navigation?.navigate('PlaylistDetail', { playlistId: playlistData.playlist.id, playlistName: playlistData.playlist.name });
+  };
+
+  const renderPlaylistStatusBadge = (playlist: Playlist, songs?: Song[]) => {
+    const downloadedCount = getDownloadedCountForPlaylist(playlist.id, songs);
+    const fullyDownloaded = isPlaylistFullyDownloaded(playlist.id, songs);
+    const partiallyDownloaded = isPlaylistPartiallyDownloaded(playlist.id, songs);
+
+    if (!fullyDownloaded && !partiallyDownloaded && !downloadedPlaylists[playlist.id]) {
+      return null;
+    }
+
+    const label = fullyDownloaded
+      ? 'Offline'
+      : partiallyDownloaded
+        ? `${downloadedCount}/${songs?.length || playlist.songCount} descargadas`
+        : 'Sincronizada';
+
+    return (
+      <View style={[styles.playlistStatusBadge, { backgroundColor: currentTheme.colors.background }]}>
+        <ThemeIcon
+          name={fullyDownloaded ? 'download-outline' : partiallyDownloaded ? 'cloud-download-outline' : 'sync-outline'}
+          size={12}
+          color={currentTheme.colors.primary}
+        />
+        <Text style={[styles.playlistStatusText, { color: currentTheme.colors.textSecondary }]} numberOfLines={1}>
+          {label}
+        </Text>
+      </View>
+    );
+  };
+
+  const renderHeroContent = (variant: 'online' | 'local') => {
+    if (continueSong) return <ContinueListeningCard song={continueSong} />;
+
+    const showLibrary = variant === 'online' || appMode === 'local';
+    return (
+      <>
+        <Text style={[styles.heroTitle, { color: currentTheme.colors.text }]}>{heroTitle}</Text>
+        <Text style={[styles.heroDescription, { color: currentTheme.colors.textSecondary }]}>{heroDescription}</Text>
+        <View style={styles.heroActions}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Reproducir una selección aleatoria"
+            accessibilityState={{ disabled: !canQuickPlay || quickPlayBusy, busy: quickPlayBusy }}
+            disabled={!canQuickPlay || quickPlayBusy}
+            style={[styles.heroPrimaryButton, { backgroundColor: currentTheme.colors.primary, opacity: canQuickPlay ? 1 : 0.45 }]}
+            onPress={handleQuickPlay}
+          >
+            {quickPlayBusy ? <ActivityIndicator size="small" color={chrome.onPrimary} /> : <ThemeIcon name="play" size={16} color={chrome.onPrimary} />}
+            <Text style={[styles.heroPrimaryButtonText, { color: chrome.onPrimary }]}>Reproducir algo</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            accessibilityRole="button"
+            style={[styles.heroSecondaryButton, { borderColor: chrome.border, backgroundColor: currentTheme.colors.background }]}
+            onPress={() => navigation?.navigate(showLibrary ? 'Library' : 'Downloads')}
+          >
+            <ThemeIcon name={showLibrary ? 'library-outline' : 'download-outline'} size={16} color={currentTheme.colors.text} />
+            <Text style={[styles.heroSecondaryButtonText, { color: currentTheme.colors.text }]}>
+              {showLibrary ? 'Ver biblioteca' : 'Ver descargas'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </>
+    );
+  };
+
+  if (!isConfigured) {
+    if (appMode === null) {
+      return (
+        <View style={[styles.emptyContainer, { backgroundColor: currentTheme.colors.surface }]}>
+          <ThemeIcon name="musical-notes-outline" size={80} color={currentTheme.colors.primary} />
+          <Text style={[styles.emptyTitle, { color: currentTheme.colors.text, fontSize: 26, marginTop: 16 }]}>Bienvenido</Text>
+          <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary, marginBottom: 40 }]}>¿Cómo te gustaría usar la aplicación?</Text>
+
+          <View style={{ gap: 16, width: '100%', maxWidth: 320 }}>
+            <TouchableOpacity
+              style={[styles.configButton, { backgroundColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
+              onPress={() => setAppMode('local')}
+            >
+              <ThemeIcon name="folder-outline" size={24} color={chrome.onPrimary} style={{ marginRight: 12 }} />
+              <Text style={[styles.configButtonText, { color: chrome.onPrimary }]}>Modo Local (Descargas)</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.configButton, { backgroundColor: 'transparent', borderWidth: 2, borderColor: currentTheme.colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
+              onPress={() => setAppMode('cloud')}
+            >
+              <ThemeIcon name="cloud-outline" size={24} color={currentTheme.colors.primary} style={{ marginRight: 12 }} />
+              <Text style={[styles.configButtonText, { color: currentTheme.colors.primary }]}>Servidor Nube (Subsonic)</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      );
+    }
+
+    return (
+      <View style={[styles.emptyContainer, { backgroundColor: currentTheme.colors.surface }]}>
+        <TouchableOpacity
+          style={{ position: 'absolute', top: 60, left: 20, zIndex: 10, padding: 10 }}
+          onPress={() => setAppMode(null)}
+        >
+          <ThemeIcon name="arrow-back" size={28} color={currentTheme.colors.text} />
+        </TouchableOpacity>
+
+        <ThemeIcon name="albums" size={64} color={currentTheme.colors.textSecondary} />
+        <Text style={[styles.emptyTitle, { color: currentTheme.colors.text }]}>Configuración de Nube</Text>
+        <Text style={[styles.emptyText, { color: currentTheme.colors.textSecondary }]}>
+          Conecta tu servidor Subsonic o Navidrome para acceder a tu música
+        </Text>
+        <TouchableOpacity
+          style={[styles.configButton, { backgroundColor: currentTheme.colors.primary }]}
+          onPress={() => navigation?.navigate('ServerConfig')}
+        >
+          <Text style={[styles.configButtonText, { color: chrome.onPrimary }]}>Configurar Servidor</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  const renderQuickActions = (offline: boolean) => {
+    const actions: { title: string; icon: React.ComponentProps<typeof ThemeIcon>['name']; run: () => void; disabled?: boolean }[] = [
+      { title: 'Aleatorio', icon: 'shuffle', run: handleQuickPlay, disabled: !canQuickPlay || quickPlayBusy },
+      { title: 'Descargas', icon: 'download-outline', run: () => offline
+        ? navigation?.navigate('Library', { tab: 'downloads' }) : navigation?.navigate('Downloads') },
+    ];
+    if (showRadioShortcut) actions.push({ title: 'Radio', icon: 'radio-outline', run: () => setShowRadio(true) });
+    if (!offline && showDeemix) actions.push({ title: 'Deemix', icon: 'cloud-download-outline', run: () => navigation?.navigate('Deemix') });
+    if (!offline && appMode === 'cloud') actions.push({ title: 'Jam', icon: 'people', run: () => navigation?.navigate('Jam') });
+
+    return (
+      <View style={styles.quickActionsContainer}>
+        <View style={styles.sectionHeader}>
+          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Accesos rápidos</Text>
+        </View>
+        <View style={styles.quickActions}>
+          {actions.map(({ title, icon, run, disabled }) => (
+            <TouchableOpacity key={title} accessibilityRole="button" accessibilityState={{ disabled }}
+              disabled={disabled} onPress={run}
+              style={[styles.quickAction, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border, opacity: disabled ? 0.45 : 1 }]}>
+              <ThemeIcon name={icon} size={22} color={currentTheme.colors.primary} />
+              <Text style={[styles.quickActionText, { color: currentTheme.colors.text }]}>{title}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+    );
+  };
+
+  const radioModal = showRadio && (
+    <React.Suspense fallback={null}>
+      <RadioScreen onClose={() => setShowRadio(false)} closeLabel="Volver a Inicio" />
+    </React.Suspense>
+  );
+
+  // ---- OFFLINE / LOCAL MODE ----
+  if (isOffline || appMode === 'local') {
+    return (
+      <ScrollView
+        style={[styles.container, { backgroundColor: currentTheme.colors.background, paddingLeft: insets.left, paddingRight: insets.right }]}
+      >
+        {/* Header */}
+        <ScreenHeader
+          eyebrow="Inicio"
+          title={greeting}
+          subtitle={homeSubtitle}
+          actions={
+            <>
+              <HeaderIconButton icon="alarm-outline" label="Alarmas" onPress={openAlarms} />
+              <HeaderIconButton icon="color-palette-outline" label="Cambiar tema" onPress={() => navigation?.navigate('Themes')} />
+              <HeaderIconButton icon="settings-outline" label="Configuración" onPress={() => navigation?.navigate('ServerConfig')} />
+            </>
+          }
+        />
+
+        <RecapEntry onOpen={() => navigation?.navigate('ListeningRecap2026')} />
+
+        <View style={[styles.heroCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}>
+          {!continueSong && <View style={styles.heroTopRow}>
+            <View style={[styles.heroBadge, { backgroundColor: currentTheme.colors.background }]}>
+              <ThemeIcon name={isOffline ? 'cloud-offline-outline' : appMode === 'local' ? 'folder-outline' : 'sparkles-outline'} size={14} color={currentTheme.colors.primary} />
+              <Text style={[styles.heroBadgeText, { color: currentTheme.colors.textSecondary }]}>
+                {isOffline ? 'Sin conexión' : appMode === 'local' ? 'Colección local' : 'Escucha offline'}
+              </Text>
+            </View>
+          </View>}
+          {renderHeroContent('local')}
+          {homeError && <InlineNotice tone="error">{homeError}</InlineNotice>}
+        </View>
+
+        <AnnualRecapCard onPress={year => navigation?.navigate('AnnualRecap', { year })} />
+
+        {/* Offline Banner - Only show if actually offline, not just in local mode */}
+        {isOffline && (
+          <View style={styles.offlineBanner}>
+            <ThemeIcon name="cloud-offline-outline" size={18} color="#fff" />
+            <Text style={styles.offlineBannerText}>Sin conexión a internet</Text>
+          </View>
+        )}
+
+        {/* Local Mode Banner */}
+        {!isOffline && appMode === 'local' && (
+          <View style={[styles.offlineBanner, { backgroundColor: chrome.primarySoft }]}>
+            <ThemeIcon name="folder-outline" size={18} color={currentTheme.colors.text} />
+            <Text style={[styles.offlineBannerText, { color: currentTheme.colors.text }]}>Colección local</Text>
+          </View>
+        )}
+
+        {renderQuickActions(true)}
+
+        {topSongsOffline.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <View style={styles.sectionHeadingCopy}>
+                <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Tu actividad</Text>
+                <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Lo que más escuchas</Text>
+              </View>
+              <Text style={[styles.seeAll, { color: currentTheme.colors.textSecondary }]}>
+                {topSongsOffline.length} temas
+              </Text>
+            </View>
+            {topSongsOffline.map((song, index) => (
+              <SongItem
+                key={`top-off-${song.id}-${index}`}
+                song={song}
+                onPress={handleOfflineTopSongPress}
+                showArt
+                index={index}
+              />
+            ))}
+          </View>
+        )}
+
+        {/* Downloaded Playlists */}
+        {offlinePlaylistsWithSongs.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <View style={styles.sectionHeadingCopy}>
+                <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Tu colección</Text>
+                <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Playlists disponibles</Text>
+              </View>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.horizontalList}
+            >
+              {offlinePlaylistsWithSongs.map((dp, index) => (
+                (() => {
+                  const cover = resolvePlaylistCoverUri(
+                    dp.playlist.id,
+                    customPlaylistImages[dp.playlist.id],
+                    dp.playlist.coverArt
+                  );
+                  return (
+                    <TouchableOpacity
+                      key={`offline-pl-${dp.playlist.id}-${index}`}
+                      style={[styles.playlistCard, { backgroundColor: currentTheme.colors.surface }]}
+                      onPress={() => handleOfflinePlaylistPress(dp)}
+                      activeOpacity={0.7}
+                    >
+                      <AlbumArt
+                        localUri={cover.localUri}
+                        coverArtId={cover.coverArtId}
+                        size={140}
+                        borderRadius={16}
+                        iconSize={28}
+                      />
+                      <Text style={[styles.playlistCardName, { color: currentTheme.colors.text }]} numberOfLines={1}>
+                        {dp.playlist.name}
+                      </Text>
+                      {renderPlaylistStatusBadge(dp.playlist, dp.songs)}
+                      <Text style={[styles.playlistCardMeta, { color: currentTheme.colors.textSecondary }]}>
+                        {dp.songs.length} canciones
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })()
+              ))}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* Downloaded / Local Songs */}
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.sectionHeadingCopy}>
+              <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Tu colección</Text>
+              <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>
+                {appMode === 'local' ? 'Tus canciones locales' : 'Canciones descargadas'}
+              </Text>
+            </View>
+            <Text style={[styles.seeAll, { color: currentTheme.colors.textSecondary }]}>
+              {offlineSongs.length} canciones
+            </Text>
+          </View>
+
+          {offlineSongs.length > 0 ? (
+            offlineSongs.slice(0, 30).map((song, index) => (
+              <SongItem
+                key={`offline-song-${song.id}-${index}`}
+                song={song}
+                onPress={handleOfflineSongPress}
+                showArt={true}
+                index={index}
+              />
+            ))
+          ) : (
+            <EmptyStateCard
+              icon={appMode === 'local' ? 'folder-open-outline' : 'download-outline'}
+              title={appMode === 'local' ? 'No se encontraron canciones' : 'No hay canciones descargadas'}
+              description={appMode === 'local' ? 'Ve a Configuración y selecciona tu carpeta de música.' : 'Descarga canciones cuando tengas conexión para escucharlas sin internet.'}
+              actionLabel={appMode === 'local' ? 'Abrir configuración' : 'Ver descargas'}
+              onAction={() => navigation?.navigate(appMode === 'local' ? 'ServerConfig' : 'Downloads')}
+              compact
+            />
+          )}
+        </View>
+
+        <View style={styles.bottomPadding} />
+
+        {radioModal}
+        {isConfigured && <AlarmModal visible={showAlarm} onClose={() => setShowAlarm(false)} />}
+      </ScrollView>
+    );
+  }
+
+  // ---- ONLINE MODE (original) ----
+  return (
+    <ScrollView
+      style={[styles.container, { backgroundColor: currentTheme.colors.background, paddingLeft: insets.left, paddingRight: insets.right }]}
+      refreshControl={
+        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={currentTheme.colors.primary} />
+      }
+    >
+      {/* Header */}
+      <ScreenHeader
+          eyebrow="Inicio"
+          title={greeting}
+          subtitle={homeSubtitle}
+          actions={
+            <>
+              <HeaderIconButton icon="alarm-outline" label="Alarmas" onPress={openAlarms} />
+              <HeaderIconButton icon="color-palette-outline" label="Cambiar tema" onPress={() => navigation?.navigate('Themes')} />
+              <HeaderIconButton icon="settings-outline" label="Configuración" onPress={() => navigation?.navigate('ServerConfig')} />
+            </>
+          }
+        />
+
+      <RecapEntry onOpen={() => navigation?.navigate('ListeningRecap2026')} />
+
+      <View style={[styles.heroCard, { backgroundColor: currentTheme.colors.surface, borderColor: chrome.border }]}>
+        {!continueSong && <View style={styles.heroTopRow}>
+          <View style={[styles.heroBadge, { backgroundColor: currentTheme.colors.background }]}>
+            <ThemeIcon name="cloud-done-outline" size={14} color={currentTheme.colors.primary} />
+            <Text style={[styles.heroBadgeText, { color: currentTheme.colors.textSecondary }]}>
+              Servidor activo
+            </Text>
+          </View>
+        </View>}
+        {renderHeroContent('online')}
+        {homeError && <InlineNotice tone="error">{homeError}</InlineNotice>}
+      </View>
+
+      {(networkQuality !== 'good' || isCellular) && (
+        <View style={[styles.networkHintCard, { backgroundColor: currentTheme.colors.surface }]}>
+          <ThemeIcon name="speedometer-outline" size={16} color={currentTheme.colors.primary} />
+          <Text style={[styles.networkHintText, { color: currentTheme.colors.textSecondary }]}>
+            Red {networkQuality === 'poor' ? 'lenta' : 'inestable'}: mostrando primero contenido local ({offlineSongs.length} disponibles) y cargando nube en segundo plano.
+          </Text>
+        </View>
+      )}
+
+      <AnnualRecapCard onPress={year => navigation?.navigate('AnnualRecap', { year })} />
+
+      {/* Quick Actions */}
+      {renderQuickActions(false)}
+
+      {playlists.length > 0 && (
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.sectionHeadingCopy}>
+              <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Tu colección</Text>
+              <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Tus playlists</Text>
+            </View>
+            <TouchableOpacity accessibilityRole="button" style={styles.seeAllButton} onPress={() => navigation?.navigate('Library', { tab: 'playlists' })}>
+              <Text style={[styles.seeAll, { color: currentTheme.colors.textSecondary }]}>Ver todo</Text>
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.horizontalList}
+          >
+            {playlists.slice(0, 8).map((playlist, index) => (
+              (() => {
+                const cover = resolvePlaylistCoverUri(
+                  playlist.id,
+                  customPlaylistImages[playlist.id],
+                  playlist.coverArt
+                );
+                return (
+                  <TouchableOpacity
+                    key={`pl-${playlist.id}-${index}`}
+                    style={[styles.playlistCard, { backgroundColor: currentTheme.colors.surface }]}
+                    onPress={() => handlePlaylistPress(playlist)}
+                    activeOpacity={0.7}
+                  >
+                    <AlbumArt
+                      localUri={cover.localUri}
+                      coverArtId={cover.coverArtId}
+                      size={140}
+                      borderRadius={16}
+                      iconSize={28}
+                    />
+                    <Text style={[styles.playlistCardName, { color: currentTheme.colors.text }]} numberOfLines={1}>
+                      {playlist.name}
+                    </Text>
+                    {renderPlaylistStatusBadge(playlist)}
+                    <Text style={[styles.playlistCardMeta, { color: currentTheme.colors.textSecondary }]}>
+                      {playlist.songCount >= 0 ? `${playlist.songCount} canciones` : 'Conteo cargando...'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })()
+            ))}
+          </ScrollView>
+        </View>
+      )}
+
+
+
+      {topSongsForHome.length > 0 && (
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.sectionHeadingCopy}>
+              <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Tu actividad</Text>
+              <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Lo que más escuchas</Text>
+            </View>
+            <Text style={[styles.seeAll, { color: currentTheme.colors.textSecondary }]}>
+              {topSongsForHome.length} en tu histórico
+            </Text>
+          </View>
+          {topSongsForHome.slice(0, 8).map((song, index) => (
+            <SongItem
+              key={`home-top-${song.id}-${index}`}
+              song={song}
+              onPress={handleTopSongPress}
+              showArt
+              index={index}
+            />
+          ))}
+        </View>
+      )}
+
+      {topSongsForHome.length === 0 && refreshing && (
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.sectionHeadingCopy}>
+              <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Tu actividad</Text>
+              <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Preparando tu actividad</Text>
+            </View>
+          </View>
+          <SongItemSkeleton />
+          <SongItemSkeleton />
+          <SongItemSkeleton />
+        </View>
+      )}
+
+
+
+      {/* Recent Albums */}
+      <View style={styles.section}>
+        <View style={styles.sectionHeader}>
+          <View style={styles.sectionHeadingCopy}>
+            <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Descubrimiento</Text>
+            <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>Álbumes recientes</Text>
+          </View>
+          <TouchableOpacity accessibilityRole="button" style={styles.seeAllButton} onPress={() => navigation?.navigate('Library', { tab: 'albums' })}>
+            <Text style={[styles.seeAll, { color: currentTheme.colors.textSecondary }]}>Ver todo</Text>
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.horizontalList}
+        >
+          {isLoadingAlbums ? (
+            <>
+              {[0, 1, 2].map((item) => (
+                <AlbumCardSkeleton key={`album-skeleton-${item}`} size={albumCardSize} />
+              ))}
+            </>
+          ) : albums.length > 0 ? (
+            albums.slice(0, 10).map((album, index) => (
+              <AlbumCard
+                key={`${album.id}-${index}`}
+                album={album}
+                onPress={handleAlbumPress}
+                size={albumCardSize}
+              />
+            ))
+          ) : (
+            <EmptyStateCard
+              icon="disc-outline"
+              title="Aún no hay álbumes"
+              description="Tu portada seguirá creciendo cuando se carguen más álbumes desde tu biblioteca."
+              actionLabel="Ir a biblioteca"
+              onAction={() => navigation?.navigate('Library', { tab: 'albums' })}
+              compact
+            />
+          )}
+        </ScrollView>
+      </View>
+
+      {/* Most Played Albums (servidor en cloud) */}
+      {
+        topSongsForHome.length === 0 && frequentAlbums.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <View style={styles.sectionHeadingCopy}>
+                <Text style={[styles.sectionEyebrow, { color: currentTheme.colors.textSecondary }]}>Descubrimiento</Text>
+                <Text style={[styles.sectionTitle, { color: currentTheme.colors.text }]}>
+                  Más reproducidos
+                </Text>
+              </View>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.horizontalList}
+            >
+              {frequentAlbums.slice(0, 10).map((album, index) => (
+                <AlbumCard
+                  key={`freq-${album.id}-${index}`}
+                  album={album}
+                  onPress={handleAlbumPress}
+                  size={albumCardSize}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        )
+      }
+
+      <View style={styles.bottomPadding} />
+
+      {radioModal}
+      {isConfigured && <AlarmModal visible={showAlarm} onClose={() => setShowAlarm(false)} />}
+    </ScrollView >
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  emptyContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 32,
+  },
+  emptyTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    marginTop: 24,
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  emptyText: {
+    fontSize: 16,
+    textAlign: 'center',
+    marginBottom: 32,
+  },
+  configButton: {
+    paddingHorizontal: 32,
+    paddingVertical: 16,
+    borderRadius: 25,
+  },
+  configButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  heroCard: {
+    marginHorizontal: 20,
+    marginTop: 0,
+    marginBottom: 24,
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 20,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  heroBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 999,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  heroBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  heroTitle: {
+    fontSize: 25,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+    marginTop: 16,
+  },
+  heroDescription: {
+    marginTop: 10,
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  heroActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginTop: 18,
+  },
+  heroPrimaryButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 999,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  heroPrimaryButtonText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  heroSecondaryButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  heroSecondaryButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+
+  networkHintCard: {
+    marginHorizontal: 20,
+    marginTop: -8,
+    marginBottom: 18,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  networkHintText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 18,
+    fontWeight: '600',
+  },
+  quickActionsContainer: {
+    marginBottom: 24,
+  },
+  quickActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 20,
+  },
+  quickAction: {
+    flexBasis: '30%',
+    flexGrow: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 16,
+    borderWidth: 1,
+    minHeight: 64,
+    paddingHorizontal: 6,
+    paddingVertical: 10,
+  },
+  quickActionText: {
+    fontSize: 14,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  section: {
+    marginBottom: 32,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    gap: 12,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    marginBottom: 14,
+  },
+  sectionHeadingCopy: { flex: 1, minWidth: 0 },
+  sectionEyebrow: {
+    fontSize: 12,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+    marginBottom: 4,
+  },
+  sectionTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  seeAllButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  seeAll: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  horizontalList: {
+    paddingHorizontal: 20,
+  },
+  loadingContainer: {
+    padding: 20,
+  },
+  loadingText: {
+  },
+  emptyListText: {
+    padding: 20,
+  },
+  bottomPadding: {
+    height: 100,
+  },
+  playlistCard: {
+    width: 156,
+    marginRight: 12,
+    borderRadius: 20,
+    padding: 8,
+  },
+  playlistCardName: {
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: 10,
+    paddingHorizontal: 4,
+  },
+  playlistCardMeta: {
+    fontSize: 11,
+    marginTop: 4,
+    paddingHorizontal: 4,
+    paddingBottom: 4,
+  },
+  playlistStatusBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    marginTop: 8,
+    marginLeft: 4,
+  },
+  playlistStatusText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  // Offline styles
+  offlineBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#e74c3c',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    marginHorizontal: 16,
+    marginBottom: 16,
+    borderRadius: 10,
+    gap: 8,
+  },
+  offlineBannerText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  offlineEmpty: {
+    alignItems: 'center',
+    paddingVertical: 48,
+    paddingHorizontal: 32,
+  },
+  offlineEmptyTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginTop: 16,
+    textAlign: 'center',
+  },
+  offlineEmptySubtitle: {
+    fontSize: 14,
+    marginTop: 8,
+    textAlign: 'center',
+  },
+});
+
+export default HomeScreen;

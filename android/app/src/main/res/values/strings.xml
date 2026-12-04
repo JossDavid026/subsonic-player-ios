@@ -1,0 +1,17 @@
+<resources>
+  <string name="app_name">Subsonic Player</string>
+  <string name="expo_splash_screen_resize_mode" translatable="false">contain</string>
+  <string name="expo_splash_screen_status_bar_translucent" translatable="false">false</string>
+  <string name="widget_music_description">Diez diseños con carátula y controles. Elige el estilo en Ajustes → Temas.</string>
+  <string name="widget_play">Reproducir</string>
+  <string name="widget_pause">Pausar</string>
+  <string name="widget_previous">Anterior</string>
+  <string name="widget_next">Siguiente</string>
+  <string name="widget_repeat_off">Repetición desactivada. Activar repetición de la cola.</string>
+  <string name="widget_repeat_all">Repetir la cola. Repetir esta canción.</string>
+  <string name="widget_repeat_one">Repetir esta canción. Desactivar repetición.</string>
+  <string name="widget_shuffle_off">Activar reproducción aleatoria</string>
+  <string name="widget_shuffle_on">Desactivar reproducción aleatoria</string>
+  <string name="widget_volume_down">Bajar volumen</string>
+  <string name="widget_volume_up">Subir volumen</string>
+</resources>

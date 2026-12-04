@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Chip translúcido para los controles cuando hay carátula de fondo: da cuerpo
+     al icono sobre portadas claras sin tapar la imagen. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="#4D000000" />
+</shape>

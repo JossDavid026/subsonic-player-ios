@@ -1,0 +1,91 @@
+{
+  "expo": {
+    "name": "Subsonic Player",
+    "slug": "subsonic-player",
+    "scheme": "subsonic-player",
+    "version": "1.6.6",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#121212"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.subsonic.player",
+      "version": "1.9.3",
+      "buildNumber": "1",
+      "newArchEnabled": false,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Permite escanear códigos QR y tomar fotos para las portadas.",
+        "NSLocalNetworkUsageDescription": "Permite conectar con tu servidor de música Subsonic o Navidrome en la red local.",
+        "NSPhotoLibraryUsageDescription": "Permite elegir fotos para las portadas.",
+        "NSPhotoLibraryAddUsageDescription": "Permite guardar en Fotos las tarjetas de tu resumen musical.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true,
+          "NSExceptionDomains": {
+            "10.0.0.0/8": { "NSExceptionAllowsInsecureHTTPLoads": true },
+            "100.64.0.0/10": { "NSExceptionAllowsInsecureHTTPLoads": true },
+            "172.16.0.0/12": { "NSExceptionAllowsInsecureHTTPLoads": true },
+            "192.168.0.0/16": { "NSExceptionAllowsInsecureHTTPLoads": true }
+          }
+        },
+        "UIBackgroundModes": [
+          "audio"
+        ]
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#121212"
+      },
+      "package": "com.subsonic.player",
+      "newArchEnabled": false,
+      "allowBackup": false,
+      "permissions": [
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_DATA_SYNC",
+        "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "POST_NOTIFICATIONS",
+        "RECEIVE_BOOT_COMPLETED",
+        "SCHEDULE_EXACT_ALARM",
+        "USE_EXACT_ALARM",
+        "USE_FULL_SCREEN_INTENT",
+        "VIBRATE",
+        "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+        "WAKE_LOCK"
+      ],
+      "versionCode": 16
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-font",
+      "expo-dev-client",
+      "expo-screen-orientation",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          },
+          "ios": {
+            "deploymentTarget": "16.0"
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "71ce3693-0d50-4d33-a169-862c72122fd8"
+      }
+    }
+  }
+}

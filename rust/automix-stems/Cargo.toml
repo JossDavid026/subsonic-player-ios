@@ -1,0 +1,26 @@
+[package]
+name = "automix-stems"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+benchmark = []
+
+[dependencies]
+automix-core.workspace = true
+automix-codec = { path = "../automix-codec" }
+automix-decode.workspace = true
+automix-playback.workspace = true
+automix-store.workspace = true
+bytemuck = "1"
+hound = "=3.5.1"
+ort = { version = "=2.0.0-rc.11", default-features = false, features = ["std", "load-dynamic"] }
+realfft = "=3.5.1"
+serde.workspace = true
+serde_json = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+libloading = "0.9"
