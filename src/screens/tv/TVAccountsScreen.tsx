@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { TVFocusable } from '../../components/TVFocusable';
+import { AppLogo } from '../../components/AppLogo';
 import { useTVAccountsStore } from '../../store/tvAccountsStore';
 import type { TVRoutes, TVScreenProps } from '../../navigation/tvRoutes';
 import { TVConnectScreen } from './TVConnectScreen';
@@ -54,7 +55,7 @@ function TVAccountsScreen({ navigation }: TVScreenProps<'TVAccounts'>) {
         <LinearGradient colors={['#32262F', '#242129', '#1B181F']} style={styles.stage} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
             <View style={styles.brand}>
                 <View style={styles.mark}><Ionicons name="disc-outline" color={tv.onAccent} size={24} /></View>
-                <Text style={styles.brandName}>Subsonic</Text>
+                <Text style={styles.brandName}>Disaylix</Text>
             </View>
             <TVHeading title="¿Quién está escuchando?"
                 detail={record.accounts.length ? 'Elige tu cuenta para abrir tu música.' : 'Agrega una cuenta para abrir tu música en esta televisión.'} />
@@ -88,6 +89,7 @@ export function TVAccountGate({ children }: { children: React.ReactNode }) {
 
     if (inside) return <>{children}</>;
     if (!ready) return <View style={styles.boot}>
+        <AppLogo maxWidth={240} />
         <TVFeedback title={error || 'Cargando cuentas…'} busy={!error} />
         {!!error && <TVFocusable label="Reintentar" hasTVPreferredFocus onPress={() => void initialize()} style={styles.retry}>
             <Text style={styles.name}>Reintentar</Text>

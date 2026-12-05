@@ -43,7 +43,7 @@ export function TVHomeScreen({ navigation }: TVScreenProps<'TVHome'>) {
         <LinearGradient colors={['#33252E', '#29242D', '#211B23']} start={{ x: 1, y: 0 }} end={{ x: 0, y: 1 }}
             style={styles.hero}>
             <View style={styles.heroCopy}>
-                <Text style={styles.kicker}>{inPlayback ? 'Sigue escuchando' : featured ? 'Álbum destacado' : 'Subsonic Player'}</Text>
+                <Text style={styles.kicker}>{inPlayback ? 'Sigue escuchando' : featured ? 'Álbum destacado' : 'Disaylix'}</Text>
                 <Text accessibilityRole="header" numberOfLines={2} style={styles.heroTitle}>
                     {inPlayback?.title ?? featured?.name ?? 'Tu música en la tele'}
                 </Text>

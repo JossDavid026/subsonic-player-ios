@@ -341,7 +341,7 @@ export const JamScreen: React.FC<JamScreenProps> = ({ navigation, route, televis
   const handleInviteNearby = async () => {
     if (!session) return;
     const message =
-      `Unete a mi Jam en Subsonic Player.\n` +
+      `Unete a mi Jam en Disaylix.\n` +
       `Codigo: ${session.code}\n` +
       `Abre directo con este enlace:\n${inviteDeepLink}\n` +
       `Si no abre, entra a Jam > Unirme e ingresa el codigo.`;

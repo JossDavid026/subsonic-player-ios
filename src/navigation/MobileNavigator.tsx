@@ -30,6 +30,8 @@ import { MiniPlayer, FullPlayer, SongOptionsModal, PlaylistSelectModal, Animated
 import { usePlayerStore, useThemeStore, useModalStore, useAuthStore, useStartupStore, useConfigStore, useLibraryStore } from '../store';
 import { getThemeChrome } from '../theme/chrome';
 import { AnnualRecapScreen } from '../screens/AnnualRecapScreen';
+import { AboutScreen } from '../screens/AboutScreen';
+import { AppLogo } from '../components/AppLogo';
 import { useRecapAvailability } from '../features/recap/RecapAvailability';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 
@@ -41,6 +43,7 @@ export type RootStackParamList = {
   ArtistDetail: { artistId: string; artistName: string };
   PlaylistDetail: { playlistId: string; playlistName: string };
   ServerConfig: undefined;
+  About: undefined;
   Themes: undefined;
   Player: undefined;
   Devices: undefined;
@@ -80,6 +83,7 @@ const StartupLoadingScreen: React.FC = () => {
 
   return (
     <View style={styles.startupContainer}>
+      <AppLogo maxWidth={200} />
       <ActivityIndicator size="large" color={currentTheme.colors.primary} />
       <Text style={[styles.startupText, { color: currentTheme.colors.textSecondary }]}>
         {message}
@@ -262,6 +266,7 @@ export const MobileNavigator: React.FC = () => {
             presentation: 'modal',
           }}
         />
+        <Stack.Screen name="About" component={AboutScreen} options={{ animation: 'slide_from_right' }} />
         <Stack.Screen
           name="Themes"
           component={ThemesScreen}

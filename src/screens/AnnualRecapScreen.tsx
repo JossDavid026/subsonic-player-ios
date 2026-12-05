@@ -49,7 +49,7 @@ function AnnualRecapContent({ now, year, setYear, goBack }: {
     setShareError(null);
     const favorites = stats.topSongs.slice(0, 3).map((item, index) => `${index + 1}. ${item.song.title} — ${item.song.artist}`).join('\n');
     try {
-      await Share.share({ message: `${complete ? 'Mi' : 'Así va mi'} ${year} en Subsonic Player\n${number(stats.totalMinutes)} minutos de música · ${number(stats.uniqueSongs)} canciones · ${number(stats.uniqueArtists)} artistas\n${favorites ? `\nMis favoritas:\n${favorites}\n` : ''}\n${complete ? 'Resumen de las escuchas registradas en mi cuenta.' : 'Escuchas registradas hasta hoy.'}` });
+      await Share.share({ message: `${complete ? 'Mi' : 'Así va mi'} ${year} en Disaylix\n${number(stats.totalMinutes)} minutos de música · ${number(stats.uniqueSongs)} canciones · ${number(stats.uniqueArtists)} artistas\n${favorites ? `\nMis favoritas:\n${favorites}\n` : ''}\n${complete ? 'Resumen de las escuchas registradas en mi cuenta.' : 'Escuchas registradas hasta hoy.'}` });
     } catch { setShareError('No se pudo abrir el menú para compartir. Inténtalo otra vez.'); }
   };
 

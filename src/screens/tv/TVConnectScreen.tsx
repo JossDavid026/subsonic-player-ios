@@ -149,7 +149,7 @@ export function TVConnectScreen({ navigation, route }: TVScreenProps<'TVConnect'
         {navigation.canGoBack() && <View style={[tvStyles.row, styles.back]}><TVBack onPress={() => { if (!accountBusy && !saving) navigation.goBack(); }} /></View>}
         <TVHeading title={editing ? 'Conexión y cuenta' : 'Agregar cuenta'}
             detail={editing ? 'Actualiza la contraseña o el método de autenticación de esta cuenta.'
-                : 'Vincula una cuenta de Subsonic Player o conecta tu servidor directamente.'} />
+                : 'Vincula una cuenta de Disaylix o conecta tu servidor directamente.'} />
         {!editing && <View style={tvStyles.row}>
             <TVAction label="Vincular con el celular" icon="phone-portrait-outline" focusKey="connect/link"
                 selected={method === 'link'} onPress={() => { if (!accountBusy) setMethod('link'); }} />
@@ -159,7 +159,7 @@ export function TVConnectScreen({ navigation, route }: TVScreenProps<'TVConnect'
         {method === 'link' ? <View style={styles.linkPanel}>
             <View style={styles.instructions}>
                 <Text style={tvStyles.sectionTitle}>Escanea el código</Text>
-                <Text style={tvStyles.body}>En el celular, abre Subsonic Player y entra a Ajustes → Dispositivos. Escanea el código o introdúcelo a mano.</Text>
+                <Text style={tvStyles.body}>En el celular, abre Disaylix y entra a Ajustes → Dispositivos. Escanea el código o introdúcelo a mano.</Text>
                 {pairingCode && <Text accessibilityLabel={`Código de vinculación, ${pairingCode}`} style={styles.code}>
                     {TvPairingService.formatCodeForDisplay(pairingCode)}
                 </Text>}

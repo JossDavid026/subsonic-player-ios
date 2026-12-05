@@ -43,7 +43,7 @@ export interface Theme {
 
 export const defaultTheme: Theme = {
     id: 'default-red',
-    name: 'Rojo Subsonic (Predeterminado)',
+    name: 'Rojo Disaylix (Predeterminado)',
     colors: {
         primary: '#B22222',
         background: '#121212',

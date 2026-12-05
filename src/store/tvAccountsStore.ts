@@ -100,7 +100,7 @@ let opening: Promise<void> | undefined;
 export const useTVAccountsStore = create<TVAccountsState>((set, get) => {
     const reloadWith = async (record: TVAccountsRecord, activeId: string) => {
         const bridge = NativeModules.TVAccountSession as { reload?: () => Promise<void> } | undefined;
-        if (!bridge?.reload) throw new Error('Actualiza Subsonic para cambiar de cuenta.');
+        if (!bridge?.reload) throw new Error('Actualiza Disaylix para cambiar de cuenta.');
 
         const { usePlayerStore } = await import('./playerStore');
         const { flushPendingDownloadWrites } = await import('./downloadStore');

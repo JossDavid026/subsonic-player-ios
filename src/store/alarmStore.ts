@@ -132,7 +132,7 @@ async function save(alarm: Alarm): Promise<Alarm> {
     if (alarm.enabled) {
         const permissions = await native().checkAllAlarmPermissions();
         if (!permissions.canScheduleExactAlarms) throw new Error(Platform.OS === 'ios'
-            ? 'Permite las notificaciones de Subsonic Player en Ajustes.'
+            ? 'Permite las notificaciones de Disaylix en Ajustes.'
             : 'Permite Alarmas y recordatorios en Ajustes y vuelve a activar la alarma.');
         if (!permissions.areNotificationsEnabled) throw new Error('Activa las notificaciones para conservar los controles de la alarma.');
     }

@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useDownloadStore } from '../../store/downloadStore';
-import type { TVScreenProps } from '../../navigation/tvRoutes';
+import type { TVNavigation } from '../../navigation/tvRoutes';
 import { TVAction, TVFeedback, TVHeading, TVPage, TVSongs, TVTiles, tvStyles } from './TVUI';
 import { playlistTile, playTVTrack } from './tvMedia';
 
-export function TVDownloadsScreen({ navigation }: TVScreenProps<'TVDownloads'>) {
+export function TVDownloadsScreen({ navigation }: { navigation: TVNavigation }) {
     const downloads = useDownloadStore();
     const [limit, setLimit] = useState(40);
     const [loading, setLoading] = useState(true);

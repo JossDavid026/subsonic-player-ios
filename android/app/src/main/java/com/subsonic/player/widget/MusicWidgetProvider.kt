@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -76,6 +77,7 @@ class MusicWidgetProvider : AppWidgetProvider() {
         const val ACTION_VOLUME_UP = "ACTION_WIDGET_VOLUME_UP"
 
         const val PREFS = "WidgetPrefs"
+        private const val EMPTY_ARTIST = "Elige una pista…"
 
         /** Tamaño por defecto en dp cuando el launcher todavía no ha reportado el suyo. */
         private const val FALLBACK_WIDTH_DP = 300
@@ -99,8 +101,8 @@ class MusicWidgetProvider : AppWidgetProvider() {
 
         fun renderWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val title = prefs.getString("title", null) ?: "Subsonic Player"
-            val artist = prefs.getString("artist", null) ?: "Elige una pista…"
+            val title = displayTitle(context, prefs)
+            val artist = prefs.getString("artist", null) ?: EMPTY_ARTIST
             val isPlaying = prefs.getBoolean("isPlaying", false)
             val coverPath = prefs.getString("coverSourcePath", null)
             val style = prefs.getString("style", null)
@@ -132,6 +134,13 @@ class MusicWidgetProvider : AppWidgetProvider() {
             bindOpenApp(context, views)
 
             appWidgetManager.updateAppWidget(appWidgetId, views)
+        }
+
+        internal fun displayTitle(context: Context, prefs: SharedPreferences): String {
+            val title = prefs.getString("title", null)
+            // Existing widgets may still have the old idle label saved by the JS bridge.
+            val oldIdleTitle = title == "Subsonic Player" && prefs.getString("artist", null) == EMPTY_ARTIST
+            return if (title == null || oldIdleTitle) context.getString(R.string.app_name) else title
         }
 
         internal fun bindOpenApp(context: Context, views: RemoteViews) {

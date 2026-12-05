@@ -5,8 +5,9 @@ import { useAuthStore } from '../../store/authStore';
 import { useConfigStore } from '../../store/configStore';
 import { useDeviceStore } from '../../store/deviceStore';
 import { useTVAccountsStore } from '../../store/tvAccountsStore';
+import { AppLogo } from '../../components/AppLogo';
 import type { TVScreenProps } from '../../navigation/tvRoutes';
-import { TVAction, TVHeading, TVPage, tv, tvStyles } from './TVUI';
+import { TVAction, TVBack, TVHeading, TVPage, tv, tvStyles } from './TVUI';
 
 const remoteModes = [
     { id: 'foreground', label: 'App abierta' }, { id: 'playback', label: 'Durante reproducción' },
@@ -50,9 +51,22 @@ export function TVSettingsScreen({ navigation }: TVScreenProps<'TVSettings'>) {
                 selected={remote === item.id} focusKey={`remote/${item.id}`}
                 onPress={() => useDeviceStore.getState().setAvailabilityMode(item.id)} />)}</View>
         </View>}
+        <View style={tvStyles.row}>
+            <TVAction label="Acerca de" icon="information-circle-outline" focusKey="settings/about"
+                onPress={() => navigation.push('TVAbout')} />
+        </View>
+    </TVPage>;
+}
+
+export function TVAboutScreen({ navigation }: TVScreenProps<'TVAbout'>) {
+    return <TVPage sidebar={false} preferred="back">
+        <View style={tvStyles.row}><TVBack onPress={navigation.goBack} /></View>
+        <TVHeading title="Acerca de" />
+        <View style={styles.logo}><AppLogo maxWidth={320} /></View>
     </TVPage>;
 }
 
 const styles = StyleSheet.create({
     group: { backgroundColor: tv.panel, padding: 15, borderRadius: 12, marginBottom: 11, gap: 9 },
+    logo: { alignItems: 'center' },
 });

@@ -46,7 +46,7 @@ export function createRecapCards(stats: RecapStats): RecapCard[] {
 
   add('time', {
     title: 'El tiempo que sonó',
-    description: 'Cada segundo que registró Subsonic, incluidas las escuchas breves.',
+    description: 'Cada segundo que registró Disaylix, incluidas las escuchas breves.',
     headline: stats.totalSeconds >= 60 ? recapNumber(Math.floor(stats.totalSeconds / 60)) : recapTime(stats.totalSeconds),
     caption: stats.totalSeconds >= 60 ? 'minutos de escucha' : 'de escucha registrada',
     months: stats.months,
@@ -98,7 +98,7 @@ export function createRecapCards(stats: RecapStats): RecapCard[] {
 
   add('summary', {
     title: 'El año, de un vistazo',
-    description: 'El registro musical de tu 2026 en Subsonic.',
+    description: 'El registro musical de tu 2026 en Disaylix.',
     rows: [
       { key: 'plays', title: recapNumber(stats.totalPlays), detail: 'Reproducciones registradas' },
       { key: 'songs', title: recapNumber(stats.qualifiedTracks + stats.shortOnlyTracks), detail: 'Canciones distintas escuchadas' },

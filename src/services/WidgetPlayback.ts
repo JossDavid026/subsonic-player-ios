@@ -62,6 +62,6 @@ export function syncWidgetPlayback(player: WidgetPlaybackState, primary: string,
     const art = song?.coverArt;
     const isLocal = art && /^(file:|content:|\/)/.test(art);
     const artworkUrl = isLocal ? art : song ? CacheManager.getCoverArtUri(art, subsonicApi.getCoverArtUrl(art, 600)) : null;
-    widget.updateWidget?.(song?.title || 'Subsonic Player', song?.artist || 'Elige una pista…', player.isPlaying, artworkUrl || null, primary, style);
+    widget.updateWidget?.(song?.title || 'Disaylix', song?.artist || 'Elige una pista…', player.isPlaying, artworkUrl || null, primary, style);
     lastMetadata = metadata;
 }

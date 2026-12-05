@@ -2,20 +2,24 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import TrackPlayer from 'react-native-track-player';
+import { subsonicApi } from '../../api/subsonic';
 import { offlineStems, playlistStemSong } from '../../features/automix/stemsNative';
 import { CacheManager } from '../../services/CacheManager';
 import { downloadWithStems, useDownloadStore } from '../../store/downloadStore';
 import { useNetworkStore } from '../../store/networkStore';
 import { usePlayerStore } from '../../store/playerStore';
-import type { TVScreenProps } from '../../navigation/tvRoutes';
+import type { TVNavigation } from '../../navigation/tvRoutes';
+import type { Song } from '../../types';
 import { TVAction, TVBack, TVFeedback, TVHeading, TVPage, tvStyles } from './TVUI';
-import { loadTVPlaylist } from './TVPlaylistDetailScreen';
 import { useTVNativeState } from './useTVNativeState';
 
 import { adjustStemMix, stemChannels, stemMix, stemMixChanged, stemMuted } from '../../features/automix/stemMix';
 import { useStemMix } from '../../features/automix/useStemMix';
 
-export function TVStemsScreen({ navigation, route }: TVScreenProps<'TVStems'>) {
+export function TVStemsScreen({ navigation, route }: {
+    navigation: Pick<TVNavigation, 'goBack'>;
+    route: { params: { song: Song } };
+}) {
     const { song } = route.params;
     const bridge = offlineStems;
     const active = useIsFocused();
@@ -106,7 +110,21 @@ interface StemBatch {
 }
 interface StemQueue { available: boolean; fast: boolean; batches: StemBatch[]; }
 
-export function TVPlaylistStemsScreen({ navigation, route }: TVScreenProps<'TVPlaylistStems'>) {
+async function loadTVPlaylist(id: string) {
+    const downloads = useDownloadStore.getState();
+    if (!useNetworkStore.getState().isOffline) {
+        try { return await subsonicApi.getPlaylist(id); } catch { /* Try the offline copy. */ }
+    }
+    await downloads.loadDownloads();
+    const stored = useDownloadStore.getState().downloadedPlaylists[id];
+    if (!stored) throw new Error('Playlist unavailable');
+    return { playlist: stored.playlist, songs: stored.songs.filter(song => downloads.validateDownload(song.id)) };
+}
+
+export function TVPlaylistStemsScreen({ navigation, route }: {
+    navigation: Pick<TVNavigation, 'goBack'>;
+    route: { params: { playlistId: string; playlistName: string } };
+}) {
     const { playlistId, playlistName } = route.params;
     const bridge = offlineStems;
     const read = useCallback(async () => {

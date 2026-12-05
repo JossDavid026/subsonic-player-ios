@@ -119,7 +119,7 @@ export async function prepareCardDestination(): Promise<CardDestination> {
       const folder = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
       if (folder.granted) return { type: 'folder', uri: folder.directoryUri };
     }
-    if (!permission.granted) throw new Error('Permite que Subsonic guarde fotos o elige una carpeta cuando el dispositivo lo permita.');
+    if (!permission.granted) throw new Error('Permite que Disaylix guarde fotos o elige una carpeta cuando el dispositivo lo permita.');
   }
   return { type: 'photos' };
 }

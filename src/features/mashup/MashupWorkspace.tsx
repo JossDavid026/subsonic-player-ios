@@ -33,7 +33,7 @@ const screenTitles: Record<Screen, string> = {
 const modes = Object.keys(modeLabels) as MashupMode[];
 const modeDescriptions: Record<MashupMode, string> = {
     manual: 'Ajusta stems, entradas y ganancias de cada capa.',
-    automatic: 'Deja que Subsonic organice las canciones que elegiste.',
+    automatic: 'Deja que Disaylix organice las canciones que elegiste.',
     professional: 'Explora y compara varias propuestas para tus canciones.',
 };
 

@@ -19,6 +19,7 @@ export type TVRoutes = {
     TVArtistDetail: { artistId: string; artistName?: string };
     TVPlaylistDetail: { playlistId: string; playlistName?: string };
     TVSettings: undefined;
+    TVAbout: undefined;
     TVRecap: undefined;
     ListeningRecap2026: undefined;
     TVJam: { code?: string } | undefined;

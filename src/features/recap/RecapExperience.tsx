@@ -84,7 +84,7 @@ function RecapScene({ card, stats, wide, motion, progress, resolveArtwork }: {
       {stats.shortOnlyTracks > 0 && <Text style={recapText.note}>
         {stats.shortOnlyTracks === 1 ? '1 canción solo registró escuchas breves.' : `${recapNumber(stats.shortOnlyTracks)} canciones solo registraron escuchas breves.`} Su tiempo sí cuenta.
       </Text>}
-      <Text style={recapText.note}>El resumen abarca las escuchas que Subsonic registró entre el 1 de enero y el 31 de diciembre de 2026.</Text>
+      <Text style={recapText.note}>El resumen abarca las escuchas que Disaylix registró entre el 1 de enero y el 31 de diciembre de 2026.</Text>
     </View>}
   </>;
 }
@@ -161,7 +161,7 @@ export function RecapExperience({ stats, onClose, resolveArtwork, canOpen, ready
     <View style={[styles.header, { paddingTop: insets.top + 6, paddingHorizontal: padding }]}>
       <RecapButton label="Volver a Inicio" icon="close" iconOnly onPress={onClose} accent={palette.accent} />
       <View style={styles.headerCopy}>
-        <Text style={styles.brand}>SUBSONIC PLAYER</Text>
+        <Text style={styles.brand}>DISAYLIX</Text>
         {steps.length > 1 && <View accessible accessibilityLabel={`Parte ${position + 1} de ${steps.length}`} style={styles.progress}>
           {steps.map((item, index) => <View key={item} style={[styles.segment, {
             backgroundColor: index <= position ? palette.accent : '#907E99',

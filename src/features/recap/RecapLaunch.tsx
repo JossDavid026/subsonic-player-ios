@@ -80,7 +80,7 @@ export function RecapLaunch({ onClose, onOpen }: { onClose: () => void; onOpen?:
         <View style={styles.ticketTop}>
           <RecapCalendar expanded />
           <View style={styles.ticketTitle}>
-            <Text style={styles.brand}>SUBSONIC WRAPPED {RECAP_YEAR}</Text>
+            <Text style={styles.brand}>DISAYLIX WRAPPED {RECAP_YEAR}</Text>
             <Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}
               style={styles.heading}>{available ? 'Llegó el momento' : 'Próximamente'}</Text>
           </View>

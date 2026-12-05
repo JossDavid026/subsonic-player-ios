@@ -57,7 +57,7 @@ object ExampleWidgetRenderer {
         applyProgress(views, style, prefs, accent)
         if (progressOnly) return views
 
-        val title = prefs.getString("title", null) ?: "Subsonic Player"
+        val title = MusicWidgetProvider.displayTitle(context, prefs)
         val artist = prefs.getString("artist", null) ?: "Elige una pista…"
         val playing = prefs.getBoolean("isPlaying", false)
         if (style != "album_pill") {

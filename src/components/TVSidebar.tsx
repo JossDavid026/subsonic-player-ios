@@ -25,7 +25,7 @@ export const TVSidebar = memo(function TVSidebar() {
         <View style={styles.rail}>
             <View style={styles.brand}>
                 <View style={styles.brandMark}><Ionicons name="disc-outline" size={26} color={tv.onAccent} /></View>
-                <Text style={styles.brandText}>Subsonic</Text>
+                <Text style={styles.brandText}>Disaylix</Text>
             </View>
             <View style={styles.menu}>
                 {menu.map(item => {

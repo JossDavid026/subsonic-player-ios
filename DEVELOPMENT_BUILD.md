@@ -1,4 +1,4 @@
-# Development Build Setup — Subsonic Player
+# Development Build Setup — Disaylix
 
 This project uses **react-native-track-player** which requires native code that is **not compatible with Expo Go**. You must use an **Expo Development Build** (via `expo-dev-client`).
 

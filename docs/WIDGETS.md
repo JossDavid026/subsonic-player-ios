@@ -8,8 +8,8 @@ En **Ajustes → Temas → Widgets** hay once diseños. La selección se guarda 
 se aplica a todas las instancias, incluso con la reproducción pausada. Las
 miniaturas muestran la portada actual; sin música se usa un marcador de posición.
 
-Para añadirlo: mantener pulsado el escritorio de Android → Widgets → Subsonic
-Player. El tamaño en celdas es orientativo: depende del launcher.
+Para añadirlo: mantener pulsado el escritorio de Android → Widgets → Disaylix.
+El tamaño en celdas es orientativo: depende del launcher.
 
 Las imágenes de `ejemplos/` son referencias visuales. Sus seis formatos se
 implementan con layouts nativos, iconos vectoriales y la carátula de cada canción.
@@ -97,7 +97,7 @@ los seeks en pausa usan el estado local. El progreso del servicio de audio conse
 - **Progreso y modos:** viajan por `updatePlayback`; el launcher recibe una
   actualización parcial al cambiar el porcentaje entero o repetir/aleatorio.
   No se reconstruyen los fondos en cada avance.
-- **Controles:** las acciones se envían al estado de reproducción de Subsonic.
+- **Controles:** las acciones se envían al estado de reproducción de Disaylix.
   Anterior mantiene el comportamiento de reiniciar o retroceder del reproductor.
   Repetir alterna desactivado → cola → canción → desactivado.
 - **Volumen:** ajusta el volumen multimedia del dispositivo.

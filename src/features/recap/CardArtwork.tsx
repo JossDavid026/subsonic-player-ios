@@ -105,7 +105,7 @@ export const CardArtwork = forwardRef<Svg, {
     <Rect width={360} height={height} fill={`url(#${gradient})`} />
     <Rect x={12} y={12} width={336} height={height - 24} fill="none" stroke={accent} strokeOpacity={0.48} strokeWidth={0.8} />
     <PressingLines x={300} y={square ? 4 : 32} radius={square ? 85 : 129} color={accent} />
-    <Text x={25} y={square ? 37 : 47} fontSize={10} fontFamily={sans} fontWeight="700" letterSpacing={2.6} fill={accent}>SUBSONIC PLAYER</Text>
+    <Text x={25} y={square ? 37 : 47} fontSize={10} fontFamily={sans} fontWeight="700" letterSpacing={2.6} fill={accent}>DISAYLIX</Text>
     <Text x={335} y={square ? 37 : 47} fontSize={14} fontFamily={serif} textAnchor="end" fill={recapPaper}>{RECAP_YEAR}</Text>
     <PrintText value={card.title} x={25} y={square ? 77 : 118} size={titleSize} width={308} display />
     {artist && <>

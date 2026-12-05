@@ -241,7 +241,7 @@ tasks.configureEach { task ->
     if (task.name == "createBundleReleaseJsAndAssets") {
         task.inputs.files(fileTree(
             dir: new File(rootDir.parentFile, "assets"),
-            includes: ["**/*.webp", "**/*.svg"],
+            includes: ["**/*.webp", "**/*.svg", "splash.png"],
             excludes: ["**/sources/**"]
         )).withPropertyName("visualAssets")
           .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Subsonic Player",
+    "name": "Disaylix",
     "slug": "subsonic-player",
     "scheme": "subsonic-player",
     "version": "1.6.6",
@@ -43,7 +43,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#121212"
+        "backgroundColor": "#000000"
       },
       "package": "com.subsonic.player",
       "newArchEnabled": false,

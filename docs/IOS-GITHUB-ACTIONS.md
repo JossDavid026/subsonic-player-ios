@@ -1,4 +1,4 @@
-# Subsonic Player para iOS con GitHub Actions
+# Disaylix para iOS con GitHub Actions
 
 El proyecto Xcode de `ios/` está configurado para iPhone y iPad con iOS 16.0 o posterior, identificador `com.subsonic.player`, versión **1.9.3** y número de build **1**. La primera compilación y la primera instalación en un dispositivo siguen pendientes.
 
@@ -76,7 +76,7 @@ Haz estos pasos después de obtener el IPA. Para generar el archivo en GitHub no
 
 1. Consulta los requisitos de SideStore. Instala **iloader** en tu computadora y **LocalDevVPN** en el iPhone o iPad. Conecta el dispositivo por USB, confía en el equipo cuando iOS lo pida e inicia sesión en iloader para instalar **SideStore (Stable)**. [Requisitos](https://docs.sidestore.io/docs/installation/prerequisites.html), [Instalación oficial](https://docs.sidestore.io/docs/installation/install.html).
 2. En el dispositivo, confía en tu cuenta de desarrollador desde **Configuración → General → VPN y administración de dispositivos**. Habilita **Modo de desarrollador** en **Privacidad y seguridad** si tu versión de iOS lo requiere. Conecta **LocalDevVPN**, inicia sesión en SideStore con la misma cuenta Apple y refresca SideStore desde **My Apps**. [Instalación oficial](https://docs.sidestore.io/docs/installation/install.html).
-3. Copia `SubsonicPlayer-unsigned.ipa` a **Archivos** del dispositivo. Con **LocalDevVPN** conectado, abre **SideStore → My Apps**, pulsa **+** y selecciona el IPA. SideStore lo firma para tu dispositivo y lo instala. Abre Subsonic Player desde la pantalla de inicio. [Preguntas frecuentes de SideStore](https://docs.sidestore.io/docs/faq.html).
-4. Refresca SideStore y Subsonic Player antes de que venza el contador de **My Apps**. Si una actualización de iOS invalida el emparejamiento, vuelve a generarlo según el procedimiento de SideStore. [Instalación oficial](https://docs.sidestore.io/docs/installation/install.html).
+3. Copia `SubsonicPlayer-unsigned.ipa` a **Archivos** del dispositivo. Con **LocalDevVPN** conectado, abre **SideStore → My Apps**, pulsa **+** y selecciona el IPA. SideStore lo firma para tu dispositivo y lo instala. Abre Disaylix desde la pantalla de inicio. [Preguntas frecuentes de SideStore](https://docs.sidestore.io/docs/faq.html).
+4. Refresca SideStore y Disaylix antes de que venza el contador de **My Apps**. Si una actualización de iOS invalida el emparejamiento, vuelve a generarlo según el procedimiento de SideStore. [Instalación oficial](https://docs.sidestore.io/docs/installation/install.html).
 
 Con firma gratuita, el perfil vence a los **7 días**. Apple limita la cuenta a **10 identificadores de app** y **3 dispositivos registrados** dentro de ese periodo, con **hasta 3 apps** instaladas por dispositivo. SideStore ocupa un lugar. La cuenta gratuita sirve para pruebas personales. La publicación mediante App Store o TestFlight requiere una membresía del Apple Developer Program. [Cuenta gratuita y Personal Team de Apple](https://developer.apple.com/help/account/basics/about-your-developer-account), [Límites en SideStore](https://docs.sidestore.io/docs/faq.html).

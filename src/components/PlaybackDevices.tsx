@@ -143,7 +143,7 @@ export function PlaybackDevices({ managing = true }: { managing?: boolean }) {
       <Ionicons name="radio-outline" size={28} color={theme.colors.textSecondary} />
       <Text style={[styles.name, { color: theme.colors.text }]}>{token ? 'Todavía no hay reproductores' : 'Conecta tus dispositivos'}</Text>
       <Text style={[styles.emptyText, { color: theme.colors.textSecondary }]}>
-        {token ? 'Abre Subsonic Player en modo nube con la misma cuenta para verlo aquí.' : 'Inicia sesión en modo nube para enviar música entre tus equipos.'}
+        {token ? 'Abre Disaylix en modo nube con la misma cuenta para verlo aquí.' : 'Inicia sesión en modo nube para enviar música entre tus equipos.'}
       </Text>
     </View>
   );

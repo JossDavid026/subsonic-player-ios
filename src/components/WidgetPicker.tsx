@@ -44,7 +44,7 @@ export function WidgetPicker() {
             </View>
             <View style={[styles.help, { backgroundColor: chrome.primarySoft }]}>
                 <Ionicons name="grid-outline" size={20} color={theme.colors.text} />
-                <Text style={[styles.helpText, { color: theme.colors.text }]}>Para añadirlo, mantén pulsado un espacio vacío de la pantalla de inicio → Widgets → Subsonic Player. Redimensiónalo para mostrar más controles.</Text>
+                <Text style={[styles.helpText, { color: theme.colors.text }]}>Para añadirlo, mantén pulsado un espacio vacío de la pantalla de inicio → Widgets → Disaylix. Redimensiónalo para mostrar más controles.</Text>
             </View>
         </View>
     );

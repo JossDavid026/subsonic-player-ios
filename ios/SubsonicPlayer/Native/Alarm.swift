@@ -45,8 +45,8 @@ final class IOSAlarmAgenda: NSObject, UNUserNotificationCenterDelegate {
           (0...23).contains(hour), (0...59).contains(minute),
           let days = alarm["days"] as? [Bool], days.count == 7 else { throw AudioFailure.message("Horario inválido") }
     let content = UNMutableNotificationContent()
-    content.title = alarm["name"] as? String ?? "Subsonic Player"
-    content.body = "Abre Subsonic Player para escuchar la alarma."
+    content.title = alarm["name"] as? String ?? "Disaylix"
+    content.body = "Abre Disaylix para escuchar la alarma."
     content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: toneName))
     content.userInfo = ["alarmId": id]
     let start = prefix + id
@@ -90,7 +90,7 @@ final class IOSAlarmAgenda: NSObject, UNUserNotificationCenterDelegate {
     if !requested.isEmpty {
       let authorization = await center.notificationSettings().authorizationStatus
       if ![.authorized, .provisional, .ephemeral].contains(authorization) {
-        throw AudioFailure.message("Activa las notificaciones de Subsonic Player en Ajustes")
+        throw AudioFailure.message("Activa las notificaciones de Disaylix en Ajustes")
       }
     }
     var alarm = input

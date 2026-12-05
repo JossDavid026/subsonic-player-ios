@@ -1,4 +1,4 @@
-# Radio de Subsonic Player para Android
+# Radio de Disaylix para Android
 
 Con una canción abierta, entra en **Reproductor → ⋮ → Radio** y pulsa **Iniciar Radio**. Puedes escuchar la propuesta principal, elegir otra para el siguiente turno o descartar una propuesta antes de que suene. «Saltar canción» actúa sobre la pista actual. «Me gusta en Radio» guarda una preferencia en el dispositivo. La configuración permite combinar varias playlists con **Solo descargadas**. [Pantalla en Android 15](./radio/recomendacion-android.png)
 

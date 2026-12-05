@@ -1,4 +1,4 @@
-# Mashup en Subsonic Player para Android
+# Mashup en Disaylix para Android
 
 Mashup crea un WAV estéreo a partir de fragmentos y stems de las canciones elegidas. También guarda el proyecto editable. Todos los cálculos se realizan en el dispositivo. La red sólo interviene cuando las fuentes o sus archivos están en el servidor musical del usuario.
 

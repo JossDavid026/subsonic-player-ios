@@ -650,6 +650,13 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
               currentTheme={currentTheme}
             />
           ) : null}
+          <SettingsNavRow
+            icon="information-circle-outline"
+            title="Acerca de"
+            subtitle="Disaylix"
+            onPress={() => navigation?.navigate('About')}
+            currentTheme={currentTheme}
+          />
         </SettingsSectionCard>
       </View>
     </ScrollView>

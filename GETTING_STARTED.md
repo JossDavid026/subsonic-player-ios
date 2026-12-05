@@ -1,4 +1,4 @@
-# Guía de Inicio Rápido - Subsonic Player
+# Guía de Inicio Rápido - Disaylix
 
 ## Requisitos Previos
 

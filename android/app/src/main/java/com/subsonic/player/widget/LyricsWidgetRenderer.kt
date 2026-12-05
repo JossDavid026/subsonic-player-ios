@@ -26,7 +26,7 @@ object LyricsWidgetRenderer {
         if (contentOnly) return views
 
         applyArtwork(context, views, prefs.getString("coverSourcePath", null), width, height, primary, compact)
-        views.setTextViewText(R.id.widget_title, prefs.getString("title", "Subsonic Player"))
+        views.setTextViewText(R.id.widget_title, MusicWidgetProvider.displayTitle(context, prefs))
         if (!compact) views.setTextViewText(R.id.widget_artist, prefs.getString("artist", "Elige una pista…"))
         MusicWidgetProvider.bindOpenApp(context, views)
         val playing = prefs.getBoolean("isPlaying", false)

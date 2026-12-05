@@ -79,7 +79,7 @@ internal class StemLibrary(private val context: Context) {
         val parent = file.parentFile
         val profileDownloadDir = parent != null && parent.parentFile == downloadDir.parentFile &&
             parent.name.matches(Regex("music_cache\\.tv\\.[0-9a-f]{24}"))
-        require(parent == downloadDir || profileDownloadDir) { "Elige una descarga local de Subsonic." }
+        require(parent == downloadDir || profileDownloadDir) { "Elige una descarga local de Disaylix." }
         return file
     }
 

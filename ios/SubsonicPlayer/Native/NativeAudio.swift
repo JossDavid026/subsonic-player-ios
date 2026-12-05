@@ -76,7 +76,7 @@ enum NativeAudio {
       let imported = home.appendingPathComponent(relative).standardizedFileURL.resolvingSymlinksInPath()
       if imported.path.hasPrefix(home.path + "/Documents/MusicLibrary/") { return imported }
     }
-    throw AudioFailure.message("El archivo no pertenece a la biblioteca de Subsonic")
+    throw AudioFailure.message("El archivo no pertenece a la biblioteca de Disaylix")
   }
 
   static func key(_ text: String) -> String {

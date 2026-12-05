@@ -9,6 +9,7 @@ import { useConfigStore } from '../store/configStore';
 import { useStartupStore } from '../store/startupStore';
 import { useThemeStore } from '../store/themeStore';
 import { getIdentityAssets } from '../utils/identityAssets';
+import { AppLogo } from '../components/AppLogo';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { TVHomeScreen } from '../screens/tv/TVHomeScreen';
 import { TVPlayerScreen } from '../screens/tv/TVPlayerScreen';
@@ -19,7 +20,7 @@ import { TVAlbumDetailScreen } from '../screens/tv/TVAlbumDetailScreen';
 import { TVArtistDetailScreen } from '../screens/tv/TVArtistDetailScreen';
 import { TVPlaylistDetailScreen } from '../screens/tv/TVPlaylistDetailScreen';
 import { TVLibraryScreen } from '../screens/tv/TVLibraryScreen';
-import { TVSettingsScreen } from '../screens/tv/TVSettingsScreen';
+import { TVAboutScreen, TVSettingsScreen } from '../screens/tv/TVSettingsScreen';
 import { TVQueueScreen } from '../screens/tv/TVQueueScreen';
 import { TVSoundScreen } from '../screens/tv/TVSoundScreen';
 import { TVTrackOptionsScreen } from '../screens/tv/TVTrackOptionsScreen';
@@ -38,7 +39,7 @@ const navTheme = {
 
 function TVBootScreen() {
     return <View style={styles.boot}>
-        <Text accessibilityRole="header" style={styles.brand}>Subsonic Player</Text>
+        <AppLogo maxWidth={240} />
         <Text style={styles.message}>Preparando tu biblioteca…</Text>
     </View>;
 }
@@ -99,6 +100,7 @@ export function TVNavigator() {
                             <Stack.Screen name="TVArtistDetail" component={TVArtistDetailScreen} />
                             <Stack.Screen name="TVPlaylistDetail" component={TVPlaylistDetailScreen} />
                             <Stack.Screen name="TVSettings" component={TVSettingsScreen} />
+                            <Stack.Screen name="TVAbout" component={TVAboutScreen} />
                             <Stack.Screen name="TVRecap" component={TVRecapScreen} />
                             {recap.available && <Stack.Screen name="ListeningRecap2026"
                                 getComponent={() => require('../features/recap/RecapScreen').RecapScreen} />}
@@ -117,7 +119,6 @@ const styles = StyleSheet.create({
     transparent: { backgroundColor: 'transparent' },
     wallpaper: { width: '100%', height: '100%', opacity: 0.22 },
     boot: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 8 },
-    brand: { color: tv.text, fontSize: 42, fontFamily: tv.display },
     message: { color: tv.muted, fontSize: 18 },
 });
 

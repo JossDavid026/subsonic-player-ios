@@ -1,6 +1,6 @@
-# Adaptive AutoMix en Subsonic Player
+# Adaptive AutoMix en Disaylix
 
-Adaptive AutoMix es una función de Subsonic Player para Android. El menú ⋮
+Adaptive AutoMix es una función de Disaylix para Android. El menú ⋮
 del reproductor abre sus ajustes. Con AutoMix activado, las pistas locales
 pueden pasar a Dual Deck sin cambiar la cola ni la sesión de TrackPlayer.
 Adaptive es la personalidad inicial. Elige Suave, DJ, Adaptive o DJ forzado.

@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.subsonic.player.MainActivity
+import com.subsonic.player.R
 import com.facebook.react.HeadlessJsTaskService
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
@@ -61,7 +62,7 @@ class RemotePlaybackService : HeadlessJsTaskService() {
             }
             return NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentTitle("Subsonic Player disponible")
+                .setContentTitle(context.getString(R.string.remote_playback_available, context.getString(R.string.app_name)))
                 .setContentText(text)
                 .setContentIntent(pendingIntent)
                 .setPriority(NotificationCompat.PRIORITY_LOW)

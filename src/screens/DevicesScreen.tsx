@@ -179,7 +179,7 @@ export const DevicesScreen = ({ navigation }: any) => {
     if (busy) return;
     const { value: code, error } = TvPairingService.parseOffer(data);
     if (!code) {
-      Alert.alert('Código QR inválido', error || 'Este código no pertenece a Subsonic TV.');
+      Alert.alert('Código QR inválido', error || 'Este código no pertenece a Disaylix TV.');
       return;
     }
     void approve(code);
@@ -428,7 +428,7 @@ export const DevicesScreen = ({ navigation }: any) => {
           </TouchableOpacity>
           {showTvPairing && (
             <View style={styles.advancedBody}>
-              <Text style={[styles.sectionHint, { color: colors.textSecondary }]}>Abre Subsonic Player en la televisión y aprueba el código. Tu contraseña nunca sale de este dispositivo.</Text>
+              <Text style={[styles.sectionHint, { color: colors.textSecondary }]}>Abre Disaylix en la televisión y aprueba el código. Tu contraseña nunca sale de este dispositivo.</Text>
               {scanning ? renderScanner() : (
                 <TouchableOpacity accessibilityRole="button" onPress={() => setScanning(true)} disabled={!token} style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: token ? 1 : 0.4 }]}>
                   <Ionicons name="qr-code-outline" size={20} color={chrome.onPrimary} />

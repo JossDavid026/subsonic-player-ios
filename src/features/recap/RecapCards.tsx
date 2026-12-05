@@ -92,7 +92,7 @@ export function RecapCards({ cards, previewWidth, resolveArtwork, canExport }: {
         });
         pending.current = null;
         if (!allowed()) return;
-        const name = `subsonic-${RECAP_YEAR}-${card.id}-${format}.png`;
+        const name = `disaylix-${RECAP_YEAR}-${card.id}-${format}.png`;
         if (destination.type === 'web') files.push({ name, bytes: decodeBase64(base64) });
         else {
           await saveCard(destination, name, base64, allowed);
@@ -100,14 +100,14 @@ export function RecapCards({ cards, previewWidth, resolveArtwork, canExport }: {
         }
       }
       if (!allowed()) return;
-      if (destination.type === 'web') downloadOnWeb(files, `subsonic-${RECAP_YEAR}-${format}.zip`);
+      if (destination.type === 'web') downloadOnWeb(files, `disaylix-${RECAP_YEAR}-${format}.zip`);
       setResult(destination.type === 'web' ? 'Descarga preparada.' :
         destination.type === 'folder' ? `Imágenes guardadas en la carpeta elegida (${saved}).` : saved === 1
         ? 'Tarjeta guardada en Fotos. Puedes compartirla desde tu galería.'
         : `${saved} tarjetas guardadas en Fotos. Puedes compartirlas desde tu galería.`);
     } catch (error) {
       if (!allowed()) return;
-      const hint = error instanceof Error && error.message.startsWith('Permite que Subsonic') ? error.message : 'Inténtalo de nuevo.';
+      const hint = error instanceof Error && error.message.startsWith('Permite que Disaylix') ? error.message : 'Inténtalo de nuevo.';
       setResult(saved ? `Se guardaron ${saved} de ${requested.length} tarjetas. Descarga las restantes por separado.`
         : `No se pudo completar la descarga. ${hint}`);
     } finally {

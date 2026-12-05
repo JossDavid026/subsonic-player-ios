@@ -57,14 +57,14 @@ export class TvPairingService {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      return { value: null, error: 'Este código QR no pertenece a Subsonic TV.' };
+      return { value: null, error: 'Este código QR no pertenece a Disaylix TV.' };
     }
 
     if (!parsed || parsed.action !== TV_PAIRING_ACTION) {
       return {
         value: null,
         error:
-          'Este código QR no pertenece a Subsonic TV, o la app de la televisión ' +
+          'Este código QR no pertenece a Disaylix TV, o la app de la televisión ' +
           'es una versión anterior. Actualízala.',
       };
     }

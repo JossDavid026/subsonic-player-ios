@@ -590,7 +590,7 @@ internal class PreparationService : Service() {
         @Volatile var optionalQueue: (() -> List<OptionalPreparation>)? = null
 
         fun beginTransfer(context: Context, title: String, cancel: (String) -> Unit): String {
-            check(activityVisible || instance?.closing == false) { "Abre Subsonic para continuar la descarga de stems." }
+            check(activityVisible || instance?.closing == false) { "Abre Disaylix para continuar la descarga de stems." }
             check(transfer == null) { "Ya hay una descarga de stems en curso." }
             val id = tickets.incrementAndGet().toString()
             val task = Work(PreparationKind.STEMS, id, title, false, false)

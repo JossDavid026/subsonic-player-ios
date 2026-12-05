@@ -1,10 +1,10 @@
 #!/bin/bash
 
-# Script de instalación para Subsonic Player
+# Script de instalación para Disaylix
 # Este script instala todas las dependencias necesarias
 
 echo "=================================="
-echo "Subsonic Player - Instalación"
+echo "Disaylix - Instalación"
 echo "=================================="
 echo ""
 

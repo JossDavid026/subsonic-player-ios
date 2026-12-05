@@ -55,7 +55,7 @@ test('una canción sin portada y vaciar la cola limpian la imagen anterior', () 
   sync({ ...player, currentSong: { id: 'two', title: 'Sin portada', artist: 'Artista' } });
   assert.equal(calls.at(-1)[4], null);
   sync({ ...player, currentSong: null, isPlaying: false, position: 0, duration: 0 });
-  assert.deepEqual(calls.at(-1).slice(1, 5), ['Subsonic Player', 'Elige una pista…', false, null]);
+  assert.deepEqual(calls.at(-1).slice(1, 5), ['Disaylix', 'Elige una pista…', false, null]);
 });
 
 test('repetir y aleatorio se reflejan sin cambiar de pista', () => {

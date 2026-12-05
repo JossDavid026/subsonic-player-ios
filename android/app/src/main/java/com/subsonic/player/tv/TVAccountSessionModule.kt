@@ -17,7 +17,7 @@ class TVAccountSessionModule(context: ReactApplicationContext) : ReactContextBas
         val activity = reactApplicationContext.currentActivity
         val application = activity?.application as? ReactApplication
         if (activity == null || application == null) {
-            promise.reject("TV_SESSION_INACTIVE", "Abre Subsonic para cambiar de cuenta.")
+            promise.reject("TV_SESSION_INACTIVE", "Abre Disaylix para cambiar de cuenta.")
             return
         }
 

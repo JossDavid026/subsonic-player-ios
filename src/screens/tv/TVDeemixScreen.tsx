@@ -3,7 +3,7 @@ import { Alert, Keyboard, StyleSheet, Text, TextInput, View } from 'react-native
 import { useFocusEffect } from '@react-navigation/native';
 import { isJobActive, type DeemixResult, type DeemixSearchType } from '../../api/deemix';
 import { describeDeemixError, useDeemixStore } from '../../store/deemixStore';
-import type { TVScreenProps } from '../../navigation/tvRoutes';
+import type { TVNavigation } from '../../navigation/tvRoutes';
 import { TVAction, TVBack, TVFeedback, TVHeading, TVPage, TVTiles, tv, tvStyles } from './TVUI';
 
 const types: { id: DeemixSearchType; label: string }[] = [
@@ -18,7 +18,7 @@ const importLabels = {
     verifying: 'Verificando', publishing: 'Creando playlist', done: 'Completada', failed: 'Falló',
 };
 
-export function TVDeemixScreen({ navigation }: TVScreenProps<'TVDeemix'>) {
+export function TVDeemixScreen({ navigation }: { navigation: Pick<TVNavigation, 'goBack'> }) {
     const store = useDeemixStore();
     const [query, setQuery] = useState('');
     const [focused, setFocused] = useState<'query' | 'arl'>();

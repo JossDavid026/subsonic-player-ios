@@ -1,6 +1,6 @@
-# Subsonic Móvil
+# Disaylix
 
-Subsonic Player es una aplicación móvil de música de código abierto, desarrollada con React Native y Expo, que nació de una necesidad muy concreta: tener control total sobre la experiencia de escucha musical, sin depender de plataformas de streaming comerciales que dictan cómo, qué y cuándo escuchar.
+Disaylix es una aplicación móvil de música de código abierto, desarrollada con React Native y Expo, que nació de una necesidad muy concreta: tener control total sobre la experiencia de escucha musical, sin depender de plataformas de streaming comerciales que dictan cómo, qué y cuándo escuchar.
 
 Lo que distingue a esta aplicación no es solo lo que hace, sino cómo lo hace: cada detalle fue construido pensando en la personalización, la privacidad y la experiencia del usuario. La música permanece en tu servidor y tú decides cómo disfrutarla.
 

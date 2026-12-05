@@ -1,4 +1,4 @@
-# Auditoría y mejoras de Subsonic Player
+# Auditoría y mejoras de Disaylix
 
 Fecha: 22 de julio de 2026
 
@@ -6,7 +6,7 @@ Esta carpeta documenta la revisión técnica realizada sobre la aplicación móv
 
 ## Radio móvil
 
-Radio se abre desde el menú del reproductor. El informe reúne arquitectura, reglas musicales, privacidad, gestión de cola, resultados de Android y trabajo diferido. [Radio de Subsonic Player](./RADIO.md) · [Auditoría inicial](./RADIO-AUDITORIA.md)
+Radio se abre desde el menú del reproductor. El informe reúne arquitectura, reglas musicales, privacidad, gestión de cola, resultados de Android y trabajo diferido. [Radio de Disaylix](./RADIO.md) · [Auditoría inicial](./RADIO-AUDITORIA.md)
 
 ## Resultado
 
