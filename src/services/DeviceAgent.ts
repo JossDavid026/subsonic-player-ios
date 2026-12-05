@@ -70,8 +70,7 @@ async function execute(command: Command, publishedQueue: PublishedQueue | null) 
       await store.reorderQueue(p.from!, p.to!);
       break;
     case 'queueClear':
-      await store.stopFromPlaybackService();
-      store.setQueue([]);
+      await store.resetForModeSwitch();
       break;
     case 'transfer':
       if (p.currentSong) {
