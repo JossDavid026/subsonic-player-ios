@@ -51,9 +51,11 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
         onClose();
     };
 
-    const handleDownload = async () => {
+    const handleDownload = () => {
         onClose();
-        await requestSongDownload([song], quality => downloadSong(song, quality));
+        requestSongDownload([song], quality => {
+            void downloadSong(song, quality).catch(error => console.warn('[Downloads] Could not start song download:', error));
+        });
     };
 
     const handleRemoveDownload = async () => {

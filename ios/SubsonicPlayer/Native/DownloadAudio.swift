@@ -10,6 +10,7 @@ final class BackgroundAudioTransfers: NSObject, URLSessionDownloadDelegate {
   private var completion: (() -> Void)?
   private var eventsFinishedBeforeReconnect = false
   private var stagedResponse: [Int: AudioJSON] = [:]
+  private var cancelledTasks: Set<Int> = []
   private var restoredAt = Date.distantPast
 
   private struct Waiter {
@@ -17,6 +18,7 @@ final class BackgroundAudioTransfers: NSObject, URLSessionDownloadDelegate {
     let destination: URL
     let resolve: RCTPromiseResolveBlock
     let reject: RCTPromiseRejectBlock
+    var task: URLSessionTask?
   }
 
   private var store: URL { NativeAudio.support.appendingPathComponent("Transfers", isDirectory: true) }
@@ -80,10 +82,12 @@ final class BackgroundAudioTransfers: NSObject, URLSessionDownloadDelegate {
             self.waiters.removeValue(forKey: key)
             self.deliver(waiter, key, response)
           } else if let task = tasks.first(where: { $0.taskDescription == key && $0.state != .canceling && $0.state != .completed }) {
+            self.waiters[key]?.task = task
             if task.state == .suspended { task.resume() }
           } else {
             let task = self.session.downloadTask(with: url)
             task.taskDescription = key
+            self.waiters[key]?.task = task
             task.resume()
           }
         }
@@ -95,13 +99,25 @@ final class BackgroundAudioTransfers: NSObject, URLSessionDownloadDelegate {
     queue.async {
       guard let (key, waiter) = self.waiters.first(where: { $0.value.token == token }) else { return }
       self.waiters.removeValue(forKey: key)
-      self.session.getAllTasks { tasks in
-        self.queue.async {
-          if self.waiters[key] == nil { tasks.filter { $0.taskDescription == key }.forEach { $0.cancel() } }
-          waiter.resolve(["kind": "cancelled"])
+      if let task = waiter.task {
+        self.stop(task)
+      } else {
+        self.session.getAllTasks { tasks in
+          self.queue.async {
+            guard self.waiters[key] == nil else { return }
+            for task in tasks where task.taskDescription == key && task.state != .completed {
+              self.stop(task)
+            }
+          }
         }
       }
+      waiter.resolve(["kind": "cancelled"])
     }
+  }
+
+  private func stop(_ task: URLSessionTask) {
+    cancelledTasks.insert(task.taskIdentifier)
+    task.cancel()
   }
 
   func discard(_ address: String, target: String) {
@@ -112,11 +128,8 @@ final class BackgroundAudioTransfers: NSObject, URLSessionDownloadDelegate {
 
   func progress(_ token: String, resolve: @escaping RCTPromiseResolveBlock) {
     queue.async {
-      guard let waiter = self.waiters.first(where: { $0.value.token == token }) else { resolve(nil); return }
-      self.session.getAllTasks { tasks in
-        guard let task = tasks.first(where: { $0.taskDescription == waiter.key }) else { resolve(nil); return }
-        resolve(["bytesWritten": task.countOfBytesReceived, "bytesExpected": task.countOfBytesExpectedToReceive])
-      }
+      guard let task = self.waiters.values.first(where: { $0.token == token })?.task else { resolve(nil); return }
+      resolve(["bytesWritten": task.countOfBytesReceived, "bytesExpected": task.countOfBytesExpectedToReceive])
     }
   }
 
@@ -155,7 +168,8 @@ final class BackgroundAudioTransfers: NSObject, URLSessionDownloadDelegate {
   }
 
   func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-    guard let key = downloadTask.taskDescription, let response = downloadTask.response as? HTTPURLResponse else { return }
+    guard !cancelledTasks.contains(downloadTask.taskIdentifier), let key = downloadTask.taskDescription,
+          let response = downloadTask.response as? HTTPURLResponse else { return }
     let headers = ["content-type", "content-length"].reduce(into: [String: String]()) {
       $0[$1] = response.value(forHTTPHeaderField: $1)
     }
@@ -167,15 +181,18 @@ final class BackgroundAudioTransfers: NSObject, URLSessionDownloadDelegate {
       stagedResponse[downloadTask.taskIdentifier] = result
     } catch {
       delete(key)
-      waiters.removeValue(forKey: key)?.reject("transfer", error.localizedDescription, error)
+      if waiters[key]?.task?.taskIdentifier == downloadTask.taskIdentifier {
+        waiters.removeValue(forKey: key)?.reject("transfer", error.localizedDescription, error)
+      }
     }
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     guard let key = task.taskDescription else { return }
     let response = stagedResponse.removeValue(forKey: task.taskIdentifier)
-    if (error as? URLError)?.code == .cancelled { return }
-    guard let waiter = waiters.removeValue(forKey: key) else { return }
+    guard cancelledTasks.remove(task.taskIdentifier) == nil,
+          waiters[key]?.task?.taskIdentifier == task.taskIdentifier,
+          let waiter = waiters.removeValue(forKey: key) else { return }
     if let error { waiter.reject("transfer", error.localizedDescription, error) }
     else if let response = response ?? savedResponse(key) { deliver(waiter, key, response) }
     else { waiter.reject("transfer", "iOS no entregó el archivo descargado", nil) }

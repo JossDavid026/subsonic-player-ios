@@ -42,12 +42,13 @@ function setup(options = {}) {
   }));
   const config = { downloadLyricsForOffline: false, downloadWifiOnly: false, appMode: 'cloud', isConfigured: true, ...options.config };
   const notifications = [];
+  let interruptDownloads;
   const lyrics = new Set(options.cachedLyrics || []);
   const remotePlaylists = options.remotePlaylists || {};
 
   // Las esperas largas (guardado agrupado, reintentos) se acortan, salvo que la
   // prueba quiera observar el agrupado con su retardo real.
-  const quickTimeout = (fn, ms, ...args) => setTimeout(fn, options.realDelays ? ms : Math.min(Number(ms) || 0, 5), ...args);
+  const quickTimeout = (fn, ms, ...args) => setTimeout(fn, options.realDelays || ms > 5000 ? ms : Math.min(ms, 5), ...args);
   const load = createLoader({
     ...fake.mocks,
     ...(options.nativeAudio ? { './downloadAudioNative': { downloadAudioNative: options.nativeAudio(fake) } } : {}),
@@ -66,6 +67,7 @@ function setup(options = {}) {
     '../services/LyricsService': { LyricsService: {
       hasCachedLyrics: async (item) => lyrics.has(item.id),
       fetchLyricsForSong: async (item) => {
+        await options.waitForLyrics?.();
         if (options.lyricsFailToStore) return { lines: [] };
         lyrics.add(item.id);
         return { lines: [] };
@@ -75,6 +77,7 @@ function setup(options = {}) {
       showDownloadNotification: (value) => notifications.push({ show: value }),
       hideDownloadNotification: (summary) => notifications.push({ hide: summary ?? null }),
       onDownloadNotificationCancel: () => () => { },
+      onDownloadNotificationInterrupted: (handler) => { interruptDownloads = handler; },
     },
   }, {
     console: { log: () => { }, warn: () => { }, error: () => { } },
@@ -83,7 +86,7 @@ function setup(options = {}) {
 
   const { useDownloadStore, __downloadStoreInternals, downloadWithStems } = load('src/store/downloadStore.ts');
   const { CacheManager } = load('src/services/CacheManager.ts');
-  return { fake, documents, network, config, notifications, lyrics, store: useDownloadStore, CacheManager, downloadWithStems, flush: __downloadStoreInternals.flushPendingWrites };
+  return { fake, documents, network, config, notifications, lyrics, store: useDownloadStore, CacheManager, downloadWithStems, interruptDownloads, flush: __downloadStoreInternals.flushPendingWrites };
 }
 
 const downloadedIds = (env) => Object.keys(env.store.getState().downloadedSongs).sort();
@@ -106,6 +109,67 @@ test('una canción descargada queda registrada, protegida y en un documento fuer
   assert.equal(env.documents.size, 1);
   assert.ok(JSON.parse([...env.documents.values()][0]).a);
   for (const [key, value] of env.fake.store) assert.ok(value.length < 200, `${key} es pequeño`);
+});
+
+test('una descarga repetida comparte el audio y el indicador desaparece antes de que llegue la letra', async () => {
+  let finishLyrics;
+  let signalLyricsStarted;
+  const lyricsStarted = new Promise(resolve => { signalLyricsStarted = resolve; });
+  const env = setup({ manual: true, config: { downloadLyricsForOffline: true }, waitForLyrics: () => {
+    return new Promise(resolve => { finishLyrics = resolve; signalLyricsStarted(); });
+  } });
+  await env.store.getState().loadDownloads();
+  const first = env.store.getState().downloadSong(song('a'));
+  await settle(1);
+  assert.equal(env.store.getState().currentDownload.songId, 'a');
+  const duplicate = env.store.getState().downloadSong(song('a'));
+  env.fake.pending()[0].finish();
+  await lyricsStarted;
+  await duplicate;
+  assert.equal(env.fake.transfers.length, 1);
+  assert.equal(env.store.getState().currentDownload, null);
+  assert.equal(env.notifications.at(-1).hide, null);
+  assert.ok(env.CacheManager.getLocalUri('a', 'mp3'));
+  finishLyrics();
+  await first;
+  assert.equal(env.store.getState().offlineLyricsSongIds.a, true);
+});
+
+test('un error de escritura al encolar libera la descarga y admite otro intento', async () => {
+  const env = setup();
+  await env.store.getState().loadDownloads();
+  env.fake.storage.failWrites = true;
+  await env.store.getState().downloadSong(song('a'));
+  assert.equal(env.store.getState().currentDownload, null);
+  assert.equal(env.store.getState().failures[0].song.id, 'a');
+  assert.equal(env.fake.transfers.length, 0);
+
+  env.fake.storage.failWrites = false;
+  await env.store.getState().downloadSong(song('a'));
+  assert.deepEqual(downloadedIds(env), ['a']);
+  assert.equal(env.store.getState().currentDownload, null);
+});
+
+test('una interrupción en segundo plano limpia el indicador y conserva la petición de audio', async () => {
+  const env = setup({ manual: true });
+  await env.store.getState().loadDownloads();
+  // La descarga en calidad original espera a que termine una precarga de la misma canción.
+  const prefetch = env.CacheManager.downloadSong(song('a'), streamUrl('a'), { priority: 'auto' });
+  const requested = env.store.getState().downloadSong(song('a'), 'flac');
+  await settle(1);
+  assert.equal(env.store.getState().currentDownload.songId, 'a');
+  env.interruptDownloads();
+  await Promise.all([prefetch, requested]);
+  assert.equal(env.store.getState().currentDownload, null);
+  assert.equal(env.fake.transfers.length, 1, 'la cadena interrumpida no arranca otra transferencia');
+  assert.ok([...env.fake.store.keys()].some(key => key.startsWith('@download_pending_song')));
+
+  await env.store.getState().resumePendingDownloads({ manual: true });
+  await settle(1);
+  env.fake.pending()[0].finish();
+  await settle(1);
+  assert.deepEqual(downloadedIds(env), ['a']);
+  assert.equal(env.store.getState().currentDownload, null);
 });
 
 test('los registros de una versión anterior se migran y siguen ahí tras reiniciar', async () => {

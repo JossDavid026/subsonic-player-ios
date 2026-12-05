@@ -9,7 +9,6 @@ import { useConfigStore } from '../store/configStore';
 import { useStartupStore } from '../store/startupStore';
 import { useThemeStore } from '../store/themeStore';
 import { getIdentityAssets } from '../utils/identityAssets';
-import { AppLogo } from '../components/AppLogo';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { TVHomeScreen } from '../screens/tv/TVHomeScreen';
 import { TVPlayerScreen } from '../screens/tv/TVPlayerScreen';
@@ -39,7 +38,6 @@ const navTheme = {
 
 function TVBootScreen() {
     return <View style={styles.boot}>
-        <AppLogo maxWidth={240} />
         <Text style={styles.message}>Preparando tu biblioteca…</Text>
     </View>;
 }

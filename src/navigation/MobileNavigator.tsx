@@ -31,7 +31,6 @@ import { usePlayerStore, useThemeStore, useModalStore, useAuthStore, useStartupS
 import { getThemeChrome } from '../theme/chrome';
 import { AnnualRecapScreen } from '../screens/AnnualRecapScreen';
 import { AboutScreen } from '../screens/AboutScreen';
-import { AppLogo } from '../components/AppLogo';
 import { useRecapAvailability } from '../features/recap/RecapAvailability';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 
@@ -83,7 +82,6 @@ const StartupLoadingScreen: React.FC = () => {
 
   return (
     <View style={styles.startupContainer}>
-      <AppLogo maxWidth={200} />
       <ActivityIndicator size="large" color={currentTheme.colors.primary} />
       <Text style={[styles.startupText, { color: currentTheme.colors.textSecondary }]}>
         {message}

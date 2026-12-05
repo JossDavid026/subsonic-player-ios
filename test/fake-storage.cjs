@@ -169,7 +169,7 @@ function createFakeStorage(options = {}) {
  * esperas reales de milisegundos en lugar de segundos.
  */
 function loadCacheManager(fake, extraMocks = {}) {
-  const quickTimeout = (fn, ms, ...args) => setTimeout(fn, Math.min(Number(ms) || 0, 5), ...args);
+  const quickTimeout = (fn, ms, ...args) => setTimeout(fn, ms <= 5000 ? Math.min(ms, 5) : ms, ...args);
   const load = createLoader({ ...fake.mocks, ...extraMocks }, {
     console: { log: () => { }, warn: () => { }, error: () => { } },
     setTimeout: quickTimeout,

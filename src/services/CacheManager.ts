@@ -57,6 +57,8 @@ export interface DownloadOptions {
      */
     priority?: DownloadPriority;
     quality?: DownloadQuality;
+    /** Evita volver a encolar una petición interrumpida mientras espera otro trabajo. */
+    isInterrupted?: () => boolean;
     /** Replace one already verified cache entry without removing the original first. */
     replacement?: {
         uri: string;
@@ -467,9 +469,8 @@ async function runJob(job: DownloadJob): Promise<void> {
         console.error('[Cache Error] Download failed:', error);
         size = 0;
     } finally {
-        // El trabajo sigue registrado hasta aquí: mientras la transferencia
-        // nativa no termina de verdad, nadie puede arrancar otra para la misma
-        // canción ni darla por cancelada.
+        // El trabajo conserva su turno hasta que se resuelve la transferencia
+        // o vence su plazo de cancelación. Cada intento tiene su propio temporal.
         if (jobs.get(job.song.id) === job) jobs.delete(job.song.id);
         job.resolve(size);
         pumpDownloads();
@@ -768,7 +769,7 @@ export const CacheManager = {
      * de la precarga automática y no se cancela con `cancelDownload(id)`.
      */
     downloadSong: (song: Song, remoteUrl: string, options: DownloadOptions = {}): Promise<number> => {
-        if (isTelevision) return Promise.resolve(0);
+        if (isTelevision || options.isInterrupted?.()) return Promise.resolve(0);
         const priority: DownloadPriority = options.priority ?? 'user';
         const conversion = conversions.get(song.id);
         if (conversion) return conversion.catch(() => 0).then(() => CacheManager.downloadSong(song, remoteUrl, options));

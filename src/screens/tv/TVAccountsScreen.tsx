@@ -6,7 +6,6 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { TVFocusable } from '../../components/TVFocusable';
-import { AppLogo } from '../../components/AppLogo';
 import { useTVAccountsStore } from '../../store/tvAccountsStore';
 import type { TVRoutes, TVScreenProps } from '../../navigation/tvRoutes';
 import { TVConnectScreen } from './TVConnectScreen';
@@ -89,7 +88,6 @@ export function TVAccountGate({ children }: { children: React.ReactNode }) {
 
     if (inside) return <>{children}</>;
     if (!ready) return <View style={styles.boot}>
-        <AppLogo maxWidth={240} />
         <TVFeedback title={error || 'Cargando cuentas…'} busy={!error} />
         {!!error && <TVFocusable label="Reintentar" hasTVPreferredFocus onPress={() => void initialize()} style={styles.retry}>
             <Text style={styles.name}>Reintentar</Text>

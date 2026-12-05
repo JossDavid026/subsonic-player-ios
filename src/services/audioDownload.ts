@@ -10,7 +10,13 @@
  * La validación es pura (sin E/S) para poder probarla con `node --test`.
  */
 import { iosDownloadAudio } from './downloadAudioNative';
+import { File } from 'expo-file-system';
 import * as LegacyFileSystem from 'expo-file-system/legacy';
+
+// La API legacy de Android da 60 s a cada lectura. Este límite también cubre
+// el caso en que la capa nativa deja de informar y nunca liquida la promesa.
+const LEGACY_STALL_MS = 90_000;
+const LEGACY_CANCEL_GRACE_MS = 10_000;
 
 export interface TransferProgress {
     bytesWritten: number;
@@ -62,15 +68,52 @@ export function startTransfer(
         };
     }
     let cancelled = false;
+    let finished = false;
+    let abandoned = false;
+    let bytesWritten = 0;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    let endTransfer!: (error?: Error) => void;
+    const fallback = new Promise<TransferOutcome>((resolve, reject) => {
+        endTransfer = (error) => {
+            abandoned = true;
+            if (error) reject(error);
+            else resolve({ kind: 'cancelled' });
+        };
+    });
     const resumable = LegacyFileSystem.createDownloadResumable(url, fileUri, {}, (data) => {
-        if (cancelled) return;
+        if (cancelled || finished) return;
+        if (data.totalBytesWritten > bytesWritten) {
+            bytesWritten = data.totalBytesWritten;
+            resetDeadline();
+        }
         onProgress?.({
             bytesWritten: data.totalBytesWritten,
             bytesExpected: data.totalBytesExpectedToWrite,
         });
     });
 
-    const outcome: Promise<TransferOutcome> = resumable.downloadAsync().then(
+    const requestCancel = () => {
+        cancelled = true;
+        void resumable.cancelAsync().catch(() => {});
+    };
+    function resetDeadline() {
+        clearTimeout(deadline);
+        deadline = setTimeout(() => {
+            requestCancel();
+            endTransfer(new Error('La descarga dejó de informar progreso.'));
+        }, LEGACY_STALL_MS);
+    }
+
+    resetDeadline();
+    const nativeOutcome = resumable.downloadAsync().finally(() => {
+        if (!abandoned) return;
+        // El destino es único por intento. Si aparecen bytes tras el límite,
+        // solo se puede retirar el temporal de esta transferencia.
+        try {
+            const temporary = new File(fileUri);
+            if (temporary.exists) temporary.delete();
+        } catch { }
+    }).then(
         (result) => {
             // La capa nativa resuelve sin valor cuando se cancela. Si la orden de
             // cancelar llegó tarde y la descarga terminó, igualmente se descarta.
@@ -84,11 +127,15 @@ export function startTransfer(
     );
 
     return {
-        outcome,
+        outcome: Promise.race([nativeOutcome, fallback]).finally(() => {
+            finished = true;
+            clearTimeout(deadline);
+        }),
         cancel: () => {
-            if (cancelled) return;
-            cancelled = true;
-            resumable.cancelAsync().catch(() => { });
+            if (cancelled || finished) return;
+            requestCancel();
+            clearTimeout(deadline);
+            deadline = setTimeout(() => endTransfer(), LEGACY_CANCEL_GRACE_MS);
         },
     };
 }

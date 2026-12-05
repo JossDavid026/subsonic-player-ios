@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createFakeStorage, loadCacheManager, settle, audioBody, textBody } = require('./fake-storage.cjs');
+const { createLoader } = require('./helpers/load-typescript.cjs');
 
 const MB = 1024 * 1024;
 const song = (id, extra = {}) => ({ id, title: `Canción ${id}`, suffix: 'mp3', ...extra });
@@ -117,6 +118,41 @@ test('si no se puede mover a su sitio, no queda ni archivo ni temporal', async (
 
 // ---- Cancelación ----
 
+test('la capa legacy libera la transferencia aunque el callback nativo no llegue', async () => {
+  const fake = createFakeStorage({ cancelImmediately: false });
+  const deadlines = new Map();
+  const { startTransfer } = createLoader(fake.mocks, {
+    setTimeout(fn, ms) {
+      const timer = Symbol();
+      deadlines.set(timer, { fn, ms });
+      return timer;
+    },
+    clearTimeout(timer) { deadlines.delete(timer); },
+  })('src/services/audioDownload.ts');
+
+  const stalled = startTransfer(url('stalled'), 'file:///private/stalled.part');
+  const [firstDeadline] = deadlines.keys();
+  fake.transfers[0].progress(MB);
+  assert.equal(deadlines.has(firstDeadline), false, 'recibir bytes renueva el plazo');
+  const [stallDeadline] = deadlines.values();
+  stallDeadline.fn();
+  await assert.rejects(stalled.outcome, /dejó de informar progreso/);
+  assert.equal(fake.transfers[0].cancelled, true);
+  assert.equal(deadlines.size, 0);
+
+  const cancelled = startTransfer(url('cancelled'), 'file:///private/cancelled.part');
+  cancelled.cancel();
+  const [cancelDeadline] = deadlines.values();
+  assert.ok(cancelDeadline.ms < stallDeadline.ms, 'cancelar espera menos que un corte de red');
+  cancelDeadline.fn();
+  assert.deepEqual(await cancelled.outcome, { kind: 'cancelled' });
+  assert.equal(deadlines.size, 0);
+
+  fake.transfers.forEach(transfer => transfer.finish());
+  await settle(1);
+  assert.equal(fake.files.size, 0, 'los callbacks tardíos solo dejan temporales desechables');
+});
+
 test('cancelar mantiene el trabajo registrado hasta que la transferencia se corta de verdad', async () => {
   const fake = createFakeStorage({ cancelImmediately: false });
   const { CacheManager } = loadCacheManager(fake);
@@ -213,6 +249,8 @@ test('25 precargas a la vez: dos transferencias, seis en espera y el resto se de
   await explicit;
   await settle(2);
   assert.ok(fake.pending().some((transfer) => transfer.url === url('s3')), 's3 sigue en la cola');
+  fake.pending().find((transfer) => transfer.url === url('s3')).finish();
+  await results[3];
 });
 
 test('el progreso por bytes llega a quien escucha', async () => {
