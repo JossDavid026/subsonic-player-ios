@@ -40,8 +40,7 @@ export function TVCollection({ navigation, title, detail, cover, uri, icon, load
         </>}
         {songs && <View style={tvStyles.section}>
             <Text style={tvStyles.sectionTitle}>Canciones</Text>
-            {songs.length ? <TVSongs songs={songs.slice(0, limit)} onPlay={song => play(song, songs)}
-                onOptions={song => navigation.push('TVTrackOptions', { song })} />
+            {songs.length ? <TVSongs songs={songs.slice(0, limit)} onPlay={song => play(song, songs)} />
                 : <TVFeedback title="Aquí todavía no hay canciones" />}
             {songs.length > limit && <TVAction label={`Mostrar más · ${limit} de ${songs.length}`}
                 icon="chevron-down" focusKey="songs/more" onPress={() => setLimit(value => value + 42)} />}

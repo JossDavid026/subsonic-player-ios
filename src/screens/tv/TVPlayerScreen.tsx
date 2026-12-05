@@ -9,6 +9,8 @@ import { usePlayerStore } from '../../store/playerStore';
 import { useConfigStore } from '../../store/configStore';
 import { MAX_PITCH, MIN_PITCH, pitchLabel, playbackPitch, playbackPitchKey } from '../../features/player/playbackPitch';
 import { usePlaybackPitch } from '../../features/player/usePlaybackPitch';
+import { useThemeStore } from '../../store/themeStore';
+import { getOnPrimaryColor } from '../../theme/chrome';
 import { radioSongKey } from '../../features/radio/identity';
 import { useRadio } from '../../features/radio/runtime';
 import type { TVScreenProps } from '../../navigation/tvRoutes';
@@ -82,6 +84,7 @@ function TVLyrics({ song }: { song: Song }) {
 export function TVPlayerScreen({ navigation }: TVScreenProps<'TVPlayer'>) {
     const player = usePlayerStore(state => state.player);
     const saved = usePlayerStore(state => state.lastPlaybackSession);
+    const theme = useThemeStore(state => state.currentTheme);
     const [showLyrics, setShowLyrics] = useState(false);
     const [showPitch, setShowPitch] = useState(false);
     const pitchServer = useConfigStore(state => state.getCloudFingerprint());
@@ -94,6 +97,13 @@ export function TVPlayerScreen({ navigation }: TVScreenProps<'TVPlayer'>) {
     const position = player.currentSong ? player.position : saved?.position ?? 0;
     const percent = duration ? Math.max(0, Math.min(100, position / duration * 100)) : 0;
     const coverSize = width < 840 ? 143 : width < 1130 ? 190 : 240;
+    const hasWallpaper = theme.flags?.assetPack || theme.flags?.useBackgroundImage;
+    const animatedBackground = hasWallpaper ? undefined : theme.flags?.animatedBackground;
+    const lyricsBackground = hasWallpaper ? 'transparent' : theme.colors.background;
+    const stageColors = showLyrics
+        ? animatedBackground && [animatedBackground.topColor, animatedBackground.bottomColor] as const
+        : ['#33232C', '#25232D', '#211C24'] as const;
+    const shadeLyrics = showLyrics && !hasWallpaper && (animatedBackground || getOnPrimaryColor(lyricsBackground) === '#000000');
 
     const toggle = async () => {
         const playback = usePlayerStore.getState();
@@ -127,7 +137,11 @@ export function TVPlayerScreen({ navigation }: TVScreenProps<'TVPlayer'>) {
             {pitchKey && <TVAction label="Tono" icon="musical-note-outline" focusKey="player/pitch" selected={showPitch}
                 onPress={() => setShowPitch(value => !value)} />}
         </View>
-        <LinearGradient colors={['#33232C', '#25232D', '#211C24']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.stage}>
+        <View style={[styles.stage, showLyrics && { backgroundColor: lyricsBackground }]}>
+            {stageColors && <LinearGradient pointerEvents="none" colors={stageColors}
+                start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.stageBackground} />}
+            {shadeLyrics && <View pointerEvents="none" style={[styles.stageBackground,
+                { backgroundColor: theme.colors.scrim ?? 'rgba(0, 0, 0, 0.58)' }]} />}
             {showLyrics ? <TVLyrics key={song.id} song={song} /> : (
                 <View style={styles.sleeve}><AlbumArt coverArtId={song.coverArt} size={coverSize} borderRadius={10} iconSize={66} /></View>
             )}
@@ -150,11 +164,11 @@ export function TVPlayerScreen({ navigation }: TVScreenProps<'TVPlayer'>) {
                     <TVAction label="−15 s" focusKey="player/rewind" onPress={() => skip(-15_000)} disabled={!player.currentSong} />
                     <TVAction label="+15 s" focusKey="player/forward" onPress={() => skip(15_000)} disabled={!player.currentSong} />
                     <TVAction label="Letras" icon="chatbox-ellipses-outline" selected={showLyrics} focusKey="player/lyrics" onPress={() => setShowLyrics(value => !value)} />
-                    <TVAction label="Opciones" icon="ellipsis-horizontal" focusKey="player/options" onPress={() => navigation.push('TVTrackOptions', { song })} />
+                    <TVAction label="Opciones" icon="ellipsis-vertical" focusKey="player/options" onPress={() => navigation.push('TVTrackOptions', { song })} />
                 </View>
                 {!!player.lastError && <Text accessibilityLiveRegion="polite" style={tvStyles.error}>{player.lastError}</Text>}
             </View>
-        </LinearGradient>
+        </View>
         {pitchKey && showPitch && <TVPitch key={pitchKey} songKey={pitchKey} />}
         <View style={[tvStyles.row, styles.bottom]}>
             {player.radioPrivate ? <TVAction label={liked ? 'Quitar me gusta de Radio' : 'Me gusta en Radio'}
@@ -174,6 +188,7 @@ const styles = StyleSheet.create({
     playerLabel: { flex: 1, color: tv.muted, fontWeight: '600', fontSize: 17 },
     stage: { flexDirection: 'row', alignItems: 'center', gap: 22, backgroundColor: tv.panel, borderWidth: 1,
         borderColor: tv.line, padding: 20, borderRadius: 16 },
+    stageBackground: { ...StyleSheet.absoluteFillObject, borderRadius: 15, overflow: 'hidden' },
     sleeve: { borderWidth: 1, borderColor: tv.line, borderRadius: 12, padding: 2, backgroundColor: tv.lifted },
     player: { flex: 1, gap: 9 },
     status: { color: tv.accent, fontSize: 15, fontWeight: '800' },

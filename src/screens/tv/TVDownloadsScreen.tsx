@@ -45,8 +45,7 @@ export function TVDownloadsScreen({ navigation }: { navigation: TVNavigation }) 
             items={playlists.map(({ playlist }) => playlistTile(playlist, navigation))} />
         {songs.length > 0 ? <View style={tvStyles.section}>
             <Text style={tvStyles.sectionTitle}>Canciones</Text>
-            <TVSongs namespace="download/songs" songs={songs.slice(0, limit)} onPlay={song => void playTVTrack(song, songs, navigation)}
-                onOptions={song => navigation.push('TVTrackOptions', { song })} />
+            <TVSongs namespace="download/songs" songs={songs.slice(0, limit)} onPlay={song => void playTVTrack(song, songs, navigation)} />
             {songs.length > limit && <TVAction label="Mostrar más" icon="chevron-down" focusKey="download/more"
                 onPress={() => setLimit(value => value + 40)} />}
         </View> : !progress && !pending && <TVFeedback busy={loading} title={loading ? 'Cargando descargas…' : 'Todavía no hay descargas'}

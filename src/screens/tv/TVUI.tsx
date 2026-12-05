@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { AlbumArt } from '../../components/AlbumArt';
 import { TVFocusContext, TVFocusable } from '../../components/TVFocusable';
 import { TVSidebar } from '../../components/TVSidebar';
+import type { TVNavigation } from '../../navigation/tvRoutes';
 import { usePlayerStore } from '../../store/playerStore';
 import type { Song } from '../../types';
 
@@ -132,29 +133,33 @@ export function tvTime(milliseconds: number) {
 export function TVSongs({ songs, onPlay, onOptions, namespace = 'song' }: {
     songs: Song[]; onPlay: (song: Song, index: number) => void; onOptions?: (song: Song, index: number) => void; namespace?: string;
 }) {
+    const navigation = useNavigation<TVNavigation>();
     const playingId = usePlayerStore(state => state.player.currentSong?.id);
     return <View style={styles.songList}>
         {songs.map((song, index) => (
             <View key={`${song.id}/${index}`} style={styles.songRow}>
-            <View style={styles.songMain}>
-            <TVFocusable focusKey={`${namespace}/${index}`}
-                label={`${song.title}, ${song.artist}`} onPress={() => onPlay(song, index)} primaryColor={tv.accent}
-                selected={playingId === song.id}
-                style={[styles.song, playingId === song.id && styles.songActive]}>
-                <Text style={styles.songIndex}>{index + 1}</Text>
-                <AlbumArt coverArtId={song.coverArt} size={36} borderRadius={5} iconSize={16} />
-                <View style={styles.songMeta}>
-                    <Text numberOfLines={1} style={styles.tileTitle}>{song.title}</Text>
-                    <Text numberOfLines={1} style={styles.tileSubtitle}>{song.artist}</Text>
+                <View style={styles.songMain}>
+                    <TVFocusable focusKey={`${namespace}/${index}`}
+                        label={`${song.title}, ${song.artist}`} onPress={() => onPlay(song, index)} primaryColor={tv.accent}
+                        selected={playingId === song.id}
+                        style={[styles.song, playingId === song.id && styles.songActive]}>
+                        <Text style={styles.songIndex}>{index + 1}</Text>
+                        <AlbumArt coverArtId={song.coverArt} size={36} borderRadius={5} iconSize={16} />
+                        <View style={styles.songMeta}>
+                            <Text numberOfLines={1} style={styles.tileTitle}>{song.title}</Text>
+                            <Text numberOfLines={1} style={styles.tileSubtitle}>{song.artist}</Text>
+                        </View>
+                        {playingId === song.id && <Ionicons name="musical-notes" color={tv.accent} size={17} />}
+                        <Text style={styles.songTime}>{tvTime(song.duration * 1000)}</Text>
+                    </TVFocusable>
                 </View>
-                {playingId === song.id && <Ionicons name="musical-notes" color={tv.accent} size={17} />}
-                <Text style={styles.songTime}>{tvTime(song.duration * 1000)}</Text>
-            </TVFocusable>
-            </View>
-            {onOptions && <TVFocusable focusKey={`${namespace}/${index}/options`} label={`Opciones de ${song.title}`}
-                onPress={() => onOptions(song, index)} style={styles.songOptions}>
-                <Ionicons name="ellipsis-horizontal" size={22} color={tv.muted} />
-            </TVFocusable>}
+                <TVFocusable focusKey={`${namespace}/${index}/options`} label={`Opciones de ${song.title}`}
+                    onPress={() => {
+                        if (onOptions) onOptions(song, index);
+                        else navigation.push('TVTrackOptions', { song });
+                    }} style={styles.songOptions}>
+                    <Ionicons name="ellipsis-vertical" size={22} color={tv.muted} />
+                </TVFocusable>
             </View>
         ))}
     </View>;

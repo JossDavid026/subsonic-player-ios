@@ -56,6 +56,8 @@ export function TVHomeScreen({ navigation }: TVScreenProps<'TVHome'>) {
                             else if (featured) albumTile(featured, navigation).onPress();
                             else navigation.navigate('TVSearch');
                         }} />
+                    {inPlayback && <TVAction label="Opciones" icon="ellipsis-vertical" focusKey="hero/options"
+                        onPress={() => navigation.push('TVTrackOptions', { song: inPlayback })} />}
                     <TVAction label="Ver playlists" icon="albums-outline" focusKey="hero/playlists"
                         onPress={() => navigation.navigate('TVLibrary', { section: 'playlists' })} />
                 </View>
