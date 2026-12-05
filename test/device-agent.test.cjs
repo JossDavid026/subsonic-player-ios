@@ -4,10 +4,12 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function harness(commands, { fail = false, platform = 'android', storage = new Map(), locks, availabilityMode = 'foreground' } = {}) {
+function harness(commands, { fail = false, platform = 'android', storage = new Map(), locks, availabilityMode = 'foreground', television = false } = {}) {
   const source = fs.readFileSync(require.resolve('../src/services/DeviceAgent.ts'), 'utf8');
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const calls = []; const acknowledgements = []; const requests = [];
+  const heartbeats = [];
+  let volume = 7;
   let heartbeatFailures = 0; let commandGate = null;
   let onAppState; let onAuth; let token = 'test-token';
   let now = Date.now(); let timerId = 0; let requestFailures = 0;
@@ -19,15 +21,23 @@ function harness(commands, { fail = false, platform = 'android', storage = new M
     if (!entry) return;
     timers.delete(entry[0]); now = entry[1].at; entry[1].fn();
   }
-  const player = { isTrackPlayerReady: true, player: { isPlaying: false, lastError: null, queue: [] }, clearError() {},
+  const player = { isTrackPlayerReady: true,
+    player: { isPlaying: false, lastError: null, queue: [], currentIndex: 0, volume: 1 }, clearError() {},
+    async playQueueIndex(index) { calls.push(['queueJump', index]); },
+    setVolume(level) { calls.push(['playerVolume', level]); },
     async playNext() { calls.push('next'); if (fail) throw new Error('Audio no disponible'); },
     async togglePlay() { calls.push('play'); player.player.isPlaying = !player.player.isPlaying; },
   };
   const device = { connected: false, error: null, availabilityMode };
   const modules = {
-    'react-native': { Platform: { OS: platform }, AppState: { currentState: 'active', addEventListener: (_, fn) => { onAppState = fn; return { remove() {} }; } } },
+    'react-native': { Platform: { OS: platform }, AppState: { currentState: 'active', addEventListener: (_, fn) => { onAppState = fn; return { remove() {} }; } },
+      NativeModules: { TVRemoteVolume: {
+        async getVolume() { return { level: volume, min: 0, max: 15 }; },
+        async setVolume(level) { volume = Math.round(level * 15); return true; },
+      } },
+    },
     './tvAccountStorage': { accountStorage: { async getItem(k) { return storage.get(k) || null; }, async setItem(k, v) { storage.set(k, v); } } },
-    './television': { isTelevision: false },
+    './television': { isTelevision: television },
     '../api/auth': { AUTH_API_BASE: 'https://example.test' },
     '../api/devices': { async createDeviceWsTicket() { return 'one-time-ticket'; }, async deviceRequest(t, path, body) {
       requests.push(path);
@@ -36,6 +46,8 @@ function harness(commands, { fail = false, platform = 'android', storage = new M
         heartbeatFailures -= 1;
         throw new Error('Network lost after playback');
       }
+      if (path.endsWith('/heartbeat')) heartbeats.push(body.state);
+      if (path.endsWith('/queue')) return { revision: 17 };
       if (path === '/v1/devices/commands') { const batch = [...commands]; if (commandGate) await commandGate; return { commands: batch }; }
       if (path.endsWith('/ack')) acknowledgements.push({ token: t, body });
       return { devices: [] };
@@ -59,7 +71,7 @@ function harness(commands, { fail = false, platform = 'android', storage = new M
     },
   });
   const stop = exports.startDeviceAgent();
-  return { calls, acknowledgements, requests, player, device, stop, start: exports.startDeviceAgent,
+  return { calls, acknowledgements, requests, heartbeats, player, device, stop, start: exports.startDeviceAgent,
     failNextHeartbeat: () => { heartbeatFailures = 1; },
     holdCommands: () => {
       let release; commandGate = new Promise(resolve => { release = resolve; });
@@ -89,6 +101,27 @@ test('una orden caducada no se reproduce', async t => {
   const h = harness([command({ expiresAt: new Date(0).toISOString() })]); t.after(h.stop);
   await flush(); assert.equal(h.calls.length, 0);
   assert.equal(h.acknowledgements[0].body.ok, false);
+});
+test('la TV usa el volumen multimedia y confirma su nivel en el canal de dispositivos', async t => {
+  const h = harness([command({ command: 'volume', payload: { volume: 0.2 } })], { television: true });
+  t.after(h.stop);
+  await flush();
+  assert.deepEqual(h.calls, []);
+  assert.equal(h.heartbeats[0].volume, 7 / 15);
+  assert.equal(h.heartbeats.at(-1).volume, 3 / 15);
+  assert.equal(h.acknowledgements[0].body.ok, true);
+});
+test('la TV ejecuta un salto de cola únicamente con la revisión publicada', async t => {
+  const h = harness([
+    command({ command: 'queueJump', payload: { index: 0, revision: 16 } }),
+    command({ id: '2', command: 'queueJump', payload: { index: 1, revision: 17 } }),
+  ], { television: true });
+  t.after(h.stop);
+  h.player.player.queue = [{ id: 'uno' }, { id: 'dos' }];
+  await flush();
+  assert.deepEqual(h.calls, [['queueJump', 1]]);
+  assert.deepEqual(h.acknowledgements.map(ack => ack.body.ok), [false, true]);
+  assert.equal(h.heartbeats[0].queueRevision, 17);
 });
 test('probe confirma conectividad sin cambiar la reproducción', async t => {
   const h = harness([command({ command: 'probe' })]); t.after(h.stop);

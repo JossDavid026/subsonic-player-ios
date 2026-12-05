@@ -12,7 +12,6 @@ import { syncRemotePlaybackAvailability } from './src/services/RemotePlaybackAva
 import { startListeningSync } from './src/services/ListeningRecorder';
 import { TVAccountGate } from './src/screens/tv/TVAccountsScreen';
 import { isTelevision } from './src/services/television';
-import { startTvRemoteReceiver } from './src/services/TvRemoteReceiver';
 
 
 function canRunAutoDownloadSync(): boolean {
@@ -47,7 +46,6 @@ function PlayerApp() {
   const token = useAuthStore((state) => state.token);
 
   useEffect(() => startDeviceAgent(), []);
-  useEffect(() => { if (isTelevision) return startTvRemoteReceiver(); }, []);
   useEffect(() => startListeningSync(), []);
   useEffect(() => {
     if (!remotePreferencesReady) return;

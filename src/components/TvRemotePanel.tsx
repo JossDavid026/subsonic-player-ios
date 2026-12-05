@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { tvRemoteApi, TvRemoteError, type RemoteTelevision, type TvRemoteAction } from '../api/tvRemote';
+import { DeviceRequestError, deviceRequest, waitForDeviceCommand, type DeviceQueue, type PlaybackDevice } from '../api/devices';
 import { isTelevision } from '../services/television';
 import { useAuthStore } from '../store/authStore';
+import { useDeviceStore } from '../store/deviceStore';
 import { useNetworkStore } from '../store/networkStore';
 import { useThemeStore } from '../store/themeStore';
 import { getThemeChrome } from '../theme/chrome';
@@ -40,13 +41,14 @@ function RemoteControls({ token }: { token: string }) {
   const { colors } = theme;
   const chrome = getThemeChrome(theme);
   const offline = useNetworkStore(state => state.isOffline);
-  const [televisions, setTelevisions] = useState<RemoteTelevision[] | null>(null);
+  const [televisions, setTelevisions] = useState<PlaybackDevice[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
   const [refresh, setRefresh] = useState(0);
   const [waiting, setWaiting] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
+  const [queue, setQueue] = useState<DeviceQueue | null>(null);
   const [feedback, setFeedback] = useState<{ tone: NoticeTone; text: string } | null>(null);
   const sending = useRef<AbortController | null>(null);
 
@@ -61,9 +63,11 @@ function RemoteControls({ token }: { token: string }) {
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
       try {
-        const result = await tvRemoteApi.list(token, controller.signal);
+        const { devices }: { devices: PlaybackDevice[] } = await deviceRequest(
+          token, '/v1/devices', undefined, undefined, undefined, 8000, controller.signal,
+        );
         if (!controller.signal.aborted) {
-          setTelevisions(result.televisions);
+          setTelevisions(devices.filter(device => device.type === 'tv' && device.capabilities?.volume));
           setError(false);
         }
       } catch {
@@ -75,31 +79,50 @@ function RemoteControls({ token }: { token: string }) {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [foreground, offline, refresh, token]);
 
-  const television = televisions?.find(tv => tv.id === selectedId) ??
-    televisions?.find(tv => tv.state !== null) ?? televisions?.[0];
-  const playback = television?.state;
+  const television = televisions?.find(tv => tv.deviceId === selectedId) ??
+    televisions?.find(tv => tv.online) ?? televisions?.[0];
+  const deviceId = television?.deviceId;
+  const playback = television?.online ? television.state : null;
   const volume = playback?.volume;
   const disabled = waiting || !playback || !foreground || offline || error;
+  const queueRevision = playback?.queueRevision;
 
-  async function send(action: TvRemoteAction) {
-    if (!television || disabled || sending.current || useAuthStore.getState().token !== token) return;
+  useEffect(() => {
+    setQueue(null);
+    if (!deviceId || !showQueue || !queueRevision || !foreground || offline) return;
+    const controller = new AbortController();
+    void deviceRequest(token, `/v1/devices/${encodeURIComponent(deviceId)}/queue`,
+      undefined, undefined, undefined, 8000, controller.signal)
+      .then((result: DeviceQueue) => {
+        if (!controller.signal.aborted && result.revision === queueRevision) setQueue(result);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFeedback({ tone: 'warning', text: 'No se pudo consultar la cola de la TV.' });
+      });
+    return () => controller.abort();
+  }, [deviceId, foreground, offline, queueRevision, showQueue, token]);
+
+  async function send(command: string, payload = {}) {
+    if (!deviceId || disabled || sending.current || useAuthStore.getState().token !== token) return;
     const request = new AbortController();
     sending.current = request;
-    setSelectedId(television.id);
+    setSelectedId(deviceId);
     setWaiting(true);
     setFeedback(null);
     const offlineMessage = 'La TV está sin conexión. Abre Disaylix en la televisión y vuelve a intentarlo.';
     try {
-      const result = await tvRemoteApi.send(token, television.id, action, request.signal);
+      const { id } = await deviceRequest(token, `/v1/devices/${encodeURIComponent(deviceId)}/command`,
+        { command, payload }, useDeviceStore.getState().deviceId ?? undefined, 'POST', 8000, request.signal);
+      const result = await waitForDeviceCommand(token, id, 8000, request.signal);
       if (request.signal.aborted) return;
-      if (result.status === 'offline') setFeedback({ tone: 'warning', text: offlineMessage });
-      if (result.status === 'unconfirmed') setFeedback({ tone: 'warning', text: 'La TV no confirmó la orden. Revisa su estado antes de repetirla.' });
-      if (result.status === 'failed') setFeedback({ tone: 'error', text: result.error || 'La TV no pudo ejecutar la orden.' });
+      if (result.status === 'pending') setFeedback({ tone: 'warning', text: 'La TV aún no confirmó la orden. Revisa su estado antes de repetirla.' });
+      if (result.status === 'expired') setFeedback({ tone: 'warning', text: 'La orden caducó.' });
+      if (result.status === 'failed') setFeedback({ tone: 'error', text: result.result?.error || 'La TV no pudo ejecutar la orden.' });
     } catch (failure) {
       if (request.signal.aborted) return;
-      const code = failure instanceof TvRemoteError ? failure.code : '';
-      const message = code === 'tv_offline' ? offlineMessage : code === 'tv_busy' ? 'La TV está atendiendo otra orden.'
-        : code === 'tv_not_found' ? 'La TV ya no está vinculada a esta cuenta.' : 'No se pudo confirmar la orden. Revisa la conexión.';
+      const code = failure instanceof DeviceRequestError ? failure.code : '';
+      const message = code === 'device_offline' ? offlineMessage
+        : code === 'device_not_found' ? 'La TV ya no está vinculada a esta cuenta.' : 'No se pudo confirmar la orden. Revisa la conexión.';
       setFeedback({ tone: 'warning', text: message });
     } finally {
       sending.current = null;
@@ -111,8 +134,10 @@ function RemoteControls({ token }: { token: string }) {
   }
 
   const song = playback?.currentSong;
-  const canSkip = Boolean(playback?.queue.length);
-  const volumePercent = volume ? Math.round(100 * (volume.level - volume.min) / (volume.max - volume.min)) : 0;
+  const canSkip = Boolean(playback?.queueLength);
+  const currentIndex = playback?.queueIndex ?? 0;
+  const first = queue ? Math.max(0, Math.min(currentIndex - 5, queue.songs.length - 30)) : 0;
+  const queueItems = queue?.revision === queueRevision ? queue?.songs.slice(first, first + 30) : undefined;
   return (
     <View style={[styles.panel, { backgroundColor: colors.surface, borderColor: chrome.border }]}>
       <View style={styles.heading}>
@@ -125,13 +150,13 @@ function RemoteControls({ token }: { token: string }) {
       {!!televisions && televisions.length > 1 && (
         <View style={styles.choices}>
           {televisions.map(tv => (
-            <Pressable key={tv.id} accessibilityRole="button" disabled={waiting}
-              accessibilityLabel={`${tv.name}, ${tv.state ? 'disponible' : 'sin conexión'}`}
-              accessibilityState={{ selected: television?.id === tv.id, disabled: waiting }}
-              onPress={() => { setSelectedId(tv.id); setShowQueue(false); setFeedback(null); }}
-              style={[styles.choice, { borderColor: tv.id === television?.id ? colors.primary : chrome.border, backgroundColor: chrome.mutedSurface }]}>
+            <Pressable key={tv.deviceId} accessibilityRole="button" disabled={waiting}
+              accessibilityLabel={`${tv.name}, ${tv.online ? 'disponible' : 'sin conexión'}`}
+              accessibilityState={{ selected: deviceId === tv.deviceId, disabled: waiting }}
+              onPress={() => { setSelectedId(tv.deviceId); setShowQueue(false); setFeedback(null); }}
+              style={[styles.choice, { borderColor: tv.deviceId === deviceId ? colors.primary : chrome.border, backgroundColor: chrome.mutedSurface }]}>
               <Text style={{ color: colors.text }}>{tv.name}</Text>
-              <Text style={{ color: colors.textSecondary }}>{tv.state ? 'Disponible' : 'Sin conexión'}</Text>
+              <Text style={{ color: colors.textSecondary }}>{tv.online ? 'Disponible' : 'Sin conexión'}</Text>
             </Pressable>
           ))}
         </View>
@@ -149,32 +174,32 @@ function RemoteControls({ token }: { token: string }) {
                 </Text>
               </View>
               <View style={styles.transport}>
-                <RemoteButton label="Canción anterior en la TV" icon="play-skip-back" disabled={disabled || !canSkip} onPress={() => void send({ type: 'previous' })} />
+                <RemoteButton label="Canción anterior en la TV" icon="play-skip-back" disabled={disabled || !canSkip} onPress={() => void send('previous')} />
                 <RemoteButton label={playback.isPlaying ? 'Pausar en la TV' : 'Reproducir en la TV'} icon={playback.isPlaying ? 'pause' : 'play'} primary
-                  disabled={disabled || (!song && !canSkip)} onPress={() => void send({ type: playback.isPlaying ? 'pause' : 'play' })} />
-                <RemoteButton label="Canción siguiente en la TV" icon="play-skip-forward" disabled={disabled || !canSkip} onPress={() => void send({ type: 'next' })} />
+                  disabled={disabled || (!song && !canSkip)} onPress={() => void send(playback.isPlaying ? 'pause' : 'play')} />
+                <RemoteButton label="Canción siguiente en la TV" icon="play-skip-forward" disabled={disabled || !canSkip} onPress={() => void send('next')} />
               </View>
-              {volume && <View style={styles.volume}>
-                <RemoteButton label="Bajar volumen" icon="volume-low-outline" disabled={disabled || volume.level <= volume.min} onPress={() => void send({ type: 'volume', direction: -1 })} />
+              {volume !== undefined && <View style={styles.volume}>
+                <RemoteButton label="Bajar volumen" icon="volume-low-outline" disabled={disabled || volume <= 0} onPress={() => void send('volume', { volume: Math.max(0, volume - 0.1) })} />
                 <View style={styles.volumeLabel}>
-                  <Text style={[styles.detail, { color: colors.textSecondary, textAlign: 'center' }]}>{volume.source === 'system' ? 'Volumen de la TV' : 'Volumen de Disaylix'}</Text>
-                  <Text style={[styles.deviceName, { color: colors.text }]}>{volumePercent}%</Text>
+                  <Text style={[styles.detail, { color: colors.textSecondary, textAlign: 'center' }]}>Volumen</Text>
+                  <Text style={[styles.deviceName, { color: colors.text }]}>{Math.round(volume * 100)}%</Text>
                 </View>
-                <RemoteButton label="Subir volumen" icon="volume-high-outline" disabled={disabled || volume.level >= volume.max} onPress={() => void send({ type: 'volume', direction: 1 })} />
+                <RemoteButton label="Subir volumen" icon="volume-high-outline" disabled={disabled || volume >= 1} onPress={() => void send('volume', { volume: Math.min(1, volume + 0.1) })} />
               </View>}
-              {!!playback.queueToken && canSkip && (
+              {!!queueRevision && canSkip && (
                 <>
                   <Pressable accessibilityRole="button" accessibilityState={{ expanded: showQueue }} onPress={() => setShowQueue(value => !value)}
                     style={[styles.queueToggle, { borderTopColor: chrome.border }]}>
                     <Text style={[styles.deviceName, { color: colors.text }]}>Cola de la TV</Text>
                     <Ionicons name={showQueue ? 'chevron-up' : 'chevron-down'} size={18} color={colors.text} />
                   </Pressable>
-                  {showQueue && playback.queue.map(item => (
-                    <Pressable key={item.index} accessibilityRole="button" disabled={disabled}
-                      accessibilityState={{ disabled, selected: item.index === playback.currentIndex }}
-                      onPress={() => void send({ type: 'select', index: item.index, queueToken: playback.queueToken! })}
-                      style={({ pressed }) => [styles.queueItem, { backgroundColor: pressed || item.index === playback.currentIndex ? chrome.mutedSurface : 'transparent' }]}>
-                      <Text style={{ color: colors.text }} numberOfLines={2}>{item.title}</Text>
+                  {showQueue && queueItems?.map((item, offset) => (
+                    <Pressable key={first + offset} accessibilityRole="button" disabled={disabled}
+                      accessibilityState={{ disabled, selected: first + offset === currentIndex }}
+                      onPress={() => void send('queueJump', { index: first + offset, revision: queueRevision })}
+                      style={({ pressed }) => [styles.queueItem, { backgroundColor: pressed || first + offset === currentIndex ? chrome.mutedSurface : 'transparent' }]}>
+                      <Text style={{ color: colors.text }} numberOfLines={2}>{item.title || item.id}</Text>
                       {!!item.artist && <Text style={[styles.detail, { color: colors.textSecondary }]} numberOfLines={1}>{item.artist}</Text>}
                     </Pressable>
                   ))}

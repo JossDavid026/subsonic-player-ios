@@ -9,8 +9,9 @@ esa letra y luego consultan las fuentes habituales. El servidor crea
 | GET | `/v1/account/lyrics/:trackKey` | `200` con `{"lyrics":null}` si falta la letra, o con el registro guardado. |
 | PUT | `/v1/account/lyrics/:trackKey` | `200` con la letra guardada y su revisión. |
 
-Ambas rutas requieren `Authorization: Bearer <token>`. El servidor toma la cuenta
-de la sesión, incluida la sesión vinculada de TV. `trackKey` son 32 caracteres
+Ambas rutas requieren `Authorization: Bearer <token>`. En producción, la sesión
+vinculada de TV puede leer las letras de la cuenta y la sesión del teléfono
+puede leerlas y editarlas. `trackKey` son 32 caracteres
 hexadecimales (MD5 del arreglo JSON con la URL base de Subsonic normalizada y el
 ID de la canción). Los dispositivos deben usar la misma cuenta y la misma URL
 base de Subsonic. La URL se reduce al origen y la ruta sin barras finales.

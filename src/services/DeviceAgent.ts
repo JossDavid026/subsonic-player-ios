@@ -1,8 +1,8 @@
-import { AppState, Platform } from 'react-native';
+import { AppState, NativeModules, Platform } from 'react-native';
 import { accountStorage as AsyncStorage } from './tvAccountStorage';
 import { isTelevision } from './television';
 import { AUTH_API_BASE } from '../api/auth';
-import { createDeviceWsTicket, deviceRequest } from '../api/devices';
+import { createDeviceWsTicket, DeviceRequestError, deviceRequest } from '../api/devices';
 import { useAuthStore } from '../store/authStore';
 import { useConfigStore } from '../store/configStore';
 import { usePlayerStore } from '../store/playerStore';
@@ -11,27 +11,68 @@ import type { Song } from '../types';
 
 type Command = { id: string; command: string; expiresAt: string; payload: {
   songs?: Song[]; currentSong?: Song; positionMs?: number; isPlaying?: boolean; volume?: number; enabled?: boolean;
+  mode?: 'none' | 'all' | 'one'; index?: number; songId?: string; from?: number; to?: number; revision?: number;
 } };
 
-async function execute(command: Command) {
+const tvVolume = isTelevision ? NativeModules?.TVRemoteVolume as {
+  getVolume: () => Promise<{ min: number; max: number; level: number } | null>;
+  setVolume: (volume: number) => Promise<boolean>;
+} | undefined : undefined;
+
+type PublishedQueue = { queue: Song[] | null; index: number; revision: number };
+
+async function execute(command: Command, publishedQueue: PublishedQueue | null) {
   // Connectivity checks must preserve playback errors as well as playback state.
   if (command.command === 'probe') return;
   const store = usePlayerStore.getState();
+  if (isTelevision && store.player.radioPrivate) throw new Error('El control remoto está pausado en la TV.');
   const p = command.payload;
   store.clearError();
   switch (command.command) {
-    case 'play': if (!store.player.isPlaying) await store.togglePlay(); break;
-    case 'pause': if (store.player.isPlaying) await store.togglePlay(); break;
+    case 'play':
+      if (isTelevision) {
+        await store.ensureNativeQueueSynced();
+        await store.playFromPlaybackService();
+      } else if (!store.player.isPlaying) await store.togglePlay();
+      break;
+    case 'pause':
+      if (isTelevision) await store.pauseFromPlaybackService();
+      else if (store.player.isPlaying) await store.togglePlay();
+      break;
     case 'next': await store.playNext(); break;
     case 'previous': await store.playPrevious(); break;
-    case 'volume': store.setVolume(p.volume!); break;
+    case 'volume':
+      if (!await tvVolume?.setVolume(p.volume!)) store.setVolume(p.volume!);
+      break;
     case 'seek': await store.seekTo(p.positionMs!); break;
     case 'shuffle': if (store.player.shuffleMode !== p.enabled) store.toggleShuffle(); break;
+    case 'repeat': store.setRepeatMode(p.mode!); break;
     case 'playNow':
       if (!p.songs?.length) throw new Error('La orden no contiene canciones.');
-      await store.playSong(p.songs[0], p.songs); break;
+      await store.playSong(p.songs[p.index ?? 0], p.songs); break;
     case 'enqueue':
       for (const song of p.songs || []) store.addToQueue(song); break;
+    case 'playNext':
+      for (const song of [...(p.songs ?? [])].reverse()) store.addNext(song);
+      break;
+    case 'queueJump':
+      if (p.revision !== undefined && (publishedQueue?.revision !== p.revision || publishedQueue.queue !== store.player.queue)) {
+        throw new Error('La cola cambió en la TV. Vuelve a elegir una canción.');
+      }
+      await store.playQueueIndex(p.index!);
+      break;
+    case 'queueRemove':
+      if (store.player.queue[p.index!]?.id !== p.songId) throw new Error('La canción ya no está en esa posición.');
+      store.removeFromQueue(p.index!);
+      break;
+    case 'queueMove':
+      if (store.player.queue[p.from!]?.id !== p.songId) throw new Error('La canción ya no está en esa posición.');
+      await store.reorderQueue(p.from!, p.to!);
+      break;
+    case 'queueClear':
+      await store.stopFromPlaybackService();
+      store.setQueue([]);
+      break;
     case 'transfer':
       if (p.currentSong) {
         await store.playSong(p.currentSong, [p.currentSong]);
@@ -46,6 +87,7 @@ async function execute(command: Command) {
 }
 
 let sharedAgent: { stop: () => void; users: number } | null = null;
+const newDeviceId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 
 /** The visible app and Android task must never run competing consumers. */
 export function startDeviceAgent(): () => void {
@@ -75,6 +117,7 @@ function createDeviceAgent() {
   let completed: Record<string, { ok: boolean; error?: string }> = {};
   let loaded = false;
   let registered = false;
+  let publishedQueue: PublishedQueue | null = null;
   let nextSocketAttempt = 0;
   let socketReady = false;
   let nextHeartbeat = 0;
@@ -106,7 +149,7 @@ function createDeviceAgent() {
     const config = useConfigStore.getState();
     const availabilityMode = useDeviceStore.getState().availabilityMode;
     const { player } = usePlayerStore.getState();
-    const backgroundAllowed = Platform.OS === 'android' && (
+    const backgroundAllowed = Platform.OS === 'android' && (!isTelevision || useDeviceStore.getState().backgroundServiceActive) && (
       availabilityMode === 'always'
       || (availabilityMode === 'playback' && player.isPlaying && !player.radioPrivate)
     );
@@ -149,7 +192,7 @@ function createDeviceAgent() {
     const current = () => eligible() && sameSession();
     try {
       if (!loaded) {
-        deviceId = await AsyncStorage.getItem('remote_playback_device_id') || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+        deviceId = await AsyncStorage.getItem('remote_playback_device_id') || newDeviceId();
         await AsyncStorage.setItem('remote_playback_device_id', deviceId);
         const saved = JSON.parse(await AsyncStorage.getItem('remote_playback_completed') || '{}');
         completed = Array.isArray(saved) ? Object.fromEntries(saved.map(id => [id, { ok: false, error: 'Resultado anterior no disponible.' }])) : saved;
@@ -158,20 +201,35 @@ function createDeviceAgent() {
       if (!current()) return;
       if (session !== identity) {
         close(); session = identity;
+        publishedQueue = null;
         nextHeartbeat = 0; nextCommands = 0; nextSocketAttempt = 0;
         commandsPending = true; listPending = true;
       }
       if (!registered) {
-        await deviceRequest(token, '/v1/devices/register', {
+        const register = () => deviceRequest(token, '/v1/devices/register', {
           deviceId, name: Platform.OS === 'web' ? 'Computadora' : isTelevision ? 'Televisión' : 'Celular',
           type: Platform.OS === 'web' ? 'computer' : isTelevision ? 'tv' : 'phone', platform: Platform.OS,
-          capabilities: { remotePlayback: true, cloudFingerprint: useConfigStore.getState().getCloudFingerprint() },
+          capabilities: {
+            remotePlayback: true,
+            cloudFingerprint: useConfigStore.getState().getCloudFingerprint(),
+            ...(isTelevision ? { protocol: 2, queue: true, volume: true } : {}),
+          },
         });
+        try {
+          await register();
+        } catch (error) {
+          if (!isTelevision || !(error instanceof DeviceRequestError) || error.code !== 'device_session_mismatch' || !current()) throw error;
+          deviceId = newDeviceId();
+          publishedQueue = null;
+          await AsyncStorage.setItem('remote_playback_device_id', deviceId);
+          if (!current()) return;
+          await register();
+        }
         registered = true;
       }
       if (!current()) return;
       if (Date.now() >= nextHeartbeat) {
-        await sendHeartbeat(token);
+        await sendHeartbeat(token, current);
         nextHeartbeat = Date.now() + 30_000; // Backend presence window: 60 seconds.
       }
       if (!current()) return;
@@ -195,7 +253,7 @@ function createDeviceAgent() {
           if (!current()) return;
           if (new Date(command.expiresAt).getTime() > Date.now()) {
             try {
-              await execute(command);
+              await execute(command, publishedQueue);
               completed[command.id] = { ok: true };
               if (sameSession()) useDeviceStore.setState({
                 error: null,
@@ -215,7 +273,7 @@ function createDeviceAgent() {
         // A pause may end background eligibility, but its ACK still belongs to
         // this session. Network failures cannot overwrite a persisted audio result.
         if (!sameSession()) return;
-        await sendHeartbeat(token).catch(() => undefined);
+        await sendHeartbeat(token, sameSession).catch(() => undefined);
         if (!sameSession()) return;
         await deviceRequest(token, `/v1/devices/commands/${command.id}/ack`, completed[command.id], deviceId);
       }
@@ -280,13 +338,39 @@ function createDeviceAgent() {
       useDeviceStore.setState({ connected: false, error: 'Control remoto sin conexión. Se reintentará.' });
     } finally { busy = false; schedule(); }
   }
-  async function sendHeartbeat(token: string) {
+  async function sendHeartbeat(token: string, current: () => boolean) {
+    const systemVolume = await tvVolume?.getVolume().catch(() => null);
+    if (!current()) return;
     const player = usePlayerStore.getState().player;
+    let tvState;
+    if (isTelevision) {
+      const queue = !player.radioPrivate && player.queue.length <= 1000 &&
+        player.queue.every(song => !/^local-/i.test(song.id)) ? player.queue : null;
+      const index = queue?.length ? player.currentIndex : 0;
+      if (!publishedQueue || publishedQueue.queue !== queue || publishedQueue.index !== index) {
+        const songs = queue?.map(({ id, title, artist, album, duration, coverArt }) => ({ id, title, artist, album, duration, coverArt })) ?? [];
+        const { revision } = await deviceRequest(token, `/v1/devices/${deviceId}/queue`, { songs, index }, deviceId, 'PUT');
+        if (!current()) return;
+        publishedQueue = { queue, index, revision };
+      }
+      tvState = {
+        volume: systemVolume && systemVolume.max > systemVolume.min
+          ? (systemVolume.level - systemVolume.min) / (systemVolume.max - systemVolume.min)
+          : player.volume,
+        durationMs: player.duration,
+        shuffle: player.shuffleMode,
+        repeat: player.repeatMode,
+        queueRevision: publishedQueue.revision,
+        queueIndex: index,
+        queueLength: player.radioPrivate ? 0 : player.queue.length,
+      };
+    }
     await deviceRequest(token, `/v1/devices/${deviceId}/heartbeat`, { state: {
       currentSong: player.radioPrivate ? null : player.currentSong,
       positionMs: player.radioPrivate ? 0 : player.position,
       isPlaying: !player.radioPrivate && player.isPlaying,
       queueRevision: player.radioPrivate ? 0 : player.queue?.length ?? 0,
+      ...tvState,
     } });
     if (useAuthStore.getState().token === token) useDeviceStore.setState({ lastHeartbeatAt: Date.now() });
   }
@@ -303,7 +387,8 @@ function createDeviceAgent() {
   });
   const unsubscribeConfig = useConfigStore.subscribe(() => { if (!eligible()) close(); void tick(); });
   const unsubscribeDevice = useDeviceStore.subscribe((state, previous) => {
-    if (state.availabilityMode !== previous.availabilityMode) {
+    if (state.availabilityMode !== previous.availabilityMode ||
+      (isTelevision && state.backgroundServiceActive !== previous.backgroundServiceActive)) {
       if (!eligible()) close();
       void tick();
     }
@@ -313,6 +398,8 @@ function createDeviceAgent() {
     const prior = previous.player;
     if (Boolean(current.radioPrivate) !== Boolean(prior.radioPrivate) ||
       (!current.radioPrivate && (current.isPlaying !== prior.isPlaying || current.currentSong?.id !== prior.currentSong?.id)) ||
+      (isTelevision && !current.radioPrivate && (current.queue !== prior.queue ||
+        current.currentIndex !== prior.currentIndex || current.volume !== prior.volume)) ||
       state.isTrackPlayerReady !== previous.isTrackPlayerReady) {
       nextHeartbeat = 0;
       void tick();

@@ -32,13 +32,18 @@ class TVRemoteVolumeModule(context: ReactApplicationContext) : ReactContextBaseJ
     }
 
     @ReactMethod
-    fun adjustVolume(direction: Int, promise: Promise) {
+    fun setVolume(volume: Double, promise: Promise) {
         try {
-            check(!audio.isVolumeFixed)
-            require(direction == -1 || direction == 1)
-            val adjustment = if (direction > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
-            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, adjustment, 0)
-            promise.resolve(null)
+            require(volume.isFinite() && volume in 0.0..1.0)
+            val stream = AudioManager.STREAM_MUSIC
+            val min = if (Build.VERSION.SDK_INT >= 28) audio.getStreamMinVolume(stream) else 0
+            val max = audio.getStreamMaxVolume(stream)
+            if (audio.isVolumeFixed || min >= max) {
+                promise.resolve(false)
+                return
+            }
+            audio.setStreamVolume(stream, Math.round(min + volume * (max - min)).toInt(), 0)
+            promise.resolve(true)
         } catch (error: Exception) {
             promise.reject("TV_REMOTE_VOLUME", "No se pudo cambiar el volumen de la TV.", error)
         }

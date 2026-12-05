@@ -115,8 +115,8 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         def tvRelease = project.hasProperty('tvRelease')
-        versionCode tvRelease ? 37 : 41
-        versionName tvRelease ? "2.0.0.1" : "2.0.0.1"
+        versionCode tvRelease ? 38 : 42
+        versionName "2.0.0.2"
         buildConfigField "boolean", "TV_RELEASE", tvRelease.toString()
         testInstrumentationRunner(project.hasProperty('verifyAutoMix')
             ? "com.subsonic.player.automix.AutoMixInstrumentation"
