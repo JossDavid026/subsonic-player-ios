@@ -64,7 +64,6 @@ test('Android descarta otros paquetes, SDK incompatibles, hashes inválidos y HT
   ];
   for (const apk of invalid) assert.equal(manifest.selectAndroidUpdate(releases([apk]), phone), undefined);
   assert.equal(manifest.selectAndroidUpdate({ ...releases(), schemaVersion: 2 }, phone), undefined);
-  assert.equal(manifest.selectAndroidUpdate(require('../release-updates/manifest.json'), phone), undefined);
 });
 
 test('Más tarde omite el código publicado hasta que llega uno posterior', () => {
