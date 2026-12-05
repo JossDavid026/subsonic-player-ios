@@ -2,5 +2,30 @@
   "name": "Disaylix",
   "identifier": "com.subsonic.player.source",
   "sourceURL": "https://github.com/JossDavid026/subsonic-player-ios/releases/latest/download/apps.json",
-  "apps": []
+  "apps": [
+    {
+      "name": "Disaylix",
+      "bundleIdentifier": "com.subsonic.player",
+      "developerName": "David Guzman",
+      "localizedDescription": "Disaylix es un reproductor de música para tu propia biblioteca Subsonic: streaming y descargas sin conexión, letras sincronizadas, AutoMix, stems, radio y alarma musical.",
+      "version": "2.0.0.2",
+      "versionDate": "2026-12-05",
+      "versionDescription": "Disaylix 2.0.0.2 — alarma musical, control remoto de TV, playlists de Navidrome y actualizaciones.\n\n- Alarma musical en iOS con AppIntents y Atajos: elige una playlist, activa la alarma y programa la hora en Atajos; incluye asistente paso a paso. Funciona en iOS 18.\n- Control remoto de TV arreglado: el teléfono ahora controla volumen, canción, pausa y reanudación de la TV a través del servidor. También se sincronizan las letras por cuenta.\n- Playlists de Navidrome: el catálogo de David ya muestra sus 6 playlists (antes solo aparecía una).\n- Sistema de actualizaciones: la app avisa cuando hay versión nueva y la descarga verificando SHA-256 (Android); en iOS avisa y se actualiza desde SideStore.",
+      "downloadURL": "https://github.com/JossDavid026/subsonic-player-ios/releases/download/v2.0.0.2/Disaylix-2.0.0.2-iOS-unsigned.ipa",
+      "size": 77385268,
+      "iconURL": "https://github.com/JossDavid026/subsonic-player-ios/releases/download/v2.0.0.2/disaylix-icon.png",
+      "versions": [
+        {
+          "version": "2.0.0.2",
+          "buildVersion": "4",
+          "date": "2026-12-05",
+          "localizedDescription": "Disaylix 2.0.0.2 — alarma musical, control remoto de TV, playlists de Navidrome y actualizaciones.\n\n- Alarma musical en iOS con AppIntents y Atajos: elige una playlist, activa la alarma y programa la hora en Atajos; incluye asistente paso a paso. Funciona en iOS 18.\n- Control remoto de TV arreglado: el teléfono ahora controla volumen, canción, pausa y reanudación de la TV a través del servidor. También se sincronizan las letras por cuenta.\n- Playlists de Navidrome: el catálogo de David ya muestra sus 6 playlists (antes solo aparecía una).\n- Sistema de actualizaciones: la app avisa cuando hay versión nueva y la descarga verificando SHA-256 (Android); en iOS avisa y se actualiza desde SideStore.",
+          "minOSVersion": "16.0",
+          "downloadURL": "https://github.com/JossDavid026/subsonic-player-ios/releases/download/v2.0.0.2/Disaylix-2.0.0.2-iOS-unsigned.ipa",
+          "size": 77385268,
+          "sha256": "c21bdb0d7c065d98a398b58f48c6d4d48c6ef4449bf6388eaf43b25597e6c189"
+        }
+      ]
+    }
+  ]
 }
