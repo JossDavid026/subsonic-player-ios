@@ -251,7 +251,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   }, [appMode, setFrequentAlbums]);
 
   const loadData = useCallback(async (force = false) => {
-    await runWithTimeout(fetchPlaylists(), 7000, 'home_cloud_playlists');
+    const playlistsLoad = fetchPlaylists();
     await yieldToUI();
     await runWithTimeout(fetchAlbums(), 9000, 'home_cloud_albums');
     if (!isConservativeBackgroundLoad || force) {
@@ -264,6 +264,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
         }, 1200);
       });
     }
+    await playlistsLoad;
   }, [fetchPlaylists, fetchAlbums, isConservativeBackgroundLoad, loadFrequentAlbums, runWithTimeout, yieldToUI]);
 
   useEffect(() => {

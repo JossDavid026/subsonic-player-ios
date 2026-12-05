@@ -4,6 +4,7 @@ import { showSongConversion } from '../components/downloadQualityDialog';
 import { downloadAudioNative } from '../services/downloadAudioNative';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   StyleSheet,
@@ -81,6 +82,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
     isLoadingAlbums,
     isLoadingArtists,
     isLoadingPlaylists,
+    playlistLoadFailed,
     fetchAlbums,
     fetchArtists,
     fetchPlaylists,
@@ -137,11 +139,17 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
   const numColumns = screenWidth - insets.left - insets.right >= 720 ? 4 : 2;
   const cardSize = Math.floor((screenWidth - insets.left - insets.right - 40 - (numColumns - 1) * 16) / numColumns);
 
+  const canLoadRemote = focused && isConfigured && !isLocalMode && appMode === 'cloud';
+
   useEffect(() => {
-    if (focused && isConfigured && !isLocalMode && appMode === 'cloud') {
+    if (canLoadRemote && activeTab === 'playlists') void fetchPlaylists();
+  }, [canLoadRemote, activeTab, connectionKey, fetchPlaylists]);
+
+  useEffect(() => {
+    if (canLoadRemote && activeTab !== 'playlists') {
       void loadData();
     }
-  }, [focused, isConfigured, activeTab, isLocalMode, appMode, connectionKey, personalStatus]);
+  }, [canLoadRemote, activeTab, connectionKey, personalStatus]);
 
   const loadData = async () => {
     if (appMode === 'local') {
@@ -151,9 +159,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       }
       return;
     }
+    if (activeTab === 'playlists') {
+      await fetchPlaylists();
+      return;
+    }
     if (personal) {
-      if (activeTab === 'playlists' && personalStatus === 'ready') await fetchPlaylists();
-      else if (activeTab !== 'downloads') await loadPersonal();
+      if (activeTab !== 'downloads') await loadPersonal();
       return;
     }
     switch (activeTab) {
@@ -162,9 +173,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
         break;
       case 'artists':
         await fetchArtists();
-        break;
-      case 'playlists':
-        await fetchPlaylists();
         break;
       case 'songs':
         await loadAllSongs();
@@ -383,11 +391,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
       const playlistData = isPlaylistLocalMode
         ? localPlaylists.map(lp => localToPlaylist(lp))
         : (isOffline ? Object.values(downloadedPlaylists).map((d) => d.playlist) : playlists);
+      const failed = !isPlaylistLocalMode && !isOffline && playlistLoadFailed;
+      const loading = !isPlaylistLocalMode && !isOffline && isLoadingPlaylists;
       const emptyMessage = isPlaylistLocalMode
         ? 'No hay playlists locales. Añade canciones a una playlist.'
-        : (isOffline
-          ? 'No hay playlists descargadas para modo offline.'
-          : 'No hay playlists disponibles');
+        : isOffline ? 'No hay playlists descargadas para modo offline.'
+          : failed ? 'Comprueba tu conexión y vuelve a intentarlo.' : 'No hay playlists disponibles';
       return (
     <FastFlatList
       data={playlistData}
@@ -443,12 +452,14 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
         </TouchableOpacity>
         );
       }}
-      ListEmptyComponent={
-        <EmptyStateCard
+      ListEmptyComponent={loading
+        ? <ActivityIndicator color={currentTheme.colors.primary} accessibilityLabel="Cargando playlists" />
+        : <EmptyStateCard
           icon={isPlaylistLocalMode ? 'list-outline' : isOffline ? 'cloud-offline-outline' : 'albums-outline'}
-          title={isPlaylistLocalMode ? 'No hay playlists locales' : isOffline ? 'No hay playlists offline' : 'No hay playlists todavía'}
+          title={failed ? 'No se pudieron cargar las playlists'
+            : isPlaylistLocalMode ? 'No hay playlists locales' : isOffline ? 'No hay playlists offline' : 'No hay playlists todavía'}
           description={emptyMessage}
-          actionLabel={isPlaylistLocalMode ? undefined : isOffline ? 'Ir al centro' : 'Actualizar'}
+          actionLabel={isPlaylistLocalMode ? undefined : isOffline ? 'Ir al centro' : failed ? 'Reintentar' : 'Actualizar'}
           onAction={isPlaylistLocalMode ? undefined : isOffline ? (() => navigation?.navigate('Downloads')) : onRefresh}
           compact
         />
@@ -636,7 +647,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ navigation, route 
 
       {/* Content */}
       <View style={styles.content}>
-        {personal && !isLocalMode && activeTab !== 'downloads' && (personalStatus === 'unlinked' || personalStatus === 'error') ? (
+        {personal && !isLocalMode && activeTab !== 'downloads' && activeTab !== 'playlists' && (personalStatus === 'unlinked' || personalStatus === 'error') ? (
           <EmptyStateCard
             icon="cloud-offline-outline"
             title={personalStatus === 'unlinked' ? 'Vincula tu servidor con tu cuenta' : 'No se pudo cargar tu biblioteca'}

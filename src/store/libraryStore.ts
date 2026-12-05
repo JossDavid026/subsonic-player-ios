@@ -42,22 +42,8 @@ function guessMimeFromUri(uri: string): string {
 const AUTH_TOKEN_KEY = 'auth_token';
 const AUTH_USER_KEY = 'auth_user';
 const CUSTOM_PLAYLIST_IMAGES_KEY = 'customPlaylistImages';
-const PLAYLIST_FETCH_TIMEOUT_MS = 7000;
 const MAX_PLAYLIST_COVER_WARMUP = 12;
-
-
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    const timeoutPromise = new Promise<T>((_, reject) => {
-        timeoutId = setTimeout(() => reject(new Error(`${label}_timeout`)), timeoutMs);
-    });
-    try {
-        return await Promise.race([promise, timeoutPromise]);
-    } finally {
-        if (timeoutId) clearTimeout(timeoutId);
-    }
-}
+let playlistRequestId = 0;
 
 async function getCustomPlaylistImagesScopedKey(): Promise<string> {
     const cfg = useConfigStore.getState();
@@ -103,6 +89,7 @@ interface LibraryStore {
     isLoadingArtists: boolean;
     isLoadingAlbums: boolean;
     isLoadingPlaylists: boolean;
+    playlistLoadFailed: boolean;
 
     // Setters
     setArtists: (artists: Artist[]) => void;
@@ -213,6 +200,7 @@ export const useLibraryStore = create<LibraryStore>()(
     isLoadingArtists: false,
     isLoadingAlbums: false,
     isLoadingPlaylists: false,
+    playlistLoadFailed: false,
 
     setArtists: (artists: Artist[]) => {
         set({ artists });
@@ -258,25 +246,23 @@ export const useLibraryStore = create<LibraryStore>()(
     },
 
     fetchPlaylists: async () => {
-        const connection = usePersonalLibraryStore.getState().connectionKey;
-        set({ isLoadingPlaylists: true });
+        const requestId = ++playlistRequestId;
+        const isCurrent = () => requestId === playlistRequestId;
+        set({ isLoadingPlaylists: true, playlistLoadFailed: false });
         try {
-            const playlists = await withTimeout(
-                subsonicApi.getPlaylists(),
-                PLAYLIST_FETCH_TIMEOUT_MS,
-                'playlists_fetch'
-            );
-            if (usePersonalLibraryStore.getState().connectionKey !== connection) return;
-            const safePlaylists = Array.isArray(playlists) ? playlists : [];
-            set({ playlists: safePlaylists });
+            const playlists = await subsonicApi.getPlaylists();
+            if (!isCurrent()) return;
+            if (!Array.isArray(playlists)) throw new Error('invalid_playlists_response');
+            set({ playlists });
 
             const net = useNetworkStore.getState();
             if (!net.isOffline && !net.isPoorConnection) {
-                const candidates = safePlaylists
+                const candidates = playlists
                     .filter((playlist) => typeof playlist?.coverArt === 'string' && /^https?:\/\//i.test(playlist.coverArt))
                     .slice(0, MAX_PLAYLIST_COVER_WARMUP);
                 if (candidates.length > 0) {
                     setTimeout(() => {
+                        if (!isCurrent()) return;
                         candidates.forEach((playlist) => {
                             CacheManager.cachePlaylistCover(playlist.id, String(playlist.coverArt)).catch(() => { });
                         });
@@ -284,9 +270,12 @@ export const useLibraryStore = create<LibraryStore>()(
                 }
             }
         } catch (error) {
-            console.error('Error fetching playlists:', error);
+            if (isCurrent()) {
+                set({ playlistLoadFailed: true });
+                console.error('Error fetching playlists:', error);
+            }
         } finally {
-            if (usePersonalLibraryStore.getState().connectionKey === connection) set({ isLoadingPlaylists: false });
+            if (isCurrent()) set({ isLoadingPlaylists: false });
         }
     },
 
@@ -815,7 +804,7 @@ export const useLibraryStore = create<LibraryStore>()(
         {
             name: 'subsonic-library-cache',
             storage: createJSONStorage(() => AsyncStorage),
-            merge: (persisted, current) => ({ ...current, ...(persisted as Partial<LibraryStore>), playlists: [] }),
+            merge: (persisted, current) => ({ ...current, ...(persisted as Partial<LibraryStore>), playlists: current.playlists }),
             partialize: (state) => ({
                 artists: state.artists,
                 albums: state.albums,
@@ -827,7 +816,8 @@ export const useLibraryStore = create<LibraryStore>()(
 
 usePersonalLibraryStore.subscribe((state, previous) => {
     if (state.connectionKey === previous.connectionKey) return;
-    useLibraryStore.setState({ playlists: [], isLoadingPlaylists: false });
+    playlistRequestId++;
+    useLibraryStore.setState({ playlists: [], isLoadingPlaylists: false, playlistLoadFailed: false });
 });
 
 export default useLibraryStore;
