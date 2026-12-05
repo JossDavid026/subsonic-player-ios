@@ -3,7 +3,7 @@
     "name": "Disaylix",
     "slug": "subsonic-player",
     "scheme": "subsonic-player",
-    "version": "1.6.6",
+    "version": "2.0.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -18,8 +18,8 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.subsonic.player",
-      "version": "1.9.3",
-      "buildNumber": "1",
+      "version": "2.0.0",
+      "buildNumber": "2",
       "newArchEnabled": false,
       "infoPlist": {
         "NSCameraUsageDescription": "Permite escanear códigos QR y tomar fotos para las portadas.",
@@ -61,7 +61,7 @@
         "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
         "WAKE_LOCK"
       ],
-      "versionCode": 16
+      "versionCode": 40
     },
     "web": {
       "favicon": "./assets/favicon.png"

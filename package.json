@@ -1,6 +1,6 @@
 {
   "name": "subsonic-player",
-  "version": "1.6.6",
+  "version": "2.0.0",
   "main": "index.js",
   "scripts": {
     "test:alarms": "node --test test/alarm-*.test.cjs",
