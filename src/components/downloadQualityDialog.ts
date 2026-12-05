@@ -53,6 +53,10 @@ export function requestSongDownload(songs: Song[], onSelect: (quality?: Download
     return downloadAudioNative ? chooseDownloadQuality(songs, 'song', onSelect) : onSelect();
 }
 
+export function requestPlaylistDownload(playlist: Playlist, songs: Song[]) {
+    return requestSongDownload(songs, quality => useDownloadStore.getState().downloadPlaylist(playlist, songs, { quality }));
+}
+
 export function showSongConversion(song: Song) {
     chooseDownloadQuality([song], 'song', async quality => {
         try {

@@ -17,6 +17,7 @@ export function TVTrackOptionsScreen({ navigation, route }: TVScreenProps<'TVTra
     const saved = useLibrarySelection('songs', song.id);
     const offline = useNetworkStore(state => state.isOffline);
     const playlists = useLibraryStore(state => state.playlists);
+    const editablePlaylists = playlists.filter(playlist => playlist.ownedByAccount !== false);
     const [selectPlaylist, setSelectPlaylist] = useState(false);
 
     const choosePlaylist = async (playlistId: string) => {
@@ -79,7 +80,7 @@ export function TVTrackOptionsScreen({ navigation, route }: TVScreenProps<'TVTra
         {notice && <Text accessibilityLiveRegion="polite" style={[tvStyles.body, tvStyles.section]}>{notice}</Text>}
         {selectPlaylist && <View style={tvStyles.section}>
             <Text style={tvStyles.sectionTitle}>Elige una playlist</Text>
-            {playlists.length ? playlists.map(playlist => <TVAction key={playlist.id} label={playlist.name}
+            {editablePlaylists.length ? editablePlaylists.map(playlist => <TVAction key={playlist.id} label={playlist.name}
                 focusKey={`options/playlist/${playlist.id}`} icon="albums-outline" onPress={() => void choosePlaylist(playlist.id)} />)
                 : <Text style={tvStyles.body}>No hay playlists disponibles.</Text>}
         </View>}

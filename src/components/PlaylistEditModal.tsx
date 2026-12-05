@@ -1,4 +1,4 @@
-import { requestSongDownload } from './downloadQualityDialog';
+import { requestPlaylistDownload } from './downloadQualityDialog';
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, TextInput, Alert, Image, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -27,7 +27,7 @@ interface Props {
 export const PlaylistEditModal: React.FC<Props> = ({ visible, playlist, onClose, onDeleted, onAddSongs, songs }) => {
     const { updatePlaylistName, deletePlaylist, setCustomPlaylistImage, customPlaylistImages, removeDuplicateSongsFromPlaylist } = useLibraryStore();
     const { renamePlaylist: renameLocalPlaylist, deletePlaylist: deleteLocalPlaylist, dedupePlaylist } = useLocalPlaylistStore();
-    const { downloadPlaylist, removeDownload, isDownloaded, playlistDownloadProgress, cancelPlaylistDownload } = useDownloadStore();
+    const { removeDownload, isDownloaded, playlistDownloadProgress, cancelPlaylistDownload } = useDownloadStore();
     const currentTheme = useThemeStore(state => state.currentTheme);
     const [isEditing, setIsEditing] = useState(false);
     const [newName, setNewName] = useState('');
@@ -107,13 +107,13 @@ export const PlaylistEditModal: React.FC<Props> = ({ visible, playlist, onClose,
             try {
                 const { songs: playlistSongs } = await subsonicApi.getPlaylist(playlist.id);
                 onClose();
-                await requestSongDownload(playlistSongs, quality => downloadPlaylist(playlist, playlistSongs, { quality }));
+                await requestPlaylistDownload(playlist, playlistSongs);
             } catch (error) {
                 console.error('Error fetching playlist songs for download:', error);
             }
         } else {
             onClose();
-            await requestSongDownload(songs, quality => downloadPlaylist(playlist, songs, { quality }));
+            await requestPlaylistDownload(playlist, songs);
         }
     };
 

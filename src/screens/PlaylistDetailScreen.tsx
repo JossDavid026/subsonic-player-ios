@@ -30,7 +30,7 @@ import { PlaylistSnakeModal } from '../components/PlaylistSnakeModal';
 import { RemoteSongQueueActions } from '../components/RemoteSongQueueActions';
 import { PlaylistStemsPanel } from '../features/automix/PlaylistStemsPanel';
 import { offlineStems } from '../features/automix/stemsNative';
-import { showPlaylistConversion } from '../components/downloadQualityDialog';
+import { requestPlaylistDownload, showPlaylistConversion } from '../components/downloadQualityDialog';
 import { downloadAudioNative } from '../services/downloadAudioNative';
 import { qualityLabel } from '../services/downloadQuality';
 
@@ -345,6 +345,10 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
     };
 
     const handleSongOptions = (song: Song, index: number) => {
+        if (readOnly) {
+            setOptionsModalSong(song);
+            return;
+        }
         setSongOptionsContext({ song, index });
     };
 
@@ -584,6 +588,8 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
             );
         } else if (!readOnly) {
             actions.push({ label: 'Editar playlist', onPress: () => setIsEditModalVisible(true) });
+        } else if (playlist && !isLocalMode && songs.length > 0) {
+            actions.push({ label: 'Descargar playlist', onPress: () => requestPlaylistDownload(playlist, songs) });
         }
         actions.push({ label: 'Cancelar', variant: 'cancel' });
         showActionSheet({ title: 'Opciones de playlist', actions });
@@ -948,7 +954,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                                 <SongItem
                                     song={item}
                                     onPress={handleSongPress}
-                                    onOptionsPress={isSelectionMode || readOnly ? undefined : () => handleSongOptions(item, index)}
+                                    onOptionsPress={isSelectionMode ? undefined : () => handleSongOptions(item, index)}
                                     showArt={true}
                                     index={index}
                                 />
@@ -1007,7 +1013,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                 />
             ) : null}
             <Modal
-                visible={!!songOptionsContext}
+                visible={!readOnly && !!songOptionsContext}
                 transparent
                 animationType="fade"
                 onRequestClose={() => setSongOptionsContext(null)}
