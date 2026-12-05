@@ -233,25 +233,31 @@ final class DownloadAudioModule: NSObject {
     }
   }
 
+  static func localPlaybackFile(_ source: URL) throws -> (url: URL, aliasIdentity: String?) {
+    let handle = try FileHandle(forReadingFrom: source)
+    defer { try? handle.close() }
+    let header = try handle.read(upToCount: 4)
+    guard header == Data("OggS".utf8) else { return (source, nil) }
+    let root = try NativeAudio.directory(NativeAudio.cache.appendingPathComponent("PlaybackPCM", isDirectory: true))
+    let input = source.absoluteString
+    let identity = try NativeAudio.identity(input)
+    let output = root.appendingPathComponent(NativeAudio.key(identity) + ".wav")
+    if !NativeAudio.files.fileExists(atPath: output.path) {
+      let temporary = root.appendingPathComponent(UUID().uuidString + ".part")
+      defer { try? NativeAudio.files.removeItem(at: temporary) }
+      _ = try NativeAudio.rust("decodeWav", ["audio": source.path, "output": temporary.path])
+      guard try NativeAudio.identity(input) == identity else { throw AudioFailure.message("El audio cambió durante la lectura") }
+      try NativeAudio.publish(temporary, output)
+    }
+    return (output, identity)
+  }
+
   @objc func playbackUri(_ input: String, resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
     NativeAudio.perform(playbackIO, resolver, rejecter) {
       let source = try NativeAudio.file(input)
-      let handle = try FileHandle(forReadingFrom: source)
-      defer { try? handle.close() }
-      let header = try handle.read(upToCount: 4)
-      guard header == Data("OggS".utf8) else { return source.absoluteString }
-      let root = try NativeAudio.directory(NativeAudio.cache.appendingPathComponent("PlaybackPCM", isDirectory: true))
-      let identity = try NativeAudio.identity(input)
-      let output = root.appendingPathComponent(NativeAudio.key(identity) + ".wav")
-      if !NativeAudio.files.fileExists(atPath: output.path) {
-        let temporary = root.appendingPathComponent(UUID().uuidString + ".part")
-        defer { try? NativeAudio.files.removeItem(at: temporary) }
-        _ = try NativeAudio.rust("decodeWav", ["audio": source.path, "output": temporary.path])
-        guard try NativeAudio.identity(input) == identity else { throw AudioFailure.message("El audio cambió durante la lectura") }
-        try NativeAudio.publish(temporary, output)
-      }
-      DispatchQueue.main.async {
-        StemsState.shared.registerPlaybackAlias(output, source: source, identity: identity)
+      let (output, aliasIdentity) = try Self.localPlaybackFile(source)
+      if let aliasIdentity {
+        DispatchQueue.main.async { StemsState.shared.registerPlaybackAlias(output, source: source, identity: aliasIdentity) }
       }
       return output.absoluteString
     }

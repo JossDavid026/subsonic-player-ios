@@ -12,6 +12,9 @@
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
 		F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748412D0307B40044C1D9 /* AppDelegate.swift */; };
 		3E49164BD8E619D22E175B66 /* Alarm.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D1511276B242D7FE04F2651 /* Alarm.swift */; };
+		1F867AE7EB424ADFAC4388D8 /* AlarmAudioManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33F8FFB34EDD49A3A9CE9E0D /* AlarmAudioManager.swift */; };
+		35E4E892E8C94E749488FE0B /* AlarmConfigStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7AD2940900B4309AB2B4F13 /* AlarmConfigStore.swift */; };
+		024389694C4C4F769B6E61BE /* AlarmIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F34182C1858F457987E7FBF5 /* AlarmIntents.swift */; };
 		2E98A8322B0482BEAEAC02C4 /* AutoMix.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C4D9BF79534406FDF1D9AF0 /* AutoMix.swift */; };
 		F4DF806C40453D5FDF1411B8 /* DownloadAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AB9A040EBB95E6223C0F1DC /* DownloadAudio.swift */; };
 		40067AC159F71B4B69B4BAB0 /* LocalLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD0CA8773D07B0444F1F7277 /* LocalLibrary.swift */; };
@@ -32,6 +35,9 @@
 		F11748412D0307B40044C1D9 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = SubsonicPlayer/AppDelegate.swift; sourceTree = "<group>"; };
 		F11748442D0722820044C1D9 /* SubsonicPlayer-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "SubsonicPlayer-Bridging-Header.h"; path = "SubsonicPlayer/SubsonicPlayer-Bridging-Header.h"; sourceTree = "<group>"; };
 		2D1511276B242D7FE04F2651 /* Alarm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/Alarm.swift; sourceTree = "<group>"; };
+		33F8FFB34EDD49A3A9CE9E0D /* AlarmAudioManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/AlarmAudioManager.swift; sourceTree = "<group>"; };
+		E7AD2940900B4309AB2B4F13 /* AlarmConfigStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/AlarmConfigStore.swift; sourceTree = "<group>"; };
+		F34182C1858F457987E7FBF5 /* AlarmIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/AlarmIntents.swift; sourceTree = "<group>"; };
 		8C4D9BF79534406FDF1D9AF0 /* AutoMix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/AutoMix.swift; sourceTree = "<group>"; };
 		7AB9A040EBB95E6223C0F1DC /* DownloadAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/DownloadAudio.swift; sourceTree = "<group>"; };
 		CD0CA8773D07B0444F1F7277 /* LocalLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicPlayer/Native/LocalLibrary.swift; sourceTree = "<group>"; };
@@ -60,6 +66,9 @@
 			children = (
 				F11748412D0307B40044C1D9 /* AppDelegate.swift */,
 				2D1511276B242D7FE04F2651 /* Alarm.swift */,
+				33F8FFB34EDD49A3A9CE9E0D /* AlarmAudioManager.swift */,
+				E7AD2940900B4309AB2B4F13 /* AlarmConfigStore.swift */,
+				F34182C1858F457987E7FBF5 /* AlarmIntents.swift */,
 				8C4D9BF79534406FDF1D9AF0 /* AutoMix.swift */,
 				7AB9A040EBB95E6223C0F1DC /* DownloadAudio.swift */,
 				CD0CA8773D07B0444F1F7277 /* LocalLibrary.swift */,
@@ -272,6 +281,9 @@
 			files = (
 				F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */,
 				3E49164BD8E619D22E175B66 /* Alarm.swift in Sources */,
+				1F867AE7EB424ADFAC4388D8 /* AlarmAudioManager.swift in Sources */,
+				35E4E892E8C94E749488FE0B /* AlarmConfigStore.swift in Sources */,
+				024389694C4C4F769B6E61BE /* AlarmIntents.swift in Sources */,
 				2E98A8322B0482BEAEAC02C4 /* AutoMix.swift in Sources */,
 				F4DF806C40453D5FDF1411B8 /* DownloadAudio.swift in Sources */,
 				40067AC159F71B4B69B4BAB0 /* LocalLibrary.swift in Sources */,

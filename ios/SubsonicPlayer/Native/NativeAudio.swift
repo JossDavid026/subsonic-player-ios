@@ -175,6 +175,9 @@ final class AudioPreview {
   private var file: URL?
 
   func play(_ url: URL, owner: String, restart: Bool) throws {
+    guard !MainActor.assumeIsolated({ AlarmAudioManager.shared.isPlaying }) else {
+      throw AudioFailure.message("Detén la alarma antes de escuchar la previsualización")
+    }
     guard !PlaybackEffects.shared.isPlaying else { throw AudioFailure.message("Pausa el reproductor antes de escuchar") }
     if self.owner != owner || file != url || player == nil {
       stop()

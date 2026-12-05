@@ -26,6 +26,8 @@ import type { Alarm, AlarmMode } from '../store/alarmStore';
 import { formatAlarmCountdown } from '../store/alarmStore';
 import { useLocalPlaylistStore } from '../store/localPlaylistStore';
 import { CacheManager } from '../services/CacheManager';
+import { iosMusicAlarm, prepareMusicAlarm, type AlarmPlaylistChoice } from '../services/iosMusicAlarm';
+import { IOSMusicAlarmPanel } from './IOSMusicAlarmPanel';
 
 import { subsonicApi } from '../api/subsonic';
 
@@ -325,6 +327,7 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
     const localPlaylists = useLocalPlaylistStore(state => state.playlists);
     const loadLocalPlaylists = useLocalPlaylistStore(state => state.loadPlaylists);
     const customPlaylistImages = useLibraryStore(state => state.customPlaylistImages);
+    const alarmListScroll = useRef<ScrollView>(null);
     const lastDraftRef = useRef<AlarmFormState | null>(null);
     const wasVisibleRef = useRef(false);
 
@@ -593,6 +596,48 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
     const upcomingAlarm = sortedAlarms.reduce<Alarm | undefined>((first, alarm) =>
         nextOccurrence(alarm) < (first ? nextOccurrence(first) : Infinity) ? alarm : first, undefined);
 
+    const renderPlaylistPicker = (options: AlarmPlaylistChoice[], selectedId: string | undefined,
+        select: (playlist: AlarmPlaylistChoice) => void, disabled = false) => (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.playlistScrollRow} contentContainerStyle={styles.playlistScrollContent}>
+            {options.map(playlist => {
+                const selected = selectedId === playlist.id;
+                const cover = resolvePlaylistCoverUri(playlist.id, customPlaylistImages[playlist.id], playlist.coverArt);
+                return (
+                    <TouchableOpacity key={playlist.id}
+                        style={[styles.playlistCard, { borderColor: selected ? colors.primary : 'transparent', backgroundColor: chrome.mutedSurface }]}
+                        accessibilityRole="button" accessibilityLabel={playlist.name} accessibilityState={{ selected, disabled }}
+                        disabled={disabled} onPress={() => select(playlist)}>
+                        {cover ? <Image source={{ uri: cover }} style={styles.playlistCardImage} /> : (
+                            <View style={[styles.playlistCardPlaceholder, { backgroundColor: chrome.primarySoft }]}>
+                                <Ionicons name="musical-notes" size={24} color={colors.primary} />
+                            </View>
+                        )}
+                        <Text style={[styles.playlistCardName, { color: selected ? colors.primary : colors.text }]} numberOfLines={2}>{playlist.name}</Text>
+                        {selected && (
+                            <View style={[styles.playlistCardCheck, { backgroundColor: colors.primary }]}>
+                                <Ionicons name="checkmark" size={12} color={chrome.onPrimary} />
+                            </View>
+                        )}
+                    </TouchableOpacity>
+                );
+            })}
+        </ScrollView>
+    );
+
+    const alarmList = sortedAlarms.map(alarm => (
+        <AlarmListItem
+            key={alarm.id}
+            alarm={alarm}
+            theme={currentTheme}
+            upcoming={alarm.id === upcomingAlarm?.id}
+            busy={busyIds.includes(alarm.id)}
+            now={now}
+            onToggle={() => toggleAlarm(alarm.id)}
+            onPress={() => openEditForm(alarm)}
+            onDelete={() => handleDeleteAlarm(alarm.id)}
+        />
+    ));
+
     const renderListScreen = () => (
         <>
             <View style={[styles.listHeader, { backgroundColor: chrome.elevatedSurface }]}>
@@ -600,7 +645,7 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                     <Ionicons name="chevron-back" size={24} color={colors.text} />
                 </TouchableOpacity>
                 <Text accessibilityRole="header" style={[styles.listTitle, { color: colors.text }]}>Alarmas</Text>
-                {sortedAlarms.length > 0 && (
+                {!iosMusicAlarm && sortedAlarms.length > 0 && (
                     <TouchableOpacity onPress={openCreateForm} style={[styles.iconButton, { backgroundColor: colors.primary }]}
                         accessibilityRole="button" accessibilityLabel="Crear alarma">
                         <Ionicons name="add" size={24} color={chrome.onPrimary} />
@@ -608,7 +653,21 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                 )}
             </View>
 
-            {sortedAlarms.length === 0 ? (
+            {iosMusicAlarm ? (
+                <ScrollView ref={alarmListScroll} style={styles.alarmListScroll} contentContainerStyle={styles.alarmListContent}>
+                    <IOSMusicAlarmPanel theme={currentTheme} cloudMode={appMode === 'cloud'}
+                        renderPlaylists={(selected, busy) => playlists.length > 0 && renderPlaylistPicker(playlists, selected, prepareMusicAlarm, busy)}
+                        refreshPlaylist={prepareMusicAlarm}
+                        revealGuide={offset => alarmListScroll.current?.scrollTo({ y: offset, animated: true })} />
+                    <Text accessibilityRole="header" style={[styles.editTitle, { color: colors.text }]}>Avisos por notificación</Text>
+                    {alarmList}
+                    <TouchableOpacity onPress={openCreateForm} accessibilityRole="button"
+                        style={[styles.action, { backgroundColor: colors.primary }]}>
+                        <Ionicons name="add" size={20} color={chrome.onPrimary} />
+                        <Text style={[styles.actionText, { color: chrome.onPrimary }]}>Crear aviso</Text>
+                    </TouchableOpacity>
+                </ScrollView>
+            ) : sortedAlarms.length === 0 ? (
                 <View style={styles.emptyContainer}>
                     <View style={[styles.emptyPanel, { backgroundColor: chrome.elevatedSurface, borderColor: chrome.border }]}>
                         <Ionicons name="alarm-outline" size={44} color={colors.text} />
@@ -626,19 +685,7 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                     contentContainerStyle={styles.alarmListContent}
                     showsVerticalScrollIndicator={false}
                 >
-                    {sortedAlarms.map(alarm => (
-                        <AlarmListItem
-                            key={alarm.id}
-                            alarm={alarm}
-                            theme={currentTheme}
-                            upcoming={alarm.id === upcomingAlarm?.id}
-                            busy={busyIds.includes(alarm.id)}
-                            now={now}
-                            onToggle={() => toggleAlarm(alarm.id)}
-                            onPress={() => openEditForm(alarm)}
-                            onDelete={() => handleDeleteAlarm(alarm.id)}
-                        />
-                    ))}
+                    {alarmList}
                 </ScrollView>
             )}
         </>
@@ -823,31 +870,8 @@ export const AlarmModal: React.FC<AlarmModalProps> = ({ visible, onClose }) => {
                                         {selectedMode === 'playlist' && <Ionicons name="checkmark-circle" size={22} color={colors.primary} />}
                                     </TouchableOpacity>
 
-                                    {selectedMode === 'playlist' && playlistOptions.length > 0 && (
-                                        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.playlistScrollRow} contentContainerStyle={styles.playlistScrollContent}>
-                                            {playlistOptions.map(pl => (
-                                                <TouchableOpacity
-                                                    key={pl.id}
-                                                    style={[styles.playlistCard, { borderColor: selectedPlaylistId === pl.id ? colors.primary : 'transparent', backgroundColor: chrome.mutedSurface }]}
-                                                    onPress={() => setSelectedPlaylistId(pl.id)}
-                                                >
-                                                    {resolvePlaylistCoverUri(pl.id, customPlaylistImages[pl.id], pl.coverArt) ? (
-                                                        <Image source={{ uri: resolvePlaylistCoverUri(pl.id, customPlaylistImages[pl.id], pl.coverArt) || '' }} style={styles.playlistCardImage} />
-                                                    ) : (
-                                                        <View style={[styles.playlistCardPlaceholder, { backgroundColor: chrome.primarySoft }]}>
-                                                            <Ionicons name="musical-notes" size={24} color={colors.primary} />
-                                                        </View>
-                                                    )}
-                                                    <Text style={[styles.playlistCardName, { color: selectedPlaylistId === pl.id ? colors.primary : colors.text }]} numberOfLines={2}>{pl.name}</Text>
-                                                    {selectedPlaylistId === pl.id && (
-                                                        <View style={[styles.playlistCardCheck, { backgroundColor: colors.primary }]}>
-                                                            <Ionicons name="checkmark" size={12} color={chrome.onPrimary} />
-                                                        </View>
-                                                    )}
-                                                </TouchableOpacity>
-                                            ))}
-                                        </ScrollView>
-                                    )}
+                                    {selectedMode === 'playlist' && playlistOptions.length > 0 &&
+                                        renderPlaylistPicker(playlistOptions, selectedPlaylistId, playlist => setSelectedPlaylistId(playlist.id))}
                                 </View>
                             )}
                         </View>

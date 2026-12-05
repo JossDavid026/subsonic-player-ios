@@ -167,6 +167,8 @@ final class IOSAlarmAgenda: NSObject, UNUserNotificationCenterDelegate {
   }
 
   private func playTone() {
+    // Both alarm paths share the application's audio session.
+    MainActor.assumeIsolated { AlarmAudioManager.shared.stop() }
     if tone == nil, let file = Bundle.main.resourceURL?.appendingPathComponent(toneName) {
       tone = try? AVAudioPlayer(contentsOf: file)
     }
@@ -292,5 +294,82 @@ final class IOSAlarmModule: RCTEventEmitter {
   @objc func snoozeSession(_ id: String, minutes: Int,
                            resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
     run(resolver, rejecter) { try await self.agenda.snooze(id, minutes: minutes); return nil }
+  }
+
+  @MainActor private func musicAlarmState(showGuide: Bool = false) -> AudioJSON {
+    let store = AlarmConfigStore.shared
+    var state: AudioJSON = ["enabled": store.enabled, "shuffle": store.shuffle, "ready": store.localFiles().count,
+                            "showGuide": showGuide, "playing": AlarmAudioManager.shared.isPlaying]
+    if let playlist = store.playlist {
+      state["playlist"] = ["id": playlist.id, "name": playlist.name, "total": playlist.total]
+    }
+    return state
+  }
+
+  @objc func getMusicAlarm(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+    run(resolver, rejecter) { self.musicAlarmState() }
+  }
+
+  @objc func setMusicAlarmEnabled(_ enabled: Bool, resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+    run(resolver, rejecter) {
+      let showGuide = try AlarmConfigStore.shared.setEnabled(enabled)
+      return self.musicAlarmState(showGuide: showGuide)
+    }
+  }
+
+  @objc func setMusicAlarmShuffle(_ shuffle: Bool, resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+    run(resolver, rejecter) {
+      AlarmConfigStore.shared.setShuffle(shuffle)
+      return self.musicAlarmState()
+    }
+  }
+
+  @objc func beginMusicAlarmPlaylist(_ id: String, name: String, total: Int, resolver: @escaping RCTPromiseResolveBlock,
+                                    rejecter: @escaping RCTPromiseRejectBlock) {
+    run(resolver, rejecter) { try AlarmConfigStore.shared.beginPlaylist(id: id, name: name, total: total) }
+  }
+
+  @objc func addMusicAlarmTrack(_ generation: String, trackKey: String, source: String?,
+                               resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+    run(resolver, rejecter) {
+      try await AlarmConfigStore.shared.addTrack(generation: generation, trackKey: trackKey, source: source)
+    }
+  }
+
+  @objc func commitMusicAlarmPlaylist(_ generation: String, resolver: @escaping RCTPromiseResolveBlock,
+                                     rejecter: @escaping RCTPromiseRejectBlock) {
+    run(resolver, rejecter) {
+      try AlarmConfigStore.shared.commitPlaylist(generation)
+      return self.musicAlarmState()
+    }
+  }
+
+  @objc func cancelMusicAlarmPlaylist(_ generation: String, resolver: @escaping RCTPromiseResolveBlock,
+                                     rejecter: @escaping RCTPromiseRejectBlock) {
+    run(resolver, rejecter) { AlarmConfigStore.shared.cancelPlaylist(generation); return nil }
+  }
+
+  @objc func removeMusicAlarmPlaylist(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+    run(resolver, rejecter) {
+      try AlarmConfigStore.shared.removePlaylist()
+      return self.musicAlarmState()
+    }
+  }
+
+  @objc func stopMusicAlarm(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+    run(resolver, rejecter) {
+      AlarmAudioManager.shared.stop()
+      return self.musicAlarmState()
+    }
+  }
+
+  @objc func openMusicAlarmShortcuts(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+    run(resolver, rejecter) {
+      if let automation = URL(string: "shortcuts://create-automation"), await UIApplication.shared.open(automation, options: [:]) {
+        return true
+      }
+      guard let shortcuts = URL(string: "shortcuts://") else { return false }
+      return await UIApplication.shared.open(shortcuts, options: [:])
+    }
   }
 }
