@@ -198,11 +198,7 @@ async function getResolvedUri(song: Song, startDownload: boolean = true): Promis
 
     // 0. Check if this is a strictly local scanned file
     if (song.id.startsWith('local-') && song.path) {
-        if (Platform.OS === 'ios') {
-            const mix = await offlineStems?.resolve(song.path).catch(() => null);
-            return preparedIOSAudio(mix ?? song.path);
-        }
-        return song.path;
+        return Platform.OS === 'ios' ? preparedIOSAudio(song.path) : song.path;
     }
 
     // 1. Check for a valid cached/downloaded file first — zero network cost
@@ -210,8 +206,9 @@ async function getResolvedUri(song: Song, startDownload: boolean = true): Promis
     if (localUri) {
         console.log(`[Resolve] Using local file: ${song.title}`);
         CacheManager._touchEntry(song.id).catch(() => { });
-        const resolved = (await offlineStems?.resolve(localUri).catch(() => null)) ?? localUri;
-        return Platform.OS === 'ios' ? preparedIOSAudio(resolved) : resolved;
+        // The iOS tap applies saved remixes to the original PCM at playback time.
+        if (Platform.OS === 'ios') return preparedIOSAudio(localUri);
+        return (await offlineStems?.resolve(localUri).catch(() => null)) ?? localUri;
     }
 
     // 2. Not cached locally — get remote URL
@@ -222,7 +219,8 @@ async function getResolvedUri(song: Song, startDownload: boolean = true): Promis
     const net = useNetworkStore.getState();
     const shouldBackgroundDownload =
         startDownload && !net.isCellular && !net.isConnectionExpensive && !net.isPoorConnection;
-    return CacheManager.getPlaybackUri(song, remoteUrl, shouldBackgroundDownload);
+    const uri = await CacheManager.getPlaybackUri(song, remoteUrl, shouldBackgroundDownload);
+    return Platform.OS === 'ios' && uri.startsWith('file://') ? preparedIOSAudio(uri) : uri;
 }
 
 async function resolveTrackForQueue(song: Song, startDownload: boolean = true): Promise<TPTrack | null> {

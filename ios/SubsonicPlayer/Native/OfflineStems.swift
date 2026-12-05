@@ -1,4 +1,5 @@
 import React
+import AVFoundation
 import Foundation
 import UIKit
 
@@ -22,6 +23,8 @@ private struct StemBatch: Codable {
 private struct StemMixSettings: Codable, Equatable {
   var gains = [0, 0, 0, 0]
   var muted = 0
+
+  var adjusted: Bool { muted != 0 || gains.contains { $0 != 0 } }
 }
 
 private struct StemRecord: Codable {
@@ -46,6 +49,11 @@ final class StemsState {
   private var transfer: (batch: String, task: String, ticket: String, percent: Int)?
   private var waiting: String?
   private var drafts: [String: StemMixSettings] = [:]
+  private weak var playbackItem: AVPlayerItem?
+  private var playbackSource: (uri: String, key: String, identity: String)?
+  private var playbackAliases: [String: (uri: String, identity: String)] = [:]
+  private var playbackDirectory: String?
+  private(set) var isRemixingPlayback = false
   private var comparisons: [String: URL] = [:]
   private var compared: Set<String> = []
   private var render: (key: String, work: AudioWork)?
@@ -254,6 +262,7 @@ final class StemsState {
         case .success(let record):
           self.records[key] = record
           self.saveRecords()
+          self.updatePlaybackMix(for: key, reload: true)
           self.batches[b].tracks[t].state = "ready"
         case .failure(let error):
           self.batches[b].tracks[t].state = work.report(-1) ? "failed" : "pending"
@@ -267,9 +276,76 @@ final class StemsState {
   private func record(_ uri: String) -> StemRecord? {
     guard let record = records[NativeAudio.sourceKey(uri)],
           (try? NativeAudio.identity(uri)) == record.identity,
-          NativeAudio.files.fileExists(atPath: NativeAudio.cache
-            .appendingPathComponent("scnet-int8-98228931-v1").appendingPathComponent(record.directory).path) else { return nil }
+          NativeAudio.files.fileExists(atPath: stemDirectory(record)) else { return nil }
     return record
+  }
+
+  private func stemDirectory(_ record: StemRecord) -> String {
+    NativeAudio.cache.appendingPathComponent("scnet-int8-98228931-v1").appendingPathComponent(record.directory).path
+  }
+
+  func registerPlaybackAlias(_ rendered: URL, source: URL, identity: String) {
+    playbackAliases[rendered.resolvingSymlinksInPath().path] = (source.absoluteString, identity)
+  }
+
+  func bindPlayback(_ item: AVPlayerItem?) {
+    if let previous = playbackItem, previous === item { return }
+    if let previous = playbackItem, playbackDirectory != nil {
+      SubsonicSetPlaybackStems(previous, nil, nil, [], 0)
+    }
+    playbackItem = item
+    playbackDirectory = nil
+    playbackSource = nil
+    isRemixingPlayback = false
+    guard let uri = (item?.asset as? AVURLAsset)?.url.absoluteString,
+          let file = try? NativeAudio.file(uri) else { return }
+    let alias = playbackAliases[file.path]
+    let original = alias?.uri ?? file.absoluteString
+    guard let identity = try? NativeAudio.identity(original), alias == nil || alias?.identity == identity else { return }
+    let key = NativeAudio.sourceKey(original)
+    playbackSource = (original, key, identity)
+    updatePlaybackMix(for: key)
+  }
+
+  func hasPlaybackMix(_ uri: String) -> Bool {
+    let key = NativeAudio.sourceKey(uri)
+    let mix = drafts[key] ?? records[key]?.saved
+    return mix?.adjusted == true && record(uri) != nil
+  }
+
+  private func updatePlaybackMix(for key: String, reload: Bool = false) {
+    guard let item = playbackItem, let playback = playbackSource, playback.key == key else { return }
+    let prepared = record(playback.uri).flatMap { $0.identity == playback.identity ? $0 : nil }
+    let mix = drafts[key] ?? prepared?.saved ?? StemMixSettings()
+    let directory = prepared.map(stemDirectory)
+    isRemixingPlayback = directory != nil && mix.adjusted
+    // Keep the current pages warm when the controls come back to unity.
+    let nextDirectory = isRemixingPlayback || playbackDirectory == directory ? directory : nil
+    if reload && playbackDirectory != nil { SubsonicSetPlaybackStems(item, nil, nil, [], 0) }
+    if nextDirectory != nil || playbackDirectory != nil {
+      SubsonicSetPlaybackStems(item, nextDirectory, (try? NativeAudio.file(playback.uri))?.path,
+                               mix.gains.map { NSNumber(value: $0) }, UInt8(mix.muted))
+    }
+    playbackDirectory = nextDirectory
+    if isRemixingPlayback { AutoMixState.shared.suspendForStemRemix() }
+  }
+
+  private func validatedMix(_ gains: [NSNumber], _ muted: NSNumber) throws -> StemMixSettings {
+    let integers = gains.map(\.intValue)
+    guard integers.count == 4, zip(gains, integers).allSatisfy({ (number, gain) in
+      (-6...6).contains(gain) && number.doubleValue == Double(gain)
+    }), (0...15).contains(muted.intValue), muted.doubleValue == Double(muted.intValue) else {
+      throw AudioFailure.message("La remezcla requiere cuatro ganancias entre −6 y +6 dB")
+    }
+    return StemMixSettings(gains: integers, muted: muted.intValue)
+  }
+
+  func setLiveMix(_ uri: String, _ gains: [NSNumber], _ muted: NSNumber) throws -> Bool {
+    let key = NativeAudio.sourceKey(uri)
+    guard record(uri) != nil, comparisons[key] == nil, render?.key != key else { return false }
+    drafts[key] = try validatedMix(gains, muted)
+    updatePlaybackMix(for: key)
+    return true
   }
 
   func invalidate(_ uri: String) {
@@ -280,6 +356,7 @@ final class StemsState {
       self.compared.remove(key)
       self.clearComparison(key)
       self.saveRecords()
+      self.updatePlaybackMix(for: key)
     }
   }
 
@@ -302,11 +379,13 @@ final class StemsState {
 
   func original(_ uri: String) {
     let key = NativeAudio.sourceKey(uri)
+    if render?.key == key { render?.work.cancel() }
     records[key]?.saved = nil
     drafts.removeValue(forKey: key)
     try? NativeAudio.files.removeItem(at: savedURL(uri))
     clearComparison(key)
     saveRecords()
+    updatePlaybackMix(for: key)
   }
 
   private func clearComparison(_ key: String) {
@@ -333,8 +412,11 @@ final class StemsState {
       reject("stems", "Prepara los stems o espera la mezcla actual", nil)
       return
     }
-    let mix = StemMixSettings(gains: gains.map(\.intValue), muted: muted.intValue)
+    let mix: StemMixSettings
+    do { mix = try validatedMix(gains, muted) }
+    catch { reject("stems", error.localizedDescription, error); return }
     drafts[key] = mix
+    updatePlaybackMix(for: key)
     let work = AudioWork()
     let destination = savedURL(uri)
     let staged = NativeAudio.cache.appendingPathComponent("StemPreviews/" + UUID().uuidString, isDirectory: true)
@@ -355,6 +437,9 @@ final class StemsState {
         defer { self.render = nil }
         do {
           try result.get()
+          guard work.report(-1), self.record(uri)?.identity == initial.identity else {
+            throw AudioFailure.message("Se canceló la remezcla o cambió la canción")
+          }
           self.clearComparison(key)
           if compare {
             self.comparisons[key] = staged
@@ -382,6 +467,7 @@ final class StemsState {
     records[key]?.saved = draft
     saveRecords()
     clearComparison(key)
+    updatePlaybackMix(for: key)
   }
 
   func status(_ uri: String?, id: String? = nil) -> AudioJSON {
@@ -532,6 +618,10 @@ final class OfflineStemsModule: RCTEventEmitter {
   }
   @objc func requestMix(_ uri: String, gains: [NSNumber], resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
     state.renderMix(uri, gains, 0, compare: true, resolve: resolver, reject: rejecter)
+  }
+  @objc func setLiveMix(_ uri: String, gains: [NSNumber], muted: NSNumber,
+                        resolver: RCTPromiseResolveBlock, rejecter: RCTPromiseRejectBlock) {
+    respond(resolver, rejecter) { try state.setLiveMix(uri, gains, muted) }
   }
   @objc func requestStemComparison(_ uri: String, gains: [NSNumber], muted: NSNumber,
                                    resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {

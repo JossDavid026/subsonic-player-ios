@@ -233,6 +233,9 @@ final class DownloadAudioModule: NSObject {
         guard try NativeAudio.identity(input) == identity else { throw AudioFailure.message("El audio cambió durante la lectura") }
         try NativeAudio.publish(temporary, output)
       }
+      DispatchQueue.main.async {
+        StemsState.shared.registerPlaybackAlias(output, source: source, identity: identity)
+      }
       return output.absoluteString
     }
   }

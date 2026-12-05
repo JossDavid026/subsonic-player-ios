@@ -69,7 +69,7 @@ internal class SoundEnhancement(context: Context, private val pitch: PlaybackPit
             transportSink = transport
             if (LiveStemSink.available()) {
                 liveStemsInstalled = runCatching {
-                    rendererSink.set(renderer, LiveStemSink(transport, PlaybackPeriodPaths(player)))
+                    rendererSink.set(renderer, LiveStemSink(downstream, PlaybackPeriodPaths(player)))
                 }.onFailure { Log.w(TAG, "Stems en vivo no disponibles", it) }.isSuccess
             }
             player.addListener(object : Player.Listener {

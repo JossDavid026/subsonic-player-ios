@@ -8,6 +8,7 @@ final class PlaybackEffects {
   private(set) weak var transport: AVPlayer?
   private(set) weak var item: AVPlayerItem?
   private var rateObservation: NSKeyValueObservation?
+  private var itemObservation: NSKeyValueObservation?
 
   private init() {
     let center = NotificationCenter.default
@@ -18,6 +19,15 @@ final class PlaybackEffects {
       self.item = item
       SubsonicAttachPlaybackTap(item)
       AutoMixState.shared.bind(transport, item: item)
+      StemsState.shared.bindPlayback(item)
+      self.itemObservation?.invalidate()
+      self.itemObservation = transport.observe(\.currentItem, options: [.new]) { [weak self] player, _ in
+        DispatchQueue.main.async {
+          guard let self, self.transport === player, player.currentItem == nil else { return }
+          self.item = nil
+          StemsState.shared.bindPlayback(nil)
+        }
+      }
       self.rateObservation = transport.observe(\.rate, options: [.new]) { _, _ in
         DispatchQueue.main.async {
           if self.isPlaying { AudioPreview.shared.stop() }
@@ -180,6 +190,10 @@ final class AutoMixState {
     }
   }
 
+  func suspendForStemRemix() {
+    if work != nil || overlay != nil { clear() }
+  }
+
   private func receive(_ message: [AnyHashable: Any]?) {
     guard enabled, seconds > 0, let transport, let sourceItem,
           transport.currentItem === sourceItem, let message,
@@ -187,6 +201,9 @@ final class AutoMixState {
           let outgoing = try? NativeAudio.file(current), let incoming = try? NativeAudio.file(next), outgoing != incoming,
           let source = (sourceItem.asset as? AVURLAsset)?.url, source.standardizedFileURL.resolvingSymlinksInPath().path == outgoing.path,
           let jump = message["handoff"] as? (Double) -> Bool else { clear(); return }
+    let analysisB = message["profileB"] as? String ?? next
+    // A rendered transition cannot follow gain changes made on the primary player's tap.
+    guard !StemsState.shared.isRemixingPlayback, !StemsState.shared.hasPlaybackMix(analysisB) else { clear(); return }
     handoff = jump
     let pair = outgoing.path + "\n" + incoming.path
     guard self.pair != pair else { return }
@@ -199,7 +216,6 @@ final class AutoMixState {
     self.work = work
     let options = (seconds, personality)
     let analysisA = message["profileA"] as? String ?? current
-    let analysisB = message["profileB"] as? String ?? next
     transitions.async {
       let output = NativeAudio.cache.appendingPathComponent("Transitions/" + UUID().uuidString + ".wav")
       let result = Result { () throws -> Transition in

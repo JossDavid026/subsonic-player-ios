@@ -25,6 +25,7 @@ RCT_EXTERN_METHOD(stemTransferProgress:(NSString *)ticket percent:(NSInteger)per
 RCT_EXTERN_METHOD(endStemTransfer:(NSString *)ticket resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(finishPlaylistStemDownload:(NSString *)ticket uri:(NSString *)uri reason:(NSString *)reason resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(publishStemDownload:(NSString *)ticket temporary:(NSString *)temporary destination:(NSString *)destination expected:(NSString *)expected bytes:(NSNumber *)bytes resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(setLiveMix:(NSString *)uri gains:(NSArray *)gains muted:(NSNumber *)muted resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(requestMix:(NSString *)uri gains:(NSArray *)gains resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(requestStemComparison:(NSString *)uri gains:(NSArray *)gains muted:(NSNumber *)muted resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(saveLiveMix:(NSString *)uri gains:(NSArray *)gains muted:(NSNumber *)muted resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
