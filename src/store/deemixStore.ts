@@ -3,6 +3,7 @@ import { accountStorage as AsyncStorage } from '../services/tvAccountStorage';
 import { AppState, type AppStateStatus } from 'react-native';
 import {
   deemixApi,
+  isImportActive,
   isJobActive,
   type DeemixImport,
   type DeemixJob,
@@ -73,9 +74,10 @@ interface DeemixState {
   browseBack: () => void;
   resetBrowse: () => void;
   loadJobs: (current?: () => boolean) => Promise<void>;
-  importCsv: (name: string, csv: string, signal?: AbortSignal) => Promise<{ ok: boolean; error?: string }>;
+  importCsv: (name: string, csv: string, signal?: AbortSignal, importId?: string) => Promise<{ ok: boolean; error?: string }>;
   loadImports: (current?: () => boolean) => Promise<void>;
   retryImport: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  cancelImport: (id: string, pendingUpload: boolean) => Promise<{ ok: boolean; error?: string }>;
   cancelJob: (id: string) => Promise<void>;
   clearFinished: () => Promise<void>;
 
@@ -104,6 +106,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   body_too_large: 'La petición supera el límite de 2 MB.',
   csv_row_limit: 'El CSV supera el límite de 5,000 filas.',
   too_many_active_imports: 'Ya hay una importación en marcha.',
+  import_canceled: 'La importación se canceló.',
+  not_cancelable: 'La importación ya terminó.',
   navidrome_credentials_missing: 'Guarda tus credenciales de Navidrome en Configuración del servidor.',
   navidrome_account_changed: 'La cuenta de Navidrome cambió. Vuelve a conectar la cuenta de esta importación.',
   library_unavailable: 'No se pudo verificar en Navidrome.',
@@ -405,15 +409,16 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
     }
   },
 
-  importCsv: async (name: string, csv: string, signal?: AbortSignal) => {
+  importCsv: async (name, csv, signal, importId) => {
     const token = useAuthStore.getState().token;
     if (!token) return { ok: false, error: describeDeemixError('session_required') };
     if (signal?.aborted) return { ok: false };
     const { libraryId, status, bitrate } = get();
     try {
       const { import: item } = await deemixApi.createImport(token, {
-        name, csv, libraryId: status?.allowed ? libraryId ?? undefined : undefined, bitrate,
+        name, csv, libraryId: status?.allowed ? libraryId ?? undefined : undefined, bitrate, importId,
       }, signal);
+      if (signal?.aborted) return { ok: false };
       if (useAuthStore.getState().token === token) {
         const previous = importsToken === token ? get().imports : [];
         importsToken = token;
@@ -472,6 +477,26 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
     }
   },
 
+  cancelImport: async (id, pendingUpload) => {
+    const token = useAuthStore.getState().token;
+    if (!token) return { ok: false, error: describeDeemixError('session_required') };
+    try {
+      await deemixApi.cancelImport(token, id, pendingUpload);
+      if (useAuthStore.getState().token === token && importsToken === token) {
+        lastImportsUpdate = ++importsRequestId;
+        set({ imports: get().imports.map(item => item.id === id
+          ? { ...item, status: 'failed', error: 'import_canceled' }
+          : item) });
+        void get().loadImports();
+        if (get().status?.allowed) void get().loadJobs();
+      }
+      return { ok: true };
+    } catch (error: any) {
+      if (useAuthStore.getState().token === token) void get().loadImports();
+      return { ok: false, error: describeDeemixError(error?.code || error?.message) };
+    }
+  },
+
   cancelJob: async (id: string) => {
     const token = useAuthStore.getState().token;
     if (!token) return;
@@ -509,7 +534,7 @@ export const useDeemixStore = create<DeemixState>((set, get) => ({
       const tick = async () => {
         pollTimer = null;
         if (!current()) return;
-        const shouldPollImports = () => get().imports.some(item => item.status !== 'done' && item.status !== 'failed')
+        const shouldPollImports = () => get().imports.some(isImportActive)
           || Boolean(abortedUpload && abortedUpload.token === useAuthStore.getState().token && Date.now() < abortedUpload.recheckUntil);
         const shouldLoadJobs = get().status?.allowed !== false;
         if (shouldLoadJobs) await get().loadJobs(current);

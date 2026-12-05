@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
+import { randomUUID } from 'expo-crypto';
 import { deemixApi, isImportActive, type CsvImportReport, type CsvReportTrack, type DeemixImport } from '../api/deemix';
 import { readCsvFile, useCsvOperation } from '../hooks/useCsvOperation';
+import { isTelevision } from '../services/television';
 import { withOpacity } from '../theme/chrome';
 import { useAuthStore } from '../store/authStore';
 import { describeDeemixError, useDeemixStore } from '../store/deemixStore';
@@ -20,7 +22,7 @@ function progress(item: DeemixImport) {
     case 'scanning': return 'Esperando el escaneo de Navidrome';
     case 'verifying': return `Verificando pistas indexadas · ${item.awaitingIndex} pendientes`;
     case 'publishing': return 'Guardando la playlist en Navidrome';
-    case 'failed': return 'Importación interrumpida';
+    case 'failed': return item.error === 'import_canceled' ? 'Importación cancelada' : 'Importación interrumpida';
     case 'done': return item.playlistId ? `Playlist creada · ${item.found}/${item.total} pistas` : '0 pistas confirmadas';
   }
 }
@@ -113,7 +115,7 @@ function ImportSummary({ item, onOpenPlaylist }: { item: DeemixImport; onOpenPla
       {!active && <ReportSection heading="Faltan ficheros" tracks={missingTracks} total={item.missing} />}
       {!!item.ambiguous && <Text style={{ color: colors.textSecondary }}>Coincidencias ambiguas ({item.ambiguous})</Text>}
       {!!item.serviceErrors && <Text style={{ color: colors.textSecondary }}>Errores de servicio ({item.serviceErrors})</Text>}
-      {!!item.error && <Text style={{ color: colors.textSecondary }}>{describeDeemixError(item.error)}</Text>}
+      {!!item.error && item.error !== 'import_canceled' && <Text style={{ color: colors.textSecondary }}>{describeDeemixError(item.error)}</Text>}
       {active ? <ActivityIndicator size="small" color={colors.primary} style={styles.activity} /> : (
         <View style={styles.actions}>
           {hasReport && (
@@ -126,7 +128,7 @@ function ImportSummary({ item, onOpenPlaylist }: { item: DeemixImport; onOpenPla
               <Text style={{ color: colors.primary }}>Abrir playlist</Text>
             </TouchableOpacity>
           )}
-          {(item.status === 'failed' || hasReport) && (
+          {item.error !== 'import_canceled' && (item.status === 'failed' || hasReport) && (
             <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={retry}>
               <Text style={{ color: colors.primary }}>Reintentar</Text>
             </TouchableOpacity>
@@ -149,12 +151,17 @@ export function CsvPlaylistImport({ onOpenPlaylist }: { onOpenPlaylist?: (id: st
   const imports = useDeemixStore(state => state.imports);
   const importsError = useDeemixStore(state => state.importsError);
   const importCsv = useDeemixStore(state => state.importCsv);
+  const cancelImport = useDeemixStore(state => state.cancelImport);
   const downloadAllowed = useDeemixStore(state => state.status?.allowed);
   const { busy, run, cancel } = useCsvOperation();
-  const active = imports.some(isImportActive);
+  const [canceling, setCanceling] = useState(false);
+  const upload = useRef<{ id: string; token: string | null } | null>(null);
+  const phone = !isTelevision && (Platform.OS === 'android' || Platform.OS === 'ios');
+  const activeImport = imports.find(isImportActive);
+  const pickerDisabled = Boolean(activeImport || busy || canceling);
 
   function pickCsv() {
-    if (active) return;
+    if (pickerDisabled) return;
     return run(async signal => {
       try {
         const picked = await DocumentPicker.getDocumentAsync({
@@ -169,12 +176,33 @@ export function CsvPlaylistImport({ onOpenPlaylist }: { onOpenPlaylist?: (id: st
         }
         const csv = await readCsvFile(asset.file ?? asset.uri, signal);
         if (signal.aborted) return;
-        const result = await importCsv((asset.name || 'Importación').replace(/\.csv$/i, ''), csv, signal);
-        if (!signal.aborted && !result.ok) showMessage('No se pudo importar', result.error);
+        const pending = phone ? { id: randomUUID(), token: useAuthStore.getState().token } : null;
+        upload.current = pending;
+        try {
+          const result = await importCsv((asset.name || 'Importación').replace(/\.csv$/i, ''), csv, signal, pending?.id);
+          if (!signal.aborted && !result.ok) showMessage('No se pudo importar', result.error);
+        } finally {
+          if (upload.current === pending) upload.current = null;
+        }
       } catch {
         if (!signal.aborted) showMessage('No se pudo leer el CSV', 'Vuelve a intentarlo o prueba con otro archivo.');
       }
     });
+  }
+
+  async function cancelCsv() {
+    if (canceling) return;
+    const pending = busy ? upload.current : null;
+    const id = busy ? pending?.id : activeImport?.id;
+    if (busy) cancel();
+    if (!id || (pending && pending.token !== useAuthStore.getState().token)) return;
+    setCanceling(true);
+    try {
+      const result = await cancelImport(id, Boolean(pending));
+      if (!result.ok) showMessage('No se pudo cancelar la importación', result.error);
+    } finally {
+      setCanceling(false);
+    }
   }
 
   return (
@@ -189,24 +217,26 @@ export function CsvPlaylistImport({ onOpenPlaylist }: { onOpenPlaylist?: (id: st
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel="Seleccionar CSV"
-          accessibilityState={{ busy, disabled: active || busy }}
-          style={[styles.button, styles.pickerButton, { backgroundColor: colors.primary, opacity: active || busy ? 0.55 : 1 }]}
+          accessibilityState={{ busy, disabled: pickerDisabled }}
+          style={[styles.button, styles.pickerButton, { backgroundColor: colors.primary, opacity: pickerDisabled ? 0.55 : 1 }]}
           onPress={pickCsv}
-          disabled={active || busy}
+          disabled={pickerDisabled}
         >
           {busy ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.buttonLabel}>Seleccionar CSV</Text>}
         </TouchableOpacity>
-        {busy && Platform.OS !== 'web' && (
+        {(phone ? busy || activeImport || canceling : busy && Platform.OS !== 'web') && (
           <TouchableOpacity
             accessibilityRole="button"
             accessibilityLabel="Cancelar importación CSV"
+            accessibilityState={{ busy: canceling, disabled: canceling }}
             style={[styles.button, styles.secondaryButton, {
               backgroundColor: colors.surfaceElevated ?? colors.surface,
               borderColor: withOpacity(colors.text, 0.28),
             }]}
-            onPress={cancel}
+            disabled={canceling}
+            onPress={phone ? cancelCsv : cancel}
           >
-            <Text style={[styles.buttonLabel, { color: colors.text }]}>Cancelar</Text>
+            <Text style={[styles.buttonLabel, { color: colors.text }]}>{canceling ? 'Cancelando…' : 'Cancelar'}</Text>
           </TouchableOpacity>
         )}
       </View>

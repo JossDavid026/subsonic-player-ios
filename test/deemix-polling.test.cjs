@@ -10,7 +10,7 @@ function fixture(activeJob = false) {
     'react-native': { AppState: app },
     '@react-native-async-storage/async-storage': {},
     './authStore': { useAuthStore: { getState: () => ({ token: 'token' }) } },
-    '../api/deemix': { isJobActive: job => job.active, deemixApi: {
+    '../api/deemix': { isJobActive: job => job.active, isImportActive: item => item.status === 'resolving', deemixApi: {
       listJobs: async () => { jobs++; if (deferred) await deferred; return { jobs: activeJob ? [{ active: true }] : [] }; },
       listImports: async () => { imports++; return { imports: [{ status: 'resolving' }] }; },
     } },

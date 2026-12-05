@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
 const { setImmediate: nextTurn } = require('node:timers/promises');
 const { test } = require('node:test');
 const { createLoader } = require('./helpers/load-typescript.cjs');
@@ -56,6 +57,7 @@ function fixture(fetch) {
         return { canceled: false, assets: [{ name, uri: `file:///${name}` }] };
       },
     },
+    'expo-crypto': { randomUUID },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     '../utils/playlistCsv': createLoader()('src/utils/playlistCsv.js'),
     '../services/tvAccountStorage': {},
@@ -81,15 +83,20 @@ function waitForAbort(signal) {
   });
 }
 
-test('Cancelar aborta el POST, habilita el selector de inmediato y permite importar otro CSV', async () => {
+test('Cancelar el envío aborta el POST y cancela en el servidor solo su UUID', async () => {
   const uploads = [];
+  const cancellations = [];
   let imports = [];
   const { hooks, load, store, messages } = fixture(async (url, options) => {
     if (url.startsWith('file:')) return new Response(csv);
     if (options.method === 'GET') return json({ imports });
+    if (url.endsWith('/cancel')) {
+      cancellations.push({ url, signal: options.signal, payload: JSON.parse(options.body) });
+      return json({ id: uploads[0].payload.importId, canceled: true });
+    }
     uploads.push({ signal: options.signal, payload: JSON.parse(options.body) });
     if (uploads.length === 1) return waitForAbort(options.signal);
-    imports = [{ id: 'new-import', name: 'playlist-2', status: 'downloading', downloadsFinished: 0, downloads: 1 }];
+    imports = [{ id: uploads[1].payload.importId, name: 'playlist-2', status: 'downloading' }];
     return json({ import: imports[0] });
   });
   const { CsvPlaylistImport } = load('src/components/CsvPlaylistImport.tsx');
@@ -100,15 +107,43 @@ test('Cancelar aborta el POST, habilita el selector de inmediato y permite impor
   await nextTurn();
   assert.equal(uploads.length, 1);
   assert.equal(pick().props.disabled, true);
-  button(render(), 'Cancelar importación CSV').props.onPress();
+  await button(render(), 'Cancelar importación CSV').props.onPress();
   assert.equal(uploads[0].signal.aborted, true);
+  assert.equal(cancellations.length, 1);
+  assert.ok(cancellations[0].url.endsWith(`/${uploads[0].payload.importId}/cancel`));
+  assert.equal(cancellations[0].signal.aborted, false);
+  assert.deepEqual(cancellations[0].payload, { pendingUpload: true });
   assert.equal(pick().props.disabled, false);
   assert.equal(button(render(), 'Cancelar importación CSV'), undefined);
 
   await pick().props.onPress();
   await first;
   assert.deepEqual(uploads.map(upload => upload.payload.name), ['playlist-1', 'playlist-2']);
+  assert.notEqual(uploads[0].payload.importId, uploads[1].payload.importId);
   assert.deepEqual(store.getState().imports, imports);
+  assert.deepEqual(messages, []);
+});
+
+test('el mismo botón cancela una importación que el servidor sigue procesando', async () => {
+  const active = { id: randomUUID(), status: 'downloading' };
+  const previous = { id: randomUUID(), status: 'done' };
+  const cancellations = [];
+  let imports = [active, previous];
+  const { hooks, load, store, messages } = fixture(async (url, options) => {
+    if (options.method === 'GET') return json({ imports });
+    cancellations.push({ url, body: JSON.parse(options.body) });
+    imports = [{ ...active, status: 'failed', error: 'import_canceled' }, previous];
+    return json({ id: active.id, canceled: true });
+  });
+  const { CsvPlaylistImport } = load('src/components/CsvPlaylistImport.tsx');
+  const render = () => hooks.render(() => CsvPlaylistImport({}));
+  await store.getState().loadImports();
+  await button(render(), 'Cancelar importación CSV').props.onPress();
+  assert.equal(cancellations.length, 1);
+  assert.ok(cancellations[0].url.endsWith(`/${active.id}/cancel`));
+  assert.deepEqual(cancellations[0].body, { pendingUpload: false });
+  assert.deepEqual(store.getState().imports, imports);
+  assert.equal(button(render(), 'Seleccionar CSV').props.disabled, false);
   assert.deepEqual(messages, []);
 });
 

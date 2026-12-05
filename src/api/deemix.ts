@@ -253,7 +253,7 @@ export const deemixApi = {
 
   createImport(
     token: string,
-    payload: { name: string; csv: string; libraryId?: string; bitrate: number },
+    payload: { name: string; csv: string; libraryId?: string; bitrate: number; importId?: string },
     signal?: AbortSignal,
   ): Promise<{ import: DeemixImport }> {
     return request('/v1/library/playlist-imports', token, { method: 'POST', body: JSON.stringify(payload), signal });
@@ -269,6 +269,13 @@ export const deemixApi = {
 
   retryImport(token: string, id: string): Promise<{ id: string }> {
     return request(`/v1/library/playlist-imports/${encodeURIComponent(id)}/retry`, token, { method: 'POST' });
+  },
+
+  cancelImport(token: string, id: string, pendingUpload: boolean): Promise<{ id: string; canceled: true }> {
+    return request(`/v1/library/playlist-imports/${encodeURIComponent(id)}/cancel`, token, {
+      method: 'POST',
+      body: JSON.stringify({ pendingUpload }),
+    });
   },
 };
 
