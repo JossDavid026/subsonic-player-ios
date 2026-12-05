@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { Pool } from 'pg';
 import { WebSocketServer } from 'ws';
 import { ensureListeningSchema, registerListeningRoutes } from './listening.js';
+import { registerTvRemoteRoutes } from './tvRemote.js';
 
 import { getClientIp } from './security/clientIp.js';
 import { asyncRoutes, isUuid, securityHeaders } from './security/httpGuards.js';
@@ -1971,6 +1972,7 @@ app.delete('/v1/playlists/:id/tracks/:index', async (req, res) => {
 
 
 registerListeningRoutes(app, pool);
+registerTvRemoteRoutes(app, pool);
 
 /* DEVICES_ROUTES_v1 */
 function _requireAppUser(req, res) {

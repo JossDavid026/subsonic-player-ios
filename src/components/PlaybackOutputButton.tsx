@@ -7,6 +7,7 @@ import { useDeviceStore } from '../store/deviceStore';
 import { getThemeChrome } from '../theme/chrome';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { PlaybackDevices, iconForDevice } from './PlaybackDevices';
+import { TvRemotePanel } from './TvRemotePanel';
 
 export function PlaybackOutputButton() {
   const theme = useThemeStore(state => state.currentTheme);
@@ -40,6 +41,7 @@ export function PlaybackOutputButton() {
               </Pressable>
             </View>
             <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
+              {visible && <TvRemotePanel />}
               <PlaybackDevices managing={false} />
             </ScrollView>
           </View>

@@ -16,13 +16,14 @@ import {
 import { Camera, CameraView } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
 import { PlaybackDevices, iconForDevice } from '../components/PlaybackDevices';
+import { TvRemotePanel } from '../components/TvRemotePanel';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { useThemeStore } from '../store';
 import { useAuthStore } from '../store/authStore';
 import { useDeviceStore, type RemoteAvailabilityMode } from '../store/deviceStore';
 import { authApi, type DeviceSession } from '../api/auth';
 import { deviceRequest, probePlaybackDevice } from '../api/devices';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { TvPairingService, TV_PAIRING_CODE_LENGTH } from '../services/TvPairingService';
 import { getThemeChrome } from '../theme/chrome';
 import { useConfigStore } from '../store/configStore';
@@ -49,6 +50,7 @@ function relativeActivity(value: number | null, now: number): string {
 }
 
 export const DevicesScreen = ({ navigation }: any) => {
+  const focused = useIsFocused();
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -414,6 +416,7 @@ export const DevicesScreen = ({ navigation }: any) => {
           <Text style={[styles.sectionEyebrow, { color: colors.textSecondary }]}>SALIDAS</Text>
           <Text style={[styles.sectionTitle, { color: colors.text }]}>Dónde escuchar</Text>
           <Text style={[styles.sectionHint, { color: colors.textSecondary }]}>Envía la canción a otro equipo o tráela de vuelta a este.</Text>
+          {focused && <TvRemotePanel />}
           <PlaybackDevices />
         </View>
 
