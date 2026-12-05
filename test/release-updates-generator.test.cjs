@@ -119,8 +119,16 @@ test('el generador rechaza un APK del canal equivocado sin generar catálogos', 
   assert.equal(fs.existsSync(path.join(dir, 'catalogs')), false);
 });
 
-test('la fuente inicial no contiene versiones instalables', () => {
+test('la fuente publicada coincide con el IPA del manifiesto', () => {
   const source = require('../release-updates/apps.json');
-  assert.deepEqual(source.apps, []);
+  const { ios } = require('../release-updates/manifest.json');
+  assert.equal(source.apps.length, 1);
+  const [app] = source.apps;
+  assert.equal(app.bundleIdentifier, ios.bundleIdentifier);
+  assert.equal(app.version, ios.version);
+  assert.equal(app.downloadURL, ios.downloadURL);
+  for (const field of ['version', 'buildVersion', 'downloadURL', 'size', 'sha256']) {
+    assert.equal(app.versions[0][field], ios[field]);
+  }
   assert.equal(Object.hasOwn(source, 'marketplaceID'), false);
 });

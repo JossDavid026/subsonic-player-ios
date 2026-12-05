@@ -26,6 +26,8 @@ type DeviceState = {
   markHydrated: () => void;
 };
 
+export const selectPlaybackOutput = (state: DeviceState) => state.devices.find(device => device.isActive);
+
 // persist also runs for diagnostics; only a changed preference reaches storage.
 let savedPreferences: string | undefined = JSON.stringify({ state: { availabilityMode: 'foreground' }, version: 0 });
 const preferenceStorage = {

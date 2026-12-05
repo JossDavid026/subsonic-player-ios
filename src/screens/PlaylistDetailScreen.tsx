@@ -27,6 +27,7 @@ import { CacheManager } from '../services/CacheManager';
 import type { DialogAction } from '../store/dialogStore';
 import { getOnPrimaryColor, withOpacity } from '../theme/chrome';
 import { PlaylistSnakeModal } from '../components/PlaylistSnakeModal';
+import { RemoteSongQueueActions } from '../components/RemoteSongQueueActions';
 import { PlaylistStemsPanel } from '../features/automix/PlaylistStemsPanel';
 import { offlineStems } from '../features/automix/stemsNative';
 import { showPlaylistConversion } from '../components/downloadQualityDialog';
@@ -1014,7 +1015,8 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                 <TouchableWithoutFeedback onPress={() => setSongOptionsContext(null)}>
                     <View style={styles.songOptionsOverlay}>
                         <TouchableWithoutFeedback>
-                            <View style={[styles.songOptionsCard, { backgroundColor: currentTheme.colors.surface }]}>
+                            <ScrollView style={[styles.songOptionsSheet, { backgroundColor: currentTheme.colors.surface }]}
+                                contentContainerStyle={styles.songOptionsCard}>
                                 <View style={[styles.songOptionsHeader, { borderBottomColor: currentTheme.colors.textSecondary + '33' }]}>
                                     <Text style={[styles.songOptionsTitle, { color: currentTheme.colors.text }]}>
                                         Opciones de canción
@@ -1040,6 +1042,9 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                                         Añadir a la cola
                                     </Text>
                                 </TouchableOpacity>
+
+                                {songOptionsContext && <RemoteSongQueueActions song={songOptionsContext.song}
+                                    onComplete={() => setSongOptionsContext(null)} />}
 
                                 <TouchableOpacity
                                     style={styles.songOptionsAction}
@@ -1078,7 +1083,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({ navi
                                         Cancelar
                                     </Text>
                                 </TouchableOpacity>
-                            </View>
+                            </ScrollView>
                         </TouchableWithoutFeedback>
                     </View>
                 </TouchableWithoutFeedback>
@@ -1418,6 +1423,11 @@ const styles = StyleSheet.create({
     songOptionsCard: {
         borderRadius: 20,
         padding: 18,
+    },
+    songOptionsSheet: {
+        borderRadius: 20,
+        flexGrow: 0,
+        maxHeight: '90%',
     },
     songOptionsHeader: {
         paddingBottom: 14,

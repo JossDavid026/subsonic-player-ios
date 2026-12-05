@@ -1,6 +1,6 @@
 import { useLibrarySelection } from '../hooks/usePersonalLibrary';
 import React from 'react';
-import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, Modal, TouchableOpacity, TouchableWithoutFeedback, ActivityIndicator, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -8,6 +8,7 @@ import { usePlayerStore, useDownloadStore, useThemeStore } from '../store';
 import { useModalStore } from '../store/modalStore';
 import type { Song } from '../types';
 import { AlbumArt } from './AlbumArt';
+import { RemoteSongQueueActions } from './RemoteSongQueueActions';
 import { requestSongDownload, showSongConversion } from './downloadQualityDialog';
 import { downloadAudioNative } from '../services/downloadAudioNative';
 import { useLocalMetadataStore } from '../store/localMetadataStore';
@@ -25,7 +26,6 @@ const isLocalSong = (song: Song) => song.id.startsWith('local-');
 export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, onClose, onAddToPlaylist }) => {
     const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
     const addToQueue = usePlayerStore(state => state.addToQueue);
-    const player = usePlayerStore(state => state.player);
     const currentTheme = useThemeStore(state => state.currentTheme);
     const { downloadSong, removeDownload, isDownloaded, currentDownload } = useDownloadStore();
     const setEditMetadataTarget = useModalStore(state => state.setEditMetadataTarget);
@@ -91,7 +91,8 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
             <TouchableWithoutFeedback onPress={onClose}>
                 <View style={styles.overlay}>
                     <TouchableWithoutFeedback>
-                        <View style={[styles.container, { backgroundColor: currentTheme.colors.surface }]}>
+                        <ScrollView style={[styles.container, { backgroundColor: currentTheme.colors.surface }]}
+                            contentContainerStyle={styles.content}>
                             <View style={[styles.header, { borderBottomColor: currentTheme.colors.textSecondary + '33' }]}>
                                 <AlbumArt
                                     coverArtId={song.coverArt}
@@ -118,6 +119,8 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
                                 <Ionicons name="list" size={24} color={currentTheme.colors.textSecondary} />
                                 <Text style={[styles.optionText, { color: currentTheme.colors.text }]}>Añadir a la cola</Text>
                             </TouchableOpacity>
+
+                            {visible && <RemoteSongQueueActions song={song} onComplete={onClose} />}
 
                             {selection.available && (
                                 <TouchableOpacity style={styles.option} accessibilityRole="button" disabled={selection.pending} onPress={selection.run}>
@@ -188,7 +191,7 @@ export const SongOptionsModal: React.FC<Props> = React.memo(({ visible, song, on
                                     </TouchableOpacity>
                                 )
                             )}
-                        </View>
+                        </ScrollView>
                     </TouchableWithoutFeedback>
                 </View>
             </TouchableWithoutFeedback>
@@ -206,6 +209,10 @@ const styles = StyleSheet.create({
         backgroundColor: '#282828',
         borderTopLeftRadius: 16,
         borderTopRightRadius: 16,
+        flexGrow: 0,
+        maxHeight: '90%',
+    },
+    content: {
         padding: 16,
         paddingBottom: 32,
     },

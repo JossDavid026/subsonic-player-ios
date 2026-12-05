@@ -3,7 +3,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThemeStore } from '../store/themeStore';
-import { useDeviceStore } from '../store/deviceStore';
+import { selectPlaybackOutput, useDeviceStore } from '../store/deviceStore';
 import { getThemeChrome } from '../theme/chrome';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { PlaybackDevices, iconForDevice } from './PlaybackDevices';
@@ -12,7 +12,7 @@ import { TvRemotePanel } from './TvRemotePanel';
 export function PlaybackOutputButton() {
   const theme = useThemeStore(state => state.currentTheme);
   const chrome = getThemeChrome(theme);
-  const selected = useDeviceStore(state => state.devices.find(device => device.isActive));
+  const selected = useDeviceStore(selectPlaybackOutput);
   const [visible, setVisible] = useState(false);
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
