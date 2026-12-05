@@ -5,20 +5,22 @@ const { createLoader } = require('./helpers/load-typescript.cjs');
 
 const profile = { id: 'u1', email: 'persona@example.test', name: 'Persona', role: 'user' };
 
-function fixture(fetch, { cachedUser = profile, loadConfig = async () => {} } = {}) {
+function fixture(fetch, { cachedUser = profile, loadConfig = async () => {}, deleteToken = async () => {} } = {}) {
   const secure = new Map([['auth_token', 'token-guardado']]);
   const local = new Map(cachedUser ? [['auth_user', JSON.stringify(cachedUser)]] : []);
   const load = createLoader({
     '../services/tvAccountSecureStorage': {
       accountSecureStorage: {
         getItemAsync: async key => secure.get(key) ?? null,
-        deleteItemAsync: async key => { secure.delete(key); },
+        setItemAsync: async (key, value) => { secure.set(key, value); },
+        deleteItemAsync: async key => { await deleteToken(); secure.delete(key); },
       },
     },
     '../services/tvAccountStorage': {
       accountStorage: {
         getItem: async key => local.get(key) ?? null,
         setItem: async (key, value) => { local.set(key, value); },
+        removeItem: async key => { local.delete(key); },
       },
     },
     '@react-native-community/netinfo': {
@@ -30,6 +32,7 @@ function fixture(fetch, { cachedUser = profile, loadConfig = async () => {} } = 
   return {
     secure,
     local,
+    authModule: load(path.resolve(__dirname, '../src/api/auth.ts')),
     state: () => useAuthStore.getState(),
     loadAuth: options => useAuthStore.getState().loadAuth({ skipScopedLoads: true, ...options }),
   };
@@ -59,7 +62,47 @@ test('el rechazo de /auth/me elimina el token revocado o vencido', async () => {
   await current.loadAuth();
   assert.equal(current.secure.has('auth_token'), false);
   assert.equal(current.state().token, null);
+  assert.deepEqual(current.state().user, profile);
   assert.equal(current.state().isReady, true);
+});
+
+test('un inicio nuevo publica la sesión aunque falle la carga de configuración', async () => {
+  let tokenWhileLoadingConfig;
+  const current = fixture(async (url) => {
+    assert.equal(new URL(url).pathname, '/auth/login');
+    return Response.json({ token: 'token-nuevo', user: profile });
+  }, { loadConfig: async () => {
+    tokenWhileLoadingConfig = current.state().token;
+    throw new Error('Fallo de configuración local');
+  } });
+  await current.state().login(profile.email, 'contraseña-de-prueba');
+  assert.equal(tokenWhileLoadingConfig, 'token-nuevo');
+  assert.equal(current.secure.get('auth_token'), 'token-nuevo');
+  assert.deepEqual(current.state().user, profile);
+  assert.equal(current.state().isLoading, false);
+});
+
+test('Conexiones detecta una sesión revocada y su limpieza respeta el inicio siguiente', async () => {
+  let releaseDeletion;
+  const deletion = new Promise(resolve => { releaseDeletion = resolve; });
+  const current = fixture(async (url) => {
+    switch (new URL(url).pathname) {
+      case '/auth/me': return Response.json({ user: profile });
+      case '/auth/login': return Response.json({ token: 'token-nuevo', user: profile });
+      case '/v1/account/sessions': return Response.json({ error: 'session_required' }, { status: 401 });
+      default: throw new Error('Solicitud inesperada');
+    }
+  }, { deleteToken: () => deletion });
+  await current.loadAuth({ skipConfigLoad: true });
+  await assert.rejects(current.authModule.authApi.listSessions('token-guardado'), current.authModule.isSessionRejected);
+  const invalidated = current.state().invalidateSession('token-guardado');
+  assert.equal(current.state().token, null);
+  const login = current.state().login(profile.email, 'contraseña-de-prueba');
+  releaseDeletion();
+  await Promise.all([invalidated, login]);
+  await current.state().invalidateSession('token-guardado');
+  assert.equal(current.state().token, 'token-nuevo');
+  assert.equal(current.secure.get('auth_token'), 'token-nuevo');
 });
 
 test('sin perfil en disco se puede recuperar la sesión cuando vuelva el servicio', async () => {

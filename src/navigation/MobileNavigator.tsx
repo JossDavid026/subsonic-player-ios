@@ -36,6 +36,8 @@ import { useReducedMotion } from '../hooks/useReducedMotion';
 
 // Type definitions
 export type RootStackParamList = {
+  Startup: undefined;
+  Welcome: undefined;
   Auth: undefined;
   MainTabs: undefined;
   AlbumDetail: { albumId: string; albumName: string };
@@ -200,7 +202,7 @@ export const MobileNavigator: React.FC = () => {
   };
 
   const [playerVisible, setPlayerVisible] = useState(false);
-  const { isReady: isAuthReady, user, skippedLocalOnly } = useAuthStore();
+  const { isReady: isAuthReady, token, user, skippedLocalOnly } = useAuthStore();
   const startupReady = useStartupStore(state => state.isReady);
   const appMode = useConfigStore(state => state.appMode);
   const hasCurrentSong = usePlayerStore(state => Boolean(state.player.currentSong));
@@ -222,14 +224,15 @@ export const MobileNavigator: React.FC = () => {
           headerShown: false,
         }}
       >
-        {!startupReady ? (
-          <Stack.Screen name="Auth" component={StartupLoadingScreen} />
-        ) : !isAuthReady ? (
-          <Stack.Screen name="Auth" component={StartupLoadingScreen} />
-        ) : (!user && !skippedLocalOnly) ? (
-          <Stack.Screen name="Auth" component={AuthScreen} />
+        {!startupReady || !isAuthReady ? (
+          <Stack.Screen name="Startup" component={StartupLoadingScreen} />
+        ) : !token && !user && !skippedLocalOnly ? (
+          <Stack.Screen name="Welcome" component={AuthScreen} />
         ) : null}
         <Stack.Screen name="MainTabs" component={MainTabNavigator} />
+        {startupReady && isAuthReady && !token && (
+          <Stack.Screen name="Auth" component={AuthScreen} options={{ presentation: 'modal' }} />
+        )}
         <Stack.Screen name="AnnualRecap" component={AnnualRecapScreen} options={{ animation: 'slide_from_right' }} />
         {recap.available && startupReady && isAuthReady && (user || skippedLocalOnly) && (
           <Stack.Screen name="ListeningRecap2026" getComponent={() => require('../features/recap/RecapScreen').RecapScreen}

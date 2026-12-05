@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
 import { useAuthStore, useThemeStore, useDialogStore } from '../store';
 
 function mapAuthErrorMessage(error: unknown): string {
@@ -20,6 +21,7 @@ function mapAuthErrorMessage(error: unknown): string {
 }
 
 export const AuthScreen: React.FC = () => {
+  const navigation = useNavigation();
   const { currentTheme } = useThemeStore();
   const { login, register, skipToLocalOnly, isLoading } = useAuthStore();
   const showMessage = useDialogStore((state) => state.showMessage);
@@ -46,6 +48,11 @@ export const AuthScreen: React.FC = () => {
     } catch (e) {
       showMessage(mode === 'register' ? 'No se pudo registrar' : 'No se pudo iniciar sesion', mapAuthErrorMessage(e));
     }
+  };
+
+  const onSkip = async () => {
+    await skipToLocalOnly();
+    if (navigation.isFocused() && navigation.canGoBack()) navigation.goBack();
   };
 
   return (
@@ -96,9 +103,14 @@ export const AuthScreen: React.FC = () => {
         </Text>
       </TouchableOpacity>
 
-      <TouchableOpacity style={styles.skipButton} onPress={skipToLocalOnly}>
+      <TouchableOpacity style={styles.skipButton} onPress={onSkip} disabled={isLoading}>
         <Text style={{ color: currentTheme.colors.textSecondary }}>Omitir (usar app sin cuenta)</Text>
       </TouchableOpacity>
+      {navigation.canGoBack() && (
+        <TouchableOpacity accessibilityRole="button" style={styles.skipButton} onPress={() => navigation.goBack()}>
+          <Text style={{ color: currentTheme.colors.textSecondary }}>Volver</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 };

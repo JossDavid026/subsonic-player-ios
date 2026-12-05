@@ -21,7 +21,7 @@ import { ScreenHeader } from '../components/ScreenHeader';
 import { useThemeStore } from '../store';
 import { useAuthStore } from '../store/authStore';
 import { useDeviceStore, type RemoteAvailabilityMode } from '../store/deviceStore';
-import { authApi, type DeviceSession } from '../api/auth';
+import { authApi, isSessionRejected, type DeviceSession } from '../api/auth';
 import { deviceRequest, probePlaybackDevice } from '../api/devices';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { TvPairingService, TV_PAIRING_CODE_LENGTH } from '../services/TvPairingService';
@@ -106,8 +106,12 @@ export const DevicesScreen = ({ navigation }: any) => {
     try {
       const { sessions: list } = await authApi.listSessions(token);
       if (revision === requestRevision.current) setSessions(list);
-    } catch {
-      if (revision === requestRevision.current) setSessionsError('No se pudieron consultar los accesos. Desliza para reintentar.');
+    } catch (error) {
+      if (isSessionRejected(error)) {
+        await useAuthStore.getState().invalidateSession(token);
+      } else if (revision === requestRevision.current) {
+        setSessionsError('No se pudieron consultar los accesos. Desliza para reintentar.');
+      }
     } finally {
       if (revision === requestRevision.current) setLoadingSessions(false);
     }
@@ -117,6 +121,8 @@ export const DevicesScreen = ({ navigation }: any) => {
     setAgentToken(null);
     setSessions([]);
     setProbeResult(null);
+    setScanning(false);
+    setManualCode('');
     void refreshSessions();
     return () => { requestRevision.current += 1; };
   }, [refreshSessions]);
@@ -165,6 +171,10 @@ export const DevicesScreen = ({ navigation }: any) => {
       await refreshSessions();
       Alert.alert('Televisión vinculada', `${deviceName || 'La televisión'} ya puede acceder a tu biblioteca.`);
     } catch (error: any) {
+      if (isSessionRejected(error)) {
+        await useAuthStore.getState().invalidateSession(token);
+        return;
+      }
       const message = String(error?.message || '');
       Alert.alert(
         'No se pudo vincular',
@@ -281,6 +291,7 @@ export const DevicesScreen = ({ navigation }: any) => {
   };
 
   const normalizedManualCode = TvPairingService.normalizeCode(manualCode);
+  const canApprove = Boolean(token) && !busy && normalizedManualCode.length === TV_PAIRING_CODE_LENGTH;
   const hasJarvis = sessions.some(session => session.deviceKind === 'agent' && session.deviceName?.trim().toLowerCase() === 'jarvis');
   const jarvisLabel = loadingSessions ? 'Consultando…' : sessionsError ? 'Sin verificar' : hasJarvis ? 'Token creado' : 'Sin configurar';
 
@@ -299,10 +310,11 @@ export const DevicesScreen = ({ navigation }: any) => {
         />
 
         {!token && (
-          <View style={[styles.notice, { backgroundColor: chrome.primarySoft, borderColor: chrome.border }]}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Iniciar sesión" onPress={() => navigation.navigate('Auth')} style={[styles.notice, { backgroundColor: chrome.primarySoft, borderColor: chrome.border }]}>
             <Ionicons name="person-circle-outline" size={22} color={colors.primary} />
             <Text style={[styles.noticeText, { color: colors.text }]}>Inicia sesión para controlar reproductores, conectar Jarvis o vincular una televisión.</Text>
-          </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.primary} />
+          </TouchableOpacity>
         )}
 
         {token && !cloudReady && <View style={styles.sectionBlock}><InlineNotice>Activa el modo nube en Ajustes para recibir órdenes de Jarvis.</InlineNotice></View>}
@@ -433,7 +445,7 @@ export const DevicesScreen = ({ navigation }: any) => {
             <View style={styles.advancedBody}>
               <Text style={[styles.sectionHint, { color: colors.textSecondary }]}>Abre Disaylix en la televisión y aprueba el código. Tu contraseña nunca sale de este dispositivo.</Text>
               {scanning ? renderScanner() : (
-                <TouchableOpacity accessibilityRole="button" onPress={() => setScanning(true)} disabled={!token} style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: token ? 1 : 0.4 }]}>
+                <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: !token }} onPress={() => setScanning(true)} disabled={!token} style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: token ? 1 : 0.4 }]}>
                   <Ionicons name="qr-code-outline" size={20} color={chrome.onPrimary} />
                   <Text style={[styles.primaryButtonText, { color: chrome.onPrimary }]}>Escanear QR</Text>
                 </TouchableOpacity>
@@ -452,7 +464,7 @@ export const DevicesScreen = ({ navigation }: any) => {
                   editable={Boolean(token) && !busy}
                   style={[styles.codeInput, { backgroundColor: colors.background, color: colors.text, borderColor: chrome.border }]}
                 />
-                <TouchableOpacity accessibilityRole="button" onPress={() => void approve(normalizedManualCode)} disabled={!token || busy || normalizedManualCode.length !== TV_PAIRING_CODE_LENGTH} style={[styles.secondaryButton, { borderColor: colors.primary, opacity: normalizedManualCode.length === TV_PAIRING_CODE_LENGTH && !busy ? 1 : 0.4 }]}>
+                <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: !canApprove }} onPress={() => void approve(normalizedManualCode)} disabled={!canApprove} style={[styles.secondaryButton, { borderColor: colors.primary, opacity: canApprove ? 1 : 0.4 }]}>
                   {busy ? <ActivityIndicator color={colors.primary} /> : <Text style={[styles.secondaryButtonText, { color: colors.primary }]}>Aprobar</Text>}
                 </TouchableOpacity>
               </View>

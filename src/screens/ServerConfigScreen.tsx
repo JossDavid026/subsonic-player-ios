@@ -96,7 +96,8 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
     setLocalLibraryPath,
     setDownloadLyricsForOffline,
   } = useConfigStore();
-  const authUser = useAuthStore((s) => s.user);
+  const authUser = useAuthStore((s) => s.token ? s.user : null);
+  const sessionExpired = useAuthStore((s) => Boolean(s.user && !s.token));
   const logout = useAuthStore((s) => s.logout);
   const { currentTheme } = useThemeStore();
   const showConfirm = useDialogStore((s) => s.showConfirm);
@@ -357,7 +358,7 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
           </Text>
         </SettingsSectionCard>
 
-        {authUser && (
+        {(authUser || sessionExpired) && (
           <SettingsSectionCard
             icon="person-circle-outline"
             title="Cuenta"
@@ -366,19 +367,35 @@ export const ServerConfigScreen: React.FC<ServerConfigScreenProps> = ({ navigati
           >
             <View style={[styles.accountCard, { backgroundColor: currentTheme.colors.background }]}>
               <View style={styles.accountRow}>
-                <View style={styles.accountInfo}>
-                  <Text style={[styles.accountLabel, { color: currentTheme.colors.textSecondary }]}>Sesión</Text>
-                  <Text style={[styles.accountEmail, { color: currentTheme.colors.text }]} numberOfLines={1}>
-                    {authUser.email}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={[styles.accountLogoutButton, { borderColor: '#ff4444' }]}
-                  onPress={handleLogout}
-                >
-                  <Ionicons name="log-out-outline" size={18} color="#ff4444" />
-                  <Text style={styles.accountLogoutText}>Cerrar sesión</Text>
-                </TouchableOpacity>
+                {authUser ? (
+                  <>
+                    <View style={styles.accountInfo}>
+                      <Text style={[styles.accountLabel, { color: currentTheme.colors.textSecondary }]}>Sesión</Text>
+                      <Text style={[styles.accountEmail, { color: currentTheme.colors.text }]} numberOfLines={1}>
+                        {authUser.email}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      style={[styles.accountActionButton, { borderColor: '#ff4444' }]}
+                      onPress={handleLogout}
+                    >
+                      <Ionicons name="log-out-outline" size={18} color="#ff4444" />
+                      <Text style={[styles.accountActionText, { color: '#ff4444' }]}>Cerrar sesión</Text>
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  <>
+                    <Text style={[styles.accountInfo, styles.accountEmail, { color: currentTheme.colors.text }]}>Sesión expirada</Text>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      style={[styles.accountActionButton, { borderColor: currentTheme.colors.primary }]}
+                      onPress={() => navigation?.navigate('Auth')}
+                    >
+                      <Text style={[styles.accountActionText, { color: currentTheme.colors.primary }]}>Volver a iniciar sesión</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
               </View>
             </View>
           </SettingsSectionCard>
@@ -823,7 +840,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
-  accountLogoutButton: {
+  accountActionButton: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -832,8 +849,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 12,
   },
-  accountLogoutText: {
-    color: '#ff4444',
+  accountActionText: {
     fontWeight: '600',
     fontSize: 13,
   },

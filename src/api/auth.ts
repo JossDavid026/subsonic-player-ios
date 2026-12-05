@@ -71,7 +71,8 @@ class AuthApiError extends Error {
 export function isSessionRejected(error: unknown): boolean {
   if (!(error instanceof AuthApiError) || error.status !== 401) return false;
   try {
-    return JSON.parse(error.body)?.error === 'unauthorized';
+    const reason = JSON.parse(error.body)?.error;
+    return reason === 'unauthorized' || reason === 'session_required';
   } catch {
     return false;
   }

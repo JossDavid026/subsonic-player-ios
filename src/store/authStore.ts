@@ -18,9 +18,40 @@ interface AuthState {
   login: (email: string, password: string) => Promise<void>;
   loginWithDeviceToken: (token: string) => Promise<void>;
   register: (email: string, name: string, password: string) => Promise<void>;
+  invalidateSession: (token: string) => Promise<void>;
   skipToLocalOnly: () => Promise<void>;
   logout: () => Promise<void>;
   isAdmin: () => boolean;
+}
+
+let deletingRejectedToken: Promise<void> | undefined;
+
+function deleteRejectedToken() {
+  deletingRejectedToken = SecureStore.deleteItemAsync(AUTH_TOKEN_KEY).catch(() => {});
+  return deletingRejectedToken;
+}
+
+async function signIn(authenticate: () => Promise<{ token: string; user: AuthUser }>) {
+  const { setState } = useAuthStore;
+  setState({ isLoading: true });
+  try {
+    const { token, user } = await authenticate();
+    await deletingRejectedToken;
+    await SecureStore.setItemAsync(AUTH_TOKEN_KEY, token);
+    await AsyncStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
+    await AsyncStorage.removeItem(AUTH_SKIP_KEY);
+    setState({ token, user, skippedLocalOnly: false, isReady: true });
+
+    try {
+      await useConfigStore.getState().loadConfig();
+      await (await import('./listeningStatsStore')).useListeningStatsStore.getState().load();
+      await (await import('./downloadStore')).useDownloadStore.getState().loadDownloads();
+    } catch {
+      // La sesión ya está disponible aunque falle la carga de datos locales.
+    }
+  } finally {
+    setState({ isLoading: false });
+  }
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -40,16 +71,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const user = userRaw ? (JSON.parse(userRaw) as AuthUser) : null;
 
       if (token) {
-        // Publish cached session immediately so requests can use Bearer
-        set({ token, user: user || null });
         let verifiedUser: AuthUser | undefined;
         try {
           verifiedUser = (await authApi.me(token)).user;
         } catch (error) {
           // Reachability does not tell us whether the account API accepted this token.
           if (isSessionRejected(error)) {
-            await SecureStore.deleteItemAsync(AUTH_TOKEN_KEY);
             set({ token: null, user, skippedLocalOnly: skip, isReady: true });
+            await deleteRejectedToken();
             return;
           }
         }
@@ -82,63 +111,21 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  login: async (email: string, password: string) => {
-    set({ isLoading: true });
-    try {
-      const { token, user } = await authApi.login(email.trim().toLowerCase(), password);
-      await SecureStore.setItemAsync(AUTH_TOKEN_KEY, token);
-      await AsyncStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
-      await AsyncStorage.removeItem(AUTH_SKIP_KEY);
-      await useConfigStore.getState().loadConfig();
-
-      await (await import('./listeningStatsStore')).useListeningStatsStore.getState().load();
-      await (await import('./downloadStore')).useDownloadStore.getState().loadDownloads();
-      set({ token, user, skippedLocalOnly: false, isLoading: false, isReady: true });
-    } catch (e) {
-      set({ isLoading: false });
-      throw e;
-    }
-  },
+  login: (email, password) => signIn(() => authApi.login(email.trim().toLowerCase(), password)),
 
   /**
    * Adopta una sesión emitida por el emparejamiento de TV. No hay contraseña
    * de por medio: el token ya es la credencial, y se persiste igual que el de
    * un login normal para que el resto de la app no distinga el origen.
    */
-  loginWithDeviceToken: async (token: string) => {
-    set({ isLoading: true });
-    try {
-      const { user } = await authApi.me(token);
-      await SecureStore.setItemAsync(AUTH_TOKEN_KEY, token);
-      await AsyncStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
-      await AsyncStorage.removeItem(AUTH_SKIP_KEY);
-      await useConfigStore.getState().loadConfig();
+  loginWithDeviceToken: (token) => signIn(async () => ({ token, user: (await authApi.me(token)).user })),
 
-      await (await import('./listeningStatsStore')).useListeningStatsStore.getState().load();
-      await (await import('./downloadStore')).useDownloadStore.getState().loadDownloads();
-      set({ token, user, skippedLocalOnly: false, isLoading: false, isReady: true });
-    } catch (e) {
-      set({ isLoading: false });
-      throw e;
-    }
-  },
+  register: (email, name, password) => signIn(() => authApi.register(email.trim().toLowerCase(), name.trim(), password)),
 
-  register: async (email: string, name: string, password: string) => {
-    set({ isLoading: true });
-    try {
-      const { token, user } = await authApi.register(email.trim().toLowerCase(), name.trim(), password);
-      await SecureStore.setItemAsync(AUTH_TOKEN_KEY, token);
-      await AsyncStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
-      await AsyncStorage.removeItem(AUTH_SKIP_KEY);
-      await useConfigStore.getState().loadConfig();
-
-      await (await import('./listeningStatsStore')).useListeningStatsStore.getState().load();
-      await (await import('./downloadStore')).useDownloadStore.getState().loadDownloads();
-      set({ token, user, skippedLocalOnly: false, isLoading: false, isReady: true });
-    } catch (e) {
-      set({ isLoading: false });
-      throw e;
-    }
+  invalidateSession: async (token) => {
+    if (get().token !== token) return;
+    set({ token: null });
+    await deleteRejectedToken();
   },
 
   skipToLocalOnly: async () => {
@@ -164,5 +151,5 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ user: null, token: null, skippedLocalOnly: false });
   },
 
-  isAdmin: () => get().user?.role === 'admin',
+  isAdmin: () => Boolean(get().token) && get().user?.role === 'admin',
 }));
