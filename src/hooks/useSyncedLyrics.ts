@@ -5,9 +5,11 @@ import { usePlayerStore } from '../store/playerStore';
 import { useNetworkStore } from '../store/networkStore';
 import { useDownloadStore } from '../store/downloadStore';
 import { useLyricsStore } from '../store/lyricsStore';
+import { useAuthStore } from '../store/authStore';
+import { useConfigStore } from '../store/configStore';
 import { LyricsService } from '../services/LyricsService';
 import { isTelevision } from '../services/television';
-import { activeLyricIndex, type LyricLine, type LyricsFormat } from '../services/lyrics';
+import { activeLyricIndex, type LyricLine, type LyricsFormat, type SavedLyric } from '../services/lyrics';
 import type { Song } from '../types';
 export type { LyricsFormat } from '../services/lyrics';
 
@@ -22,6 +24,7 @@ export interface SyncedLyricsState {
     error: string | null;
     warning: string | null;
     instrumental: boolean;
+    savedLyric: SavedLyric | null;
     activeIndex: number;
     isSynced: boolean;
     reload: () => void;
@@ -66,6 +69,9 @@ export function startLyricsProgress(enabled: boolean, onPosition: (seconds: numb
 
 export function useSyncedLyrics(song: Song | null, enabled: boolean): SyncedLyricsState {
     const isOffline = useNetworkStore(s => s.isOffline);
+    const token = useAuthStore(s => s.token);
+    useAuthStore(s => s.user?.id);
+    useConfigStore(s => s.serverConfig);
     const state = useLyricsStore();
     const key = song ? LyricsService.songKey(song) : '';
     const matches = key === state.songKey;
@@ -80,8 +86,18 @@ export function useSyncedLyrics(song: Song | null, enabled: boolean): SyncedLyri
     const reload = useCallback(() => { if (song && enabled) void loadSong(song, !isOffline, true); }, [key, enabled, isOffline, loadSong]);
 
     useEffect(() => {
-        if (enabled && foreground) void loadSong(song, !isOffline);
-    }, [key, enabled, foreground, isOffline, loadSong]);
+        if (!enabled || !foreground) return;
+        const update = () => {
+            if (song && !isOffline && LyricsService.canSync(song)) void state.refreshSavedSong(song);
+        };
+        const current = useLyricsStore.getState();
+        const reuse = key === current.songKey && current.allowNetwork === !isOffline;
+        void loadSong(song, !isOffline);
+        if (!song || isOffline || !LyricsService.canSync(song)) return;
+        if (reuse) update();
+        const timer = setInterval(update, 60_000);
+        return () => clearInterval(timer);
+    }, [key, enabled, foreground, isOffline, token, loadSong, state.refreshSavedSong]);
 
     useEffect(() => {
         if (!isTelevision && response && song) {
@@ -101,6 +117,7 @@ export function useSyncedLyrics(song: Song | null, enabled: boolean): SyncedLyri
         isLoading: enabled && !!song && (!matches || state.isLoading), isRefreshing: matches && state.isRefreshing,
         error: response ? null : error, warning: response?.warning || (response ? error : null),
         instrumental: !!response?.instrumental,
+        savedLyric: response?.savedLyric ?? null,
         activeIndex: isSynced ? activeIndex : -1, isSynced,
         reload, forceRefresh: reload,
     };

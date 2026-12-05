@@ -14,6 +14,7 @@ import com.subsonic.player.stems.PreparationService
 import com.subsonic.player.stems.StemAudio
 import java.io.File
 import java.io.InterruptedIOException
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
@@ -228,6 +229,52 @@ internal class WhisperPreparation(
         val info = ActivityManager.MemoryInfo()
         memory.getMemoryInfo(info)
         return !info.lowMemory && info.availMem > info.threshold + 280L * 1024 * 1024
+    }
+
+    fun lyricsStatus(): String = model.status().put("supported", supported).toString()
+
+    fun downloadLyricsModel() = model.download { supported }
+
+    fun transcribeLyrics(key: String, uri: Uri, cancelled: () -> Boolean): String {
+        require(key.matches(Regex("[a-f0-9]{32}")) && uri.scheme in listOf("file", "content"))
+        check(supported) { "Whisper para letras requiere Android de 64 bits." }
+        check(hasMemory()) { "No hay memoria suficiente para generar la letra." }
+        check(!StemAudio.busy(audio)) { "Pausa la reproducción para generar la letra." }
+        var result: String? = null
+        MashupResources.transcribe {
+            var nextAudioCheck = 0L
+            var playing = false
+            val abort = {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now >= nextAudioCheck) {
+                    playing = StemAudio.busy(audio)
+                    nextAudioCheck = now + 120
+                }
+                cancelled() || MashupResources.waiting || MashupResources.preview || playing
+            }
+            val modelFile = model.checkedFile(abort)
+            result = RustAutoMix.withLocalPath(context, uri) { source ->
+                val digest = MessageDigest.getInstance("SHA-256")
+                File(source).inputStream().use { input ->
+                    val buffer = ByteArray(65536)
+                    while (true) {
+                        if (abort()) throw InterruptedIOException("Se interrumpió la generación de la letra.")
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        digest.update(buffer, 0, read)
+                    }
+                }
+                val fingerprint = digest.digest().joinToString("") { "%02x".format(it) }
+                try {
+                    WhisperNative.transcribe(RustAutoMix.database(context), key, source, fingerprint,
+                        stemDirectory(uri, source)?.path, modelFile.path, WhisperControl(abort) {})
+                } catch (error: Exception) {
+                    if (abort()) throw InterruptedIOException("Se interrumpió la generación de la letra.")
+                    throw error
+                }
+            }
+        }
+        return checkNotNull(result) { "El motor de audio está ocupado. Vuelve a intentarlo." }
     }
 
     private fun execute(key: String, job: Job, stopped: () -> Boolean, report: (Int) -> Unit) =

@@ -19,6 +19,7 @@ final class MashupModule: NSObject {
   private var sessions: [String: Session] = [:]
   private var languageScope: String?
   private var recognition: [String: LanguageJob] = [:]
+  private var lyricsJob: (id: String, work: AudioWork)?
   private let defaults = UserDefaults.standard
   private let model = NativeAudio.models.appendingPathComponent("ggml-tiny-q5_1.bin")
   private let modelBytes = 32_152_673
@@ -41,6 +42,7 @@ final class MashupModule: NSObject {
         guard let self else { return }
         for session in self.sessions.values { session.work.cancel() }
         for job in self.recognition.values where job.state == "processing" { job.work.cancel() }
+        self.lyricsJob?.work.cancel()
         for key in self.sessions.keys { _ = AudioPreview.shared.control("mashup:" + key, "stop") }
     }
   }
@@ -299,6 +301,43 @@ final class MashupModule: NSObject {
     default: rejecter("whisper", "Acción de modelo inválida", nil); return
     }
     resolver(nil)
+  }
+
+  @objc func lyricsWhisperStatus(_ resolver: RCTPromiseResolveBlock, rejecter: RCTPromiseRejectBlock) {
+    do {
+      resolver(try NativeAudio.json(["supported": modelPresent, "state": modelPresent ? "installed" : "missing"]))
+    } catch { rejecter("lyrics", error.localizedDescription, error) }
+  }
+
+  @objc func generateLyrics(_ scope: String, uri: String, id: String,
+                            resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+    guard modelPresent, UIApplication.shared.applicationState == .active else {
+      rejecter("lyrics", "Se requiere Tiny Q5_1 y la app en primer plano.", nil)
+      return
+    }
+    guard lyricsJob == nil else { rejecter("lyrics", "Ya se está generando otra letra.", nil); return }
+    let work = AudioWork()
+    lyricsJob = (id, work)
+    NativeAudio.work.async {
+      let result = Result {
+        let path = try NativeAudio.file(uri).path
+        let identity = try NativeAudio.rust("fingerprint", ["audio": path], work: work) as? AudioJSON
+        guard let fingerprint = identity?["sha256"] as? String else { throw AudioFailure.message("No se pudo identificar el audio.") }
+        return try NativeAudio.rust("whisper", ["scope": scope, "audio": path, "fingerprint": fingerprint,
+                                                "model": self.model.path], work: work)
+      }
+      DispatchQueue.main.async {
+        if self.lyricsJob?.work === work { self.lyricsJob = nil }
+        switch result {
+        case .success(let evidence): resolver(evidence)
+        case .failure(let error): rejecter("lyrics", error.localizedDescription, error)
+        }
+      }
+    }
+  }
+
+  @objc func cancelLyricsWhisper(_ id: String) {
+    if lyricsJob?.id == id { lyricsJob?.work.cancel() }
   }
 
   @objc func queueWhisper(_ scope: String, uri: String, fingerprint: String, title: String, automatic: Bool,

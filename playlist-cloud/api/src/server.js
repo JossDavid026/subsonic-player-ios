@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { Pool } from 'pg';
 import { WebSocketServer } from 'ws';
 import { ensureListeningSchema, registerListeningRoutes } from './listening.js';
+import { ensureLyricsSchema, registerLyricsRoutes } from './lyrics.js';
 import { registerTvRemoteRoutes } from './tvRemote.js';
 
 import { getClientIp } from './security/clientIp.js';
@@ -419,6 +420,7 @@ async function ensureSchema() {
   `);
 
   await ensureListeningSchema(pool);
+  await ensureLyricsSchema(pool);
 
   /* DEVICES_SCHEMA_v1 */
   await pool.query(`
@@ -1972,6 +1974,7 @@ app.delete('/v1/playlists/:id/tracks/:index', async (req, res) => {
 
 
 registerListeningRoutes(app, pool);
+registerLyricsRoutes(app, pool);
 registerTvRemoteRoutes(app, pool);
 
 /* DEVICES_ROUTES_v1 */

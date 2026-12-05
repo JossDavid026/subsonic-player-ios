@@ -42,6 +42,7 @@ function lyricsFixture({ enabled = true, playing = true, state = 'active', hold 
     'react': {}, 'react-native': { AppState: clock.app },
     'react-native-track-player': { getProgress: async () => { calls++; if (pending) await pending; return { position: 12 }; } },
     '../store/playerStore': { usePlayerStore: player }, '../store/networkStore': {}, '../store/downloadStore': {},
+    '../store/authStore': {}, '../store/configStore': {},
     '../store/lyricsStore': {}, '../services/LyricsService': {},
   }, clock.globals);
   const stop = load('src/hooks/useSyncedLyrics.ts').startLyricsProgress(enabled, position => positions.push(position));

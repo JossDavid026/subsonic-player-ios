@@ -23,6 +23,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 @Keep
 class MashupPackage : ReactPackage {
@@ -53,6 +54,10 @@ internal class MashupModule(private val context: ReactApplicationContext) :
     private val languageReader = Executors.newSingleThreadExecutor { task ->
         Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); task.run() }, "Mashup lyrics")
     }
+    private val lyricsWorker = Executors.newSingleThreadExecutor { task ->
+        Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); task.run() }, "Whisper lyrics")
+    }
+    private val lyricsJob = AtomicReference<String?>(null)
     private val preview = MashupPreview(context)
     private val stems = StemLibrary(context)
     private val whisper = WhisperPreparation(context.applicationContext, ::stemDirectory)
@@ -269,6 +274,25 @@ internal class MashupModule(private val context: ReactApplicationContext) :
     @ReactMethod fun whisperModel(scope: String, action: String, promise: Promise) =
         call(promise) { whisper.modelAction(scope, action); null }
 
+    @ReactMethod fun lyricsWhisperStatus(promise: Promise) = call(promise) { whisper.lyricsStatus() }
+
+    @ReactMethod fun downloadLyricsWhisperModel(promise: Promise) = call(promise) { whisper.downloadLyricsModel(); null }
+
+    @ReactMethod fun generateLyrics(scope: String, uri: String, id: String, promise: Promise) {
+        if (!lyricsJob.compareAndSet(null, id)) {
+            promise.reject("LYRICS", "Ya se está generando otra letra.")
+            return
+        }
+        lyricsWorker.execute {
+            call(promise) {
+                try { whisper.transcribeLyrics(scope, Uri.parse(uri)) { lyricsJob.get() != id } }
+                finally { lyricsJob.compareAndSet(id, null) }
+            }
+        }
+    }
+
+    @ReactMethod fun cancelLyricsWhisper(id: String) { lyricsJob.compareAndSet(id, null) }
+
     @ReactMethod fun queueWhisper(scope: String, uri: String, fingerprint: String, title: String,
         automatic: Boolean, promise: Promise) = call(promise) {
         whisper.enqueue(scope, uri, fingerprint, title, automatic); null
@@ -352,6 +376,8 @@ internal class MashupModule(private val context: ReactApplicationContext) :
     override fun onHostDestroy() { main.post { preview.stop() } }
     override fun invalidate() {
         sessions.clear()
+        lyricsJob.set(null)
+        lyricsWorker.shutdown()
         if (PreparationService.optionalQueue === whisper.provider) {
             PreparationService.optionalQueue = null
             whisper.activate("")

@@ -1,11 +1,10 @@
 import { accountStorage as AsyncStorage } from './tvAccountStorage';
 import { subsonicApi } from '../api/subsonic';
-import type { Song } from '../types';
-import { cleanLyricsTitle, primaryLyricsArtist, lyricsFromLrclib, lyricsFromOvh, lyricsFromSubsonic, rankLyricsCandidate, type LyricsResponse } from './lyrics';
+import { cleanLyricsTitle, primaryLyricsArtist, lyricsFromLrclib, lyricsFromOvh, lyricsFromSubsonic, rankLyricsCandidate, type LyricsDraft, type LyricsResponse } from './lyrics';
 import { LyricsProviderClient } from './LyricsProviderClient';
+import { fetchSavedLyric, readCachedLyric, savedLyricsScope, saveOwnLyric, type LyricsSong } from './SavedLyrics';
 export type { LyricLine, LyricsResponse } from './lyrics';
 
-type LyricsSong = Pick<Song, 'id' | 'title' | 'artist' | 'album'> & Partial<Pick<Song, 'duration'>>;
 const CACHE_PREFIX = '@lyrics_cache:';
 const DAY = 86_400_000;
 const CACHE_LOOKUP_REVISION = 1;
@@ -17,11 +16,16 @@ export class LyricsService {
     private static ovh = new LyricsProviderClient('lyrics.ovh', 'https://api.lyrics.ovh/v1/');
 
     static songKey(song: LyricsSong): string {
+        const scope = savedLyricsScope(song);
+        return JSON.stringify([scope.owner, scope.trackKey, this.providerKey(song)]);
+    }
+
+    private static providerKey(song: LyricsSong): string {
         const config = subsonicApi.getConfig();
         return JSON.stringify([config?.url || '', config?.username || '', song.id, song.title, song.artist, song.album, song.duration || 0]);
     }
 
-    private static cacheKey(song: LyricsSong): string { return `${CACHE_PREFIX}v2:${this.songKey(song)}`; }
+    private static cacheKey(song: LyricsSong): string { return `${CACHE_PREFIX}v2:${this.providerKey(song)}`; }
     private static legacyCacheKey(song: LyricsSong): string {
         return CACHE_PREFIX + [song.id, song.title, song.artist, song.album]
             .map(part => String(part || '').trim().toLowerCase().replace(/\s+/g, ' ')).join('|');
@@ -88,6 +92,10 @@ export class LyricsService {
     }
 
     static async getCachedLyrics(song: LyricsSong): Promise<LyricsResponse | null> {
+        return await readCachedLyric(savedLyricsScope(song)) || this.getCachedProviderLyrics(song);
+    }
+
+    private static async getCachedProviderLyrics(song: LyricsSong): Promise<LyricsResponse | null> {
         try {
             const current = await AsyncStorage.getItem(this.cacheKey(song));
             const raw = current || await AsyncStorage.getItem(this.legacyCacheKey(song));
@@ -106,20 +114,49 @@ export class LyricsService {
     }
 
     static async cacheLyrics(song: LyricsSong, lyrics: LyricsResponse): Promise<boolean> {
+        return this.cacheProviderLyrics(this.cacheKey(song), lyrics);
+    }
+
+    private static async cacheProviderLyrics(key: string, lyrics: LyricsResponse): Promise<boolean> {
         try {
-            await AsyncStorage.setItem(this.cacheKey(song), JSON.stringify({ ...lyrics, warning: undefined, cachedAt: Date.now(), lookupRevision: CACHE_LOOKUP_REVISION }));
+            await AsyncStorage.setItem(key, JSON.stringify({ ...lyrics, warning: undefined, cachedAt: Date.now(), lookupRevision: CACHE_LOOKUP_REVISION }));
             return true;
         } catch { return false; }
     }
 
     static async hasCachedLyrics(song: LyricsSong): Promise<boolean> { return Boolean(await this.getCachedLyrics(song)); }
 
+    static canSync(song: LyricsSong): boolean {
+        const scope = savedLyricsScope(song);
+        return scope.remote && !!scope.token;
+    }
+
+    static fetchSavedLyrics(song: LyricsSong): Promise<LyricsResponse | null> {
+        return fetchSavedLyric(savedLyricsScope(song));
+    }
+
+    static saveLyrics(song: LyricsSong, draft: LyricsDraft, revision: number, online: boolean) {
+        return saveOwnLyric(savedLyricsScope(song), draft, revision, online);
+    }
+
     static async fetchLyricsForSong(song: LyricsSong, options?: { allowNetwork?: boolean; preferCache?: boolean; forceRefresh?: boolean }): Promise<LyricsResponse | null> {
-        const cached = await this.getCachedLyrics(song);
-        if (options?.allowNetwork === false) return cached;
+        const key = this.songKey(song);
+        const providerKey = this.cacheKey(song);
+        const scope = savedLyricsScope(song);
+        const saved = await readCachedLyric(scope);
+        if (options?.allowNetwork === false) return saved || this.getCachedProviderLyrics(song);
+        try {
+            const shared = await fetchSavedLyric(scope);
+            if (shared) return shared;
+        } catch {
+            if (saved) return { ...saved, warning: NETWORK_WARNING };
+        }
+        if (saved) return saved;
+        if (key !== this.songKey(song)) return null;
+        const cached = await this.getCachedProviderLyrics(song);
         const fresh = cached?.cachedAt && Date.now() - cached.cachedAt < (cached.syncedLyrics ? 30 * DAY : DAY);
         if (cached && fresh && options?.preferCache !== false && !options?.forceRefresh) return cached;
-        const key = this.songKey(song);
+        if (key !== this.songKey(song)) return null;
         const existing = this.inflight.get(key);
         if (existing) return existing;
         const request = this.loadFromProviders(song).then(async response => {
@@ -127,7 +164,7 @@ export class LyricsService {
             if (cached?.syncedLyrics && !response.syncedLyrics) {
                 return { ...cached, warning: 'Se conserva la letra sincronizada guardada; no se encontró una versión sincronizada nueva.' };
             }
-            const saved = await this.cacheLyrics(song, response);
+            const saved = await this.cacheProviderLyrics(providerKey, response);
             return { ...response, cachedAt: saved ? Date.now() : undefined,
                 warning: saved ? undefined : 'La letra se puede leer, pero no se pudo guardar para usarla sin conexión.' };
         }).catch(error => {

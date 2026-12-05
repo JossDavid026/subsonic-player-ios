@@ -1,8 +1,10 @@
-import React, { useEffect, useRef, useCallback } from 'react';
+import React, { useEffect, useRef, useCallback, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, type LayoutChangeEvent, type TextStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useThemeStore, usePlayerStore, useNetworkStore, useDownloadStore } from '../store';
 import { EmptyStateCard } from './EmptyStateCard';
+import { LyricsEditor, type LyricsEditorSeed } from './LyricsEditor';
+import { LyricsService } from '../services/LyricsService';
 import type { Song } from '../types';
 import type { SyncedLyricsState } from '../hooks/useSyncedLyrics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -36,6 +38,7 @@ function inactiveLyricDefocusStyle(distance: number, textSecondary: string): Tex
 export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, currentSong, lyricsState }) => {
   const { currentTheme } = useThemeStore();
   const { seekTo } = usePlayerStore();
+  const radioPrivate = usePlayerStore(state => state.player.radioPrivate);
   const isOffline = useNetworkStore((state) => state.isOffline);
   const hasOfflineLyrics = useDownloadStore((state) => currentSong ? state.hasOfflineLyrics(currentSong.id) : false);
   const insets = useSafeAreaInsets();
@@ -56,7 +59,20 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, curr
     warning,
     instrumental,
     provider,
+    savedLyric,
   } = lyricsState;
+  const [editor, setEditor] = useState<LyricsEditorSeed | null>(null);
+  const canEdit = currentSong && !radioPrivate && !isLoading && (savedLyric || lyricsFormat !== 'synced');
+  const openEditor = () => {
+    if (!currentSong) return;
+    setEditor({
+      song: currentSong,
+      songKey: LyricsService.songKey(currentSong),
+      content: savedLyric?.content ?? lyrics?.[0]?.text ?? '',
+      revision: savedLyric?.revision ?? 0,
+      origin: savedLyric?.origin ?? 'manual',
+    });
+  };
 
   const scrollViewRef = useRef<ScrollView>(null);
   const activeIndexRef = useRef(-1);
@@ -257,6 +273,18 @@ export const LyricsModal: React.FC<LyricsModalProps> = ({ visible, onClose, curr
           })}
         </ScrollView>
       )}
+      {canEdit ? (
+        <View style={[styles.editBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+          <TouchableOpacity accessibilityRole="button" onPress={openEditor}
+            style={[styles.editButton, { backgroundColor: currentTheme.colors.surface }]}>
+            <Ionicons name={lyrics?.length ? 'create-outline' : 'add'} size={20} color={currentTheme.colors.primary} />
+            <Text style={[styles.editLabel, { color: currentTheme.colors.text }]}>
+              {savedLyric ? 'Editar letra' : lyrics?.length ? 'Añadir tiempos' : 'Agregar letra'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+      {editor ? <LyricsEditor seed={editor} onClose={() => setEditor(null)} /> : null}
     </View>
   );
 };
@@ -304,6 +332,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 12,
   },
+  editBar: { alignItems: 'center', paddingHorizontal: 20, paddingTop: 8 },
+  editButton: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 18, borderRadius: 12 },
+  editLabel: { fontSize: 14, fontWeight: '700' },
   refreshButton: {
     flexDirection: 'row',
     alignItems: 'center',

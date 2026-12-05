@@ -1,19 +1,24 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createLoader } = require('./helpers/load-typescript.cjs');
-const { parseSyncedLyrics, activeLyricIndex, rankLyricsCandidate, lyricsFromSubsonic, lyricsFromLrclib, lyricsFromOvh } = createLoader()('src/services/lyrics.ts');
+const { parseSyncedLyrics, activeLyricIndex, rankLyricsCandidate, lyricsFromSubsonic, lyricsFromLrclib, lyricsFromOvh,
+  createLyricsDraft, nextUntimedLyric, stampNextLyric, lyricsFromWhisper } = createLoader()('src/services/lyrics.ts');
 const song = { id: 'one', title: 'Canción', artist: 'Artista', album: 'Álbum', duration: 180 };
 const record = { trackName: song.title, artistName: song.artist, albumName: song.album, duration: 180, syncedLyrics: '[00:02]Verso uno\n[00:04.250]Verso dos', plainLyrics: 'Verso uno\nVerso dos' };
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
 const isLrclib = url => new URL(url).hostname === 'lrclib.net';
 const backupRecord = { lyrics: 'Verso de respaldo\nSegunda línea' };
+const providerCacheKey = '@lyrics_cache:v2:' + JSON.stringify([
+  'https://music.test', 'user', song.id, song.title, song.artist, song.album, song.duration,
+]);
 const expectedUserAgent = `SubsonicPlayer/${require('../app.json').expo.version} (+https://github.com/DavidGC026/subsonic-player)`;
-function fixture(fetcher = async () => json(null, 404), server = async () => [], globals = {}) {
+function fixture(fetcher = async () => json(null, 404), server = async () => [], globals = {}, account = {}) {
   const storage = new Map();
   const calls = [];
   const load = createLoader({
     '@react-native-async-storage/async-storage': { getItem: async key => storage.get(key) || null, setItem: async (key, value) => storage.set(key, value) },
     '../api/subsonic': { subsonicApi: { getConfig: () => ({ url: 'https://music.test', username: 'user' }), getLyricsBySongId: server } },
+    '../store/authStore': { useAuthStore: { getState: () => account } },
   }, { ...globals, fetch: async (...args) => { calls.push(args[0]); return fetcher(...args); } });
   return { service: load('src/services/LyricsService.ts').LyricsService, load, storage, calls };
 }
@@ -24,6 +29,31 @@ test('LRC admite marcas múltiples, sin decimales, milisegundos, offset y silenc
   assert.equal(activeLyricIndex(lines, 0), -1);
   assert.equal(activeLyricIndex(lines, 9.5), 1);
   assert.equal(activeLyricIndex(lines, 1), 0); // retroceder también recalcula
+});
+
+test('el editor admite texto, marcas tomadas del reproductor y LRC con marcas múltiples', () => {
+  const plain = 'Verso uno\n\nVerso dos';
+  assert.equal(createLyricsDraft(plain, 'manual').format, 'plain');
+  const partial = stampNextLyric(plain, 2.125);
+  assert.equal(nextUntimedLyric(partial), 'Verso dos');
+  assert.throws(() => createLyricsDraft(partial, 'manual'), /cada verso/);
+  const draft = createLyricsDraft(stampNextLyric(partial, 63.01), 'manual');
+  assert.equal(draft.format, 'lrc');
+  assert.deepEqual(parseSyncedLyrics(draft.content), [{ time: 2.125, text: 'Verso uno' }, { time: 63.01, text: 'Verso dos' }]);
+  assert.deepEqual(parseSyncedLyrics('[00:04][01:04]Repite [00:10]'), [
+    { time: 4, text: 'Repite [00:10]' }, { time: 64, text: 'Repite [00:10]' },
+  ]);
+});
+
+test('Whisper convierte segmentos completos en versos LRC con sus tiempos', () => {
+  const evidence = { source: 'whisper', state: 'ready', observations: [
+    { kind: 'segment', startSeconds: 7.2, text: ' Estribillo\n' },
+    { kind: 'word', startSeconds: 3, text: 'Primer' },
+    { kind: 'segment', startSeconds: 3, text: 'Primer verso' },
+    { kind: 'segment', startSeconds: -1, text: 'Inválido' },
+  ] };
+  assert.equal(lyricsFromWhisper(evidence), '[00:03.000]Primer verso\n[00:07.200]Estribillo');
+  assert.equal(lyricsFromWhisper({ ...evidence, state: 'partial' }), '');
 });
 
 test('la búsqueda exige título y artista, respeta la grabación y admite acentos/créditos', () => {
@@ -64,6 +94,47 @@ test('las letras del servidor evitan consultar LRCLIB', async () => {
   assert.equal(await service.hasCachedLyrics(song), true);
 });
 
+test('la letra propia viaja por la cuenta, precede a los proveedores y queda disponible sin red', async () => {
+  const rows = new Map();
+  const cloud = async (url, init) => {
+    const key = init.headers.Authorization + new URL(url).pathname;
+    if (init.method === 'PUT') {
+      const { expectedRevision, ...draft } = JSON.parse(init.body);
+      const previous = rows.get(key);
+      if (expectedRevision !== (previous?.revision ?? 0)) return json({ revision: previous.revision }, 409);
+      rows.set(key, { ...draft, revision: expectedRevision + 1 });
+    }
+    return json({ lyrics: rows.get(key) ?? null });
+  };
+  const account = { user: { id: 'a' }, token: 'session-a' };
+  const mobile = fixture(cloud, undefined, {}, account);
+  const television = fixture(cloud, async () => { assert.fail('Playlist-cloud debe ganar a los proveedores'); }, {}, account);
+  const draft = createLyricsDraft('[00:03.200]Verso de prueba', 'whisper');
+  assert.equal((await mobile.service.saveLyrics(song, draft, 0, true)).savedLyric.revision, 1);
+  assert.equal((await television.service.fetchLyricsForSong(song)).provider, 'Whisper');
+  assert.equal((await television.service.fetchLyricsForSong(song, { allowNetwork: false })).syncedLyrics[0].time, 3.2);
+  const changed = createLyricsDraft('Letra corregida', 'manual');
+  await mobile.service.saveLyrics(song, changed, 1, true);
+  assert.equal((await television.service.fetchSavedLyrics(song)).plainLyrics, changed.content);
+  await assert.rejects(television.service.saveLyrics(song, draft, 1, true), { revision: 2 });
+  await assert.rejects(television.service.saveLyrics(song, draft, 2, false), /Conéctate/);
+  assert.equal((await television.service.getCachedLyrics(song)).savedLyric.revision, 2);
+  account.user = { id: 'b' };
+  account.token = 'session-b';
+  assert.equal(await television.service.getCachedLyrics(song), null);
+  assert.equal(await television.service.fetchSavedLyrics(song), null);
+});
+
+test('una letra de un archivo local se guarda offline y sobrevive al cambio de ID del escáner', async () => {
+  const { service, calls } = fixture();
+  const local = { ...song, id: 'local-72', path: 'file:///music/shared.mp3' };
+  const draft = createLyricsDraft('Verso local', 'manual');
+  assert.equal((await service.saveLyrics(local, draft, 0, false)).plainLyrics, draft.content);
+  assert.equal((await service.getCachedLyrics({ ...local, id: 'local-19' })).plainLyrics, draft.content);
+  assert.equal(await service.getCachedLyrics({ ...local, path: 'file:///music/other.mp3' }), null);
+  assert.deepEqual(calls, []);
+});
+
 test('identifica la app para obtener letra sincronizada cuando LRCLIB rechaza el cliente genérico de Android', async () => {
   const { service, calls } = fixture(async (url, { headers }) => {
     if (!isLrclib(url)) return json(backupRecord);
@@ -90,8 +161,7 @@ test('mantiene la identificación al buscar por metadatos, palabras y en el resp
 
 test('revalida el respaldo plano de versiones anteriores para recuperar sincronización al actualizar la app', async () => {
   const { service, calls, storage } = fixture(async () => json(record));
-  const key = '@lyrics_cache:v2:' + service.songKey(song);
-  storage.set(key, JSON.stringify({ syncedLyrics: null, plainLyrics: backupRecord.lyrics, provider: 'lyrics.ovh', cachedAt: Date.now() }));
+  storage.set(providerCacheKey, JSON.stringify({ syncedLyrics: null, plainLyrics: backupRecord.lyrics, provider: 'lyrics.ovh', cachedAt: Date.now() }));
   const offline = await service.fetchLyricsForSong(song, { allowNetwork: false });
   assert.equal(offline.plainLyrics, backupRecord.lyrics);
   assert.equal(calls.length, 0);
@@ -306,7 +376,7 @@ test('pantalla y widget comparten también la consulta al respaldo', async () =>
 
 test('caché corrupta o vacía no bloquea búsquedas futuras', async () => {
   const { service, storage } = fixture(async () => json(record));
-  storage.set('@lyrics_cache:v2:' + service.songKey(song), JSON.stringify({ syncedLyrics: [{ time: 'bad', text: 'Wrong' }] }));
+  storage.set(providerCacheKey, JSON.stringify({ syncedLyrics: [{ time: 'bad', text: 'Wrong' }] }));
   assert.equal(await service.getCachedLyrics(song), null);
   assert.equal((await service.fetchLyricsForSong(song)).format, 'synced');
 });
