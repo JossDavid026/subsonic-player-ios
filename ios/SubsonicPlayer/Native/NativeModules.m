@@ -1,6 +1,11 @@
 #import <React/RCTBridgeModule.h>
 #import <React/RCTEventEmitter.h>
 
+@interface RCT_EXTERN_MODULE(SubsonicPlaybackPitch, NSObject)
+RCT_EXTERN_METHOD(getPlaybackPitch:(NSString *)key resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(setPlaybackPitch:(NSString *)key semitones:(NSInteger)semitones resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+@end
+
 @interface RCT_EXTERN_MODULE(OfflineStems, RCTEventEmitter)
 RCT_EXTERN_METHOD(status:(NSString *)uri resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(stemSongStatus:(NSString *)uri songId:(NSString *)songId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)

@@ -1,6 +1,8 @@
 //! Allocation-free stereo DSP. All state is owned by the caller.
 
 pub mod enhancement;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pitch;
 
 use automix_core::Frame;
 use std::f32::consts::{FRAC_PI_2, TAU};

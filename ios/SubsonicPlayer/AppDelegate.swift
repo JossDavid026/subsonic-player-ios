@@ -14,6 +14,7 @@ public class AppDelegate: ExpoAppDelegate {
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     _ = PlaybackEffects.shared
+    _ = PlaybackPitchIOS.shared
     AudioProcessingModule.applySound()
     BackgroundAudioTransfers.shared.restore()
     let delegate = ReactNativeDelegate()

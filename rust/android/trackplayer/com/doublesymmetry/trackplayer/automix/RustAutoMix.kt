@@ -39,6 +39,12 @@ object RustAutoMix {
         output: java.nio.ByteBuffer, inputOffset: Int, outputOffset: Int,
         count: Int, channels: Int, flags: Int): Boolean
 
+    @JvmStatic external fun pitchCreate(rate: Int, semitones: Int): Long
+    @JvmStatic external fun pitchLatency(handle: Long): Int
+    @JvmStatic external fun pitchDestroy(handle: Long)
+    @JvmStatic external fun pitchProcess(handle: Long, input: java.nio.ByteBuffer, output: java.nio.ByteBuffer,
+        offset: Int, bytes: Int, channels: Int, semitones: Int): Boolean
+
     @JvmStatic external fun openLiveStems(directory: String, source: String): Long
     @JvmStatic external fun closeLiveStems(handle: Long)
     @JvmStatic external fun mixLiveStems(handle: Long, output: java.nio.ByteBuffer, bytes: Int,

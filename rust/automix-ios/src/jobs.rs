@@ -35,6 +35,19 @@ pub fn run(request: &Value, progress: impl Fn(i32) -> bool) -> Result<Value> {
             crate::audio::decode_wav(path(request, "audio")?, path(request, "output")?, &progress)?;
             Ok(Value::Null)
         }
+        "playbackPitch" => {
+            let semitones = request["semitones"]
+                .as_i64()
+                .filter(|s| (-6..=6).contains(s))
+                .ok_or("Tono fuera de rango")? as i32;
+            crate::audio::render_pitch(
+                path(request, "audio")?,
+                path(request, "output")?,
+                semitones,
+                &progress,
+            )?;
+            Ok(Value::Null)
+        }
         "separate" => separate(request, progress),
         "stemDirectory" => Ok(json!(stem_directory(request)?)),
         "stemMix" => {

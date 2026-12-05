@@ -197,3 +197,41 @@ patch(path.join(source, 'service/MusicService.kt'), [
     ['            player.playWhenReady = value', `            if (value) ${stemsGate}.beforePlay()
             player.playWhenReady = value`],
 ], stemsMarker);
+
+const pitchMarker = '// Subsonic playback pitch';
+patch(path.join(source, 'service/MusicService.kt'), [
+    ['    fun soundEnhancementConfiguration(): Bundle', `    ${pitchMarker}
+    fun playbackPitchStatus(key: String): Bundle = autoMix?.pitchStatus(key) ?: Bundle().apply {
+        putBoolean("available", false)
+        putInt("semitones", 0)
+    }
+
+    fun setPlaybackPitch(key: String, semitones: Int): Bundle =
+        checkNotNull(autoMix).setPitch(key, semitones)
+
+    fun soundEnhancementConfiguration(): Bundle`],
+], pitchMarker);
+
+patch(moduleSource, [
+    ['    @ReactMethod\n    fun getSoundEnhancement(', `    ${pitchMarker}
+    @ReactMethod
+    fun getPlaybackPitch(key: String, callback: Promise) {
+        scope.launch {
+            if (verifyServiceBoundOrReject(callback)) return@launch
+            callback.resolve(Arguments.fromBundle(musicService.playbackPitchStatus(key)))
+        }
+    }
+
+    @ReactMethod
+    fun setPlaybackPitch(key: String, semitones: Int, callback: Promise) {
+        scope.launch {
+            if (verifyServiceBoundOrReject(callback)) return@launch
+            runCatching { musicService.setPlaybackPitch(key, semitones) }
+                .onSuccess { callback.resolve(Arguments.fromBundle(it)) }
+                .onFailure { callback.reject("playback_pitch", it) }
+        }
+    }
+
+    @ReactMethod
+    fun getSoundEnhancement(`],
+], pitchMarker);

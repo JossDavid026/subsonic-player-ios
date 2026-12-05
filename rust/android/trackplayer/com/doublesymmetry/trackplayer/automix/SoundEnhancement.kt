@@ -18,7 +18,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
 
 /** MusicService owns the settings; each output owns its PCM history and JNI handle. */
-internal class SoundEnhancement(context: Context) {
+internal class SoundEnhancement(context: Context, private val pitch: PlaybackPitch? = null) {
     private val preferences = context.getSharedPreferences("sound-enhancement", Context.MODE_PRIVATE)
     val hrtfAvailable = runCatching { RustAutoMix.enhancementHrtfAvailable() }.getOrDefault(false)
     @Volatile private var flags = encode(
@@ -54,12 +54,18 @@ internal class SoundEnhancement(context: Context) {
             val chainField = DefaultAudioSink::class.java.getDeclaredField("audioProcessorChain")
                 .apply { isAccessible = true }
             val previous = chainField.get(sink) as com.google.android.exoplayer2.audio.AudioProcessorChain
-            val processors = arrayOf<AudioProcessor>(EnhancementAudioProcessor(this)) + previous.audioProcessors
+            val transport = TransportAudioSink(sink)
+            val pitchSink = pitch?.let {
+                runCatching { it.attach(transport, player) }
+                    .onFailure { error -> Log.w(TAG, "Control de tono no disponible", error) }.getOrNull()
+            }
+            val downstream = pitchSink ?: transport
+            val sound = arrayOf<AudioProcessor>(EnhancementAudioProcessor(this)) + previous.audioProcessors
+            val processors = if (pitchSink != null) arrayOf<AudioProcessor>(pitch!!.processor) + sound else sound
             chainField.set(sink, object : com.google.android.exoplayer2.audio.AudioProcessorChain by previous {
                 override fun getAudioProcessors(): Array<AudioProcessor> = processors
             })
-            val transport = TransportAudioSink(sink)
-            rendererSink.set(renderer, transport)
+            rendererSink.set(renderer, downstream)
             transportSink = transport
             if (LiveStemSink.available()) {
                 liveStemsInstalled = runCatching {

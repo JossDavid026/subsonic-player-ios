@@ -3,6 +3,7 @@ use automix_codec::PcmFile;
 use automix_core::{Frame, PcmSource, Personality, TrackAnalysis, plan_adaptive, plan_fallback};
 use automix_decode::Decoder;
 use automix_dsp::enhancement::{Comparison, Enhancement, Hrtf, Settings, SpatialMode};
+use automix_dsp::pitch::PitchShift;
 use automix_dsp::{DjEq, equal_power, mix, stretch_overlap};
 use hound::{SampleFormat, WavSpec, WavWriter};
 use serde_json::{Value, json};
@@ -52,6 +53,100 @@ pub fn decode_wav(input: &Path, output: &Path, progress: &impl Fn(i32) -> bool) 
     }
     writer.finalize()?;
     Ok(())
+}
+
+pub fn render_pitch(
+    input: &Path,
+    output: &Path,
+    semitones: i32,
+    progress: &impl Fn(i32) -> bool,
+) -> Result<()> {
+    const BLOCK: usize = 1024;
+    let mut decoder = Decoder::open(input)?;
+    let rate = decoder.sample_rate().get();
+    let mut shift = PitchShift::new(rate, semitones).ok_or("Tono o frecuencia fuera de rango")?;
+    let mut writer = wav(output, rate)?;
+    let mut skip = shift.latency();
+    let total = decoder.estimated_frames().unwrap_or(0);
+    let mut samples = [[0.0; 2]; BLOCK];
+    let mut shifted = [[0.0; 2]; BLOCK];
+    let mut written = 0;
+    let mut decoded = 0;
+    let mut padding = shift.latency();
+    loop {
+        let mut count = decoder.read_frames(&mut samples)?;
+        if count == 0 {
+            if decoded == 0 {
+                return Err("No hay audio para reproducir".into());
+            }
+            if padding == 0 {
+                break;
+            }
+            count = padding.min(BLOCK);
+            padding -= count;
+            samples[..count].fill([0.0; 2]);
+        } else {
+            decoded += count as u64;
+        }
+        shift.process(&samples[..count], &mut shifted[..count]);
+        let discarded = skip.min(count);
+        skip -= discarded;
+        for &frame in &shifted[discarded..count] {
+            write(&mut writer, frame)?;
+            written += 1;
+        }
+        check(progress, percentage(written, total))?;
+    }
+    writer.finalize()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod pitch_tests {
+    use super::*;
+
+    #[test]
+    fn playback_pitch_transposes_both_directions_and_preserves_frame_count() -> Result<()> {
+        let directory =
+            std::env::temp_dir().join(format!("subsonic-playback-pitch-{}", std::process::id()));
+        std::fs::create_dir_all(&directory)?;
+        let result = (|| {
+            let input = directory.join("original.wav");
+            let output = directory.join("shifted.wav");
+            let rate = 48_000;
+            for frames in [301, 72_013] {
+                let mut writer = wav(&input, rate)?;
+                for index in 0..frames {
+                    let phase = std::f32::consts::TAU * 440.0 * index as f32 / rate as f32;
+                    write(&mut writer, [0.3 * phase.sin(); 2])?;
+                }
+                writer.finalize()?;
+                for semitones in [-6, 6] {
+                    render_pitch(&input, &output, semitones, &|_| true)?;
+                    let mut reader = hound::WavReader::open(&output)?;
+                    assert_eq!(reader.spec().sample_rate, rate);
+                    assert_eq!(reader.duration(), frames);
+                    if frames > rate {
+                        let signal: Vec<_> = reader
+                            .samples::<i16>()
+                            .step_by(2)
+                            .skip(rate as usize / 4)
+                            .take(rate as usize / 2)
+                            .collect::<std::result::Result<_, _>>()?;
+                        let crossings = signal
+                            .windows(2)
+                            .filter(|pair| pair[0] <= 0 && pair[1] > 0)
+                            .count();
+                        let expected = 440.0 * 2.0_f32.powf(semitones as f32 / 12.0);
+                        assert!((crossings as f32 * 2.0 - expected).abs() < 4.0);
+                    }
+                }
+            }
+            Ok(())
+        })();
+        std::fs::remove_dir_all(directory)?;
+        result
+    }
 }
 
 pub fn transition(request: &Value, progress: &impl Fn(i32) -> bool) -> Result<Value> {

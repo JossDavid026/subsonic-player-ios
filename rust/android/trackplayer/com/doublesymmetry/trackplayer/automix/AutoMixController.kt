@@ -38,7 +38,8 @@ class AutoMixController(
         }
     }
     private val preferences = context.getSharedPreferences("automix", Context.MODE_PRIVATE)
-    private val sound = SoundEnhancement(context).also { it.attach(exo) }
+    private val pitch = PlaybackPitch(context)
+    private val sound = SoundEnhancement(context, pitch).also { it.attach(exo) }
     private val main = Handler(Looper.getMainLooper())
     private val worker = ScheduledThreadPoolExecutor(1).apply {
         removeOnCancelPolicy = true
@@ -95,6 +96,19 @@ class AutoMixController(
     }
 
     fun soundConfiguration() = sound.configuration(audible)
+
+    fun pitchStatus(key: String) = pitch.status(key)
+
+    fun setPitch(key: String, semitones: Int): Bundle {
+        pitch.set(key, semitones)
+        if (semitones != 0 && (exo.currentMediaItem.pitchKey() == key || nextPitchKey() == key)) {
+            beforeTransportChange()
+        }
+        return pitch.status(key)
+    }
+
+    private fun nextPitchKey(): String? = exo.nextMediaItemIndex.takeIf { it in 0 until exo.mediaItemCount }
+        ?.let { exo.getMediaItemAt(it).pitchKey() }
 
     fun compareSound(position: Int) = sound.compare(position)
 
@@ -212,6 +226,7 @@ class AutoMixController(
             exo.playbackParameters.pitch != 1f || exo.skipSilenceEnabled) return
         val currentIndex = exo.currentMediaItemIndex
         val nextIndex = exo.nextMediaItemIndex
+        if (pitch.value(exo.currentMediaItem.pitchKey()) != 0 || pitch.value(nextPitchKey()) != 0) return
         val from = key(currentIndex) ?: return
         val to = key(nextIndex) ?: return
         if (from == to) return // Repeat-one stays with the default renderer.

@@ -6,6 +6,9 @@ mod jni_bridge;
 #[cfg(target_os = "android")]
 mod enhancement_jni;
 
+#[cfg(target_os = "android")]
+mod pitch_jni;
+
 #[cfg(all(target_os = "android", feature = "mashup"))]
 mod mashup_jni;
 

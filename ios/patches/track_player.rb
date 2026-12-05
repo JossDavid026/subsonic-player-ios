@@ -1,8 +1,8 @@
 # iOS-only hooks for the AVPlayer transport and the RNTrackPlayer queue.
 module SubsonicTrackPlayer
-  def self.insert(path, anchor, addition)
+  def self.insert(path, anchor, addition, marker = addition)
     source = File.read(path)
-    return if source.include?(addition)
+    return if source.include?(marker)
     raise "Subsonic could not locate the Swift playback hook in #{path}" unless source.scan(anchor).size == 1
 
     updated = source.sub(anchor) { anchor + addition }
@@ -10,17 +10,27 @@ module SubsonicTrackPlayer
     File.write(path, updated)
   end
 
+  def self.replace(path, anchor, replacement)
+    source = File.read(path)
+    return if source.include?(replacement)
+    raise "Subsonic could not locate the Swift pitch hook in #{path}" unless source.scan(anchor).size == 1
+
+    File.chmod(File.stat(path).mode | 0200, path)
+    File.write(path, source.sub(anchor) { replacement })
+  end
+
   def self.install(ios_root, pods_root)
     swift_audio = File.join(pods_root, 'SwiftAudioEx', 'Sources', 'SwiftAudioEx',
                             'AVPlayerWrapper', 'AVPlayerWrapper.swift')
     track_player = File.join(ios_root, '..', 'node_modules', 'react-native-track-player',
                             'ios', 'RNTrackPlayer', 'RNTrackPlayer.swift')
+    track = File.join(File.dirname(track_player), 'Models', 'Track.swift')
     insert(swift_audio, '                    self.avPlayer.replaceCurrentItem(with: item)', <<~'SWIFT')
 
                       NotificationCenter.default.post(name: Notification.Name("SubsonicTrackPlayerItem"),
                                                       object: self.avPlayer, userInfo: ["item": item])
     SWIFT
-    insert(track_player, '    func handleAudioPlayerSecondElapse(seconds: Double) {', <<~'SWIFT')
+    insert(track_player, '    func handleAudioPlayerSecondElapse(seconds: Double) {', <<~'SWIFT', 'let next = player.currentIndex + 1')
 
           let next = player.currentIndex + 1
           if player.repeatMode != .track, player.items.indices.contains(next),
@@ -47,6 +57,47 @@ module SubsonicTrackPlayer
           } else {
               NotificationCenter.default.post(name: Notification.Name("SubsonicTrackPlayerPair"), object: nil)
           }
+    SWIFT
+    insert(track, '        var options: [String: Any] = [:]', <<~'SWIFT')
+
+        options["SubsonicPlaybackPitchKey"] = originalObject["playbackPitchKey"]
+    SWIFT
+    replace(track_player, 'let current = player.currentItem as? Track, let upcoming = player.items[next] as? Track {', <<~'SWIFT'.chomp)
+      let current = player.currentItem as? Track, let upcoming = player.items[next] as? Track,
+           [current, upcoming].allSatisfy({ track in
+               guard let key = track.toObject()["playbackPitchKey"] as? String else { return true }
+               return UserDefaults.standard.integer(forKey: "playback-pitch." + key) == 0
+           }) {
+    SWIFT
+    replace(swift_audio, "    func load() {\n", <<~'SWIFT')
+      private var subsonicPitchLoad = UUID()
+
+      func load() {
+          loadSubsonicPitchAsset()
+      }
+
+      private func loadSubsonicPitchAsset(pitchURL: URL? = nil) {
+    SWIFT
+    replace(swift_audio, '            let pendingAsset = AVURLAsset(url: url, options: urlOptions)', <<~'SWIFT'.chomp)
+      var playbackURL = pitchURL ?? url
+      var assetOptions = urlOptions
+      let songKey = assetOptions?.removeValue(forKey: "SubsonicPlaybackPitchKey") as? String
+      if pitchURL == nil {
+          let load = UUID()
+          subsonicPitchLoad = load
+          let select: (URL) -> Void = { playbackURL = $0 }
+          let apply: (URL) -> Void = { [weak self] source in
+              guard let self = self, self.subsonicPitchLoad == load, let asset = self.asset as? AVURLAsset,
+                    asset.url != source else { return }
+              let position = self.timeToSeekToAfterLoading ?? self.currentTime
+              self.loadSubsonicPitchAsset(pitchURL: source)
+              if position.isFinite && position > 0 { self.seek(to: position) }
+          }
+          NotificationCenter.default.post(name: Notification.Name("SubsonicPlaybackPitchSource"), object: nil,
+              userInfo: ["key": songKey as Any, "url": url, "select": select, "apply": apply,
+                         "options": assetOptions ?? [:]])
+      }
+      let pendingAsset = AVURLAsset(url: playbackURL, options: playbackURL == url ? assetOptions : nil)
     SWIFT
   end
 end

@@ -2,6 +2,7 @@ import AVFoundation
 import CryptoKit
 import Darwin
 import Foundation
+import React
 import UIKit
 
 typealias AudioJSON = [String: Any]
@@ -204,5 +205,225 @@ final class AudioPreview {
     player = nil
     owner = nil
     file = nil
+  }
+}
+
+final class PlaybackPitchIOS {
+  static let shared = PlaybackPitchIOS()
+  private let renderQueue = DispatchQueue(label: "com.subsonic.player.playback-pitch", qos: .userInitiated)
+  private let defaults = UserDefaults.standard
+  private let directory = NativeAudio.cache.appendingPathComponent("PlaybackPitch", isDirectory: true)
+  private var source: Source?
+  private var work: AudioWork?
+  private var transfer: URLSessionDownloadTask?
+  private var currentVariant: URL?
+  private var failure: String?
+
+  private struct Source {
+    let key: String
+    let url: URL
+    let options: AudioJSON
+    let apply: (URL) -> Void
+  }
+
+  private init() {
+    NotificationCenter.default.addObserver(forName: Notification.Name("SubsonicPlaybackPitchSource"),
+                                            object: nil, queue: .main) { [weak self] notice in
+      self?.load(notice.userInfo)
+    }
+  }
+
+  private func value(_ key: String) -> Int {
+    min(6, max(-6, defaults.integer(forKey: "playback-pitch." + key)))
+  }
+
+  func status(_ key: String) -> AudioJSON {
+    var result: AudioJSON = ["available": true, "semitones": value(key)]
+    if key == source?.key {
+      result["pending"] = work != nil
+      result["error"] = failure
+    }
+    return result
+  }
+
+  func set(_ key: String, to semitones: Int) {
+    let preference = "playback-pitch." + key
+    if semitones == 0 { defaults.removeObject(forKey: preference) }
+    else { defaults.set(semitones, forKey: preference) }
+    guard let source, source.key == key else { return }
+    cancel()
+    if semitones != 0 {
+      NotificationCenter.default.post(name: Notification.Name("SubsonicTrackPlayerPair"), object: nil)
+    }
+    currentVariant = prepare(source, semitones: semitones) ?? currentVariant
+  }
+
+  private func cancel() {
+    work?.cancel()
+    transfer?.cancel()
+    work = nil
+    transfer = nil
+    failure = nil
+  }
+
+  private func load(_ payload: [AnyHashable: Any]?) {
+    cancel()
+    source = nil
+    currentVariant = nil
+    guard let key = payload?["key"] as? String, let url = payload?["url"] as? URL,
+          let select = payload?["select"] as? (URL) -> Void,
+          let apply = payload?["apply"] as? (URL) -> Void else { return }
+    let source = Source(key: key, url: url, options: payload?["options"] as? AudioJSON ?? [:], apply: apply)
+    self.source = source
+    if let variant = prepare(source, semitones: value(key), duringLoad: true) {
+      currentVariant = variant
+      select(variant)
+    }
+  }
+
+  private func prepare(_ source: Source, semitones: Int, duringLoad: Bool = false) -> URL? {
+    if semitones == 0 {
+      if !duringLoad { source.apply(source.url) }
+      return source.url
+    }
+    do {
+      let identity = try audioIdentity(source.url)
+      let filename = NativeAudio.key("playback-pitch-v1|\(source.key)|\(identity)|\(semitones)") + ".wav"
+      let output = directory.appendingPathComponent(filename)
+      if NativeAudio.files.fileExists(atPath: output.path) {
+        try? NativeAudio.files.setAttributes([.modificationDate: Date()], ofItemAtPath: output.path)
+        if !duringLoad { source.apply(output) }
+        return output
+      }
+      let request = AudioWork()
+      work = request
+      let playingVariant = currentVariant
+      if source.url.isFileURL {
+        render(try NativeAudio.file(source.url.absoluteString), output, semitones, request, source,
+               playingVariant: playingVariant, removeInput: false)
+      } else {
+        download(source, output, semitones, request, playingVariant: playingVariant)
+      }
+    } catch {
+      work = nil
+      failure = error.localizedDescription
+      if !duringLoad { source.apply(source.url) }
+    }
+    return nil
+  }
+
+  private func audioIdentity(_ url: URL) throws -> String {
+    if url.isFileURL { return try NativeAudio.identity(url.absoluteString) }
+    guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+          parts.scheme == "https" || parts.scheme == "http",
+          url.pathExtension.lowercased() != "m3u8" else {
+      throw AudioFailure.message("Descarga esta canción para cambiar su tono.")
+    }
+    parts.queryItems = parts.queryItems?.filter { !["s", "t", "p"].contains($0.name) }
+    return parts.string ?? url.absoluteString
+  }
+
+  private func download(_ source: Source, _ output: URL, _ semitones: Int, _ work: AudioWork, playingVariant: URL?) {
+    var request = URLRequest(url: source.url)
+    for (header, value) in source.options["AVURLAssetHTTPHeaderFieldsKey"] as? [String: String] ?? [:] {
+      request.setValue(value, forHTTPHeaderField: header)
+    }
+    if #available(iOS 16, *), let agent = source.options[AVURLAssetHTTPUserAgentKey] as? String {
+      request.setValue(agent, forHTTPHeaderField: "User-Agent")
+    }
+    transfer = URLSession.shared.downloadTask(with: request) { [weak self] temporary, response, error in
+      guard let self, work.report(-1) else { return }
+      do {
+        if let error { throw error }
+        guard let temporary, let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
+          throw AudioFailure.message("No se pudo descargar el audio para cambiar su tono.")
+        }
+        if response.mimeType?.lowercased().contains("mpegurl") == true {
+          throw AudioFailure.message("Descarga esta canción para cambiar su tono.")
+        }
+        let input = try NativeAudio.directory(self.directory).appendingPathComponent(UUID().uuidString + ".input")
+        try NativeAudio.publish(temporary, input)
+        self.render(input, output, semitones, work, source, playingVariant: playingVariant, removeInput: true)
+      } catch {
+        self.finish(work, source, result: .failure(error))
+      }
+    }
+    transfer?.resume()
+  }
+
+  private func render(_ input: URL, _ output: URL, _ semitones: Int, _ work: AudioWork,
+                      _ source: Source, playingVariant: URL?, removeInput: Bool) {
+    renderQueue.async {
+      let temporary = self.directory.appendingPathComponent(UUID().uuidString + ".partial")
+      defer {
+        try? NativeAudio.files.removeItem(at: temporary)
+        if removeInput { try? NativeAudio.files.removeItem(at: input) }
+      }
+      guard work.report(-1) else { return }
+      do {
+        try NativeAudio.directory(self.directory)
+        _ = try NativeAudio.rust("playbackPitch", ["audio": input.path, "output": temporary.path,
+                                                  "semitones": semitones], work: work)
+        guard work.report(-1) else { return }
+        try NativeAudio.publish(temporary, output)
+        self.prune(keeping: [output, playingVariant].compactMap { $0 })
+        self.finish(work, source, result: .success(output))
+      } catch {
+        self.finish(work, source, result: .failure(error))
+      }
+    }
+  }
+
+  private func finish(_ work: AudioWork, _ source: Source, result: Result<URL, Error>) {
+    DispatchQueue.main.async {
+      guard self.work === work else { return }
+      self.work = nil
+      self.transfer = nil
+      switch result {
+      case .success(let url):
+        self.currentVariant = url
+        source.apply(url)
+      case .failure(let error):
+        self.failure = error.localizedDescription
+        self.currentVariant = source.url
+        source.apply(source.url)
+      }
+    }
+  }
+
+  private func prune(keeping active: [URL]) {
+    let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+    let cache = (try? NativeAudio.files.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))) ?? []
+    let entries = cache.filter { $0.pathExtension == "wav" }.compactMap { url -> (URL, Int, Date)? in
+      guard let values = try? url.resourceValues(forKeys: keys) else { return nil }
+      return (url, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast)
+    }.sorted { $0.2 < $1.2 }
+    var bytes = entries.reduce(0) { $0 + $1.1 }
+    for (url, size, _) in entries where bytes > 256 * 1024 * 1024 && !active.contains(url) {
+      if (try? NativeAudio.files.removeItem(at: url)) != nil { bytes -= size }
+    }
+  }
+}
+
+@objc(SubsonicPlaybackPitch)
+final class PlaybackPitchModule: NSObject {
+  @objc static func requiresMainQueueSetup() -> Bool { false }
+
+  @objc(getPlaybackPitch:resolver:rejecter:)
+  func getPlaybackPitch(_ key: String, resolver: @escaping RCTPromiseResolveBlock, rejecter: RCTPromiseRejectBlock) {
+    DispatchQueue.main.async { resolver(PlaybackPitchIOS.shared.status(key)) }
+  }
+
+  @objc(setPlaybackPitch:semitones:resolver:rejecter:)
+  func setPlaybackPitch(_ key: String, semitones: Int, resolver: @escaping RCTPromiseResolveBlock,
+                        rejecter: RCTPromiseRejectBlock) {
+    guard !key.isEmpty, (-6...6).contains(semitones) else {
+      rejecter("playback_pitch", "El tono debe estar entre −6 y +6 semitonos.", nil)
+      return
+    }
+    DispatchQueue.main.async {
+      PlaybackPitchIOS.shared.set(key, to: semitones)
+      resolver(PlaybackPitchIOS.shared.status(key))
+    }
   }
 }

@@ -27,6 +27,7 @@ import { resetWidgetLyrics, syncWidgetLyrics } from '../services/WidgetLyrics';
 import { useLyricsStore } from './lyricsStore';
 import { LyricsService } from '../services/LyricsService';
 import { syncEqAudioSession } from '../services/equalizerNative';
+import { playbackPitchKey } from '../features/player/playbackPitch';
 import { RadioPlayback, isPrivateRadioPlayback, isRadioTrack, subscribeRadioPlaybackPrivacy } from '../features/radio/playback';
 import type { ToastAndroidStatic } from 'react-native';
 import { Alert, Platform, ToastAndroid } from 'react-native';
@@ -170,7 +171,7 @@ function buildTrack(song: Song, uri: string, allowRemoteArtwork = true) {
     return track;
 }
 
-type TPTrack = ReturnType<typeof buildTrack>;
+type TPTrack = ReturnType<typeof buildTrack> & { playbackPitchKey?: string };
 
 function isValidTrack(track: TPTrack | null): track is TPTrack {
     return track !== null;
@@ -231,7 +232,10 @@ async function resolveTrackForQueue(song: Song, startDownload: boolean = true): 
             console.warn(`[Resolve] URL vacia, se omite: ${song.title}`);
             return null;
         }
-        return buildTrack(song, uri);
+        return {
+            ...buildTrack(song, uri),
+            playbackPitchKey: playbackPitchKey(song, useConfigStore.getState().getCloudFingerprint()),
+        };
     } catch (err) {
         console.warn(`[Resolve] No se pudo resolver track: ${song.title}`, err);
         return null;

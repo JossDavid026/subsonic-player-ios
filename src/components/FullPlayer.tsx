@@ -38,6 +38,9 @@ import { EqualizerModal } from './EqualizerModal';
 import { AutoMixPanel } from '../features/automix/AutoMixPanel';
 import { SoundEnhancementPanel } from '../features/automix/SoundEnhancementPanel';
 import { soundEnhancement } from '../features/automix/soundNative';
+import { PlaybackPitchPanel } from '../features/player/PlaybackPitchPanel';
+import { playbackPitch, playbackPitchKey } from '../features/player/playbackPitch';
+import { useConfigStore } from '../store/configStore';
 import { autoMix } from '../features/automix/native';
 import { useRadio } from '../features/radio/runtime';
 import { radioSongKey } from '../features/radio/identity';
@@ -713,6 +716,8 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
   const [showRadio, setShowRadio] = useState(false);
   const currentSong = usePlayerStore(state => state.player.currentSong);
   const privateRadio = usePlayerStore(state => state.player.radioPrivate);
+  const pitchServer = useConfigStore(state => state.getCloudFingerprint());
+  const pitchKey = playbackPitch && currentSong && !privateRadio ? playbackPitchKey(currentSong, pitchServer) : null;
   const songKey = currentSong && radioSongKey(currentSong);
   const radioLiked = useRadio(state => Boolean(privateRadio && songKey && state.likedSongIds.includes(songKey)));
   const isStarred = privateRadio ? radioLiked : !!currentSong?.starred;
@@ -745,7 +750,9 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
   const [showEqualizer, setShowEqualizer] = useState(false);
   const [showAutoMix, setShowAutoMix] = useState(false);
   const [showSoundEnhancement, setShowSoundEnhancement] = useState(false);
+  const [showPitch, setShowPitch] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+  const closeMenu = () => { setShowPitch(false); setShowMenu(false); };
   const eqActive = useAudioFxStore((s) => s.eqMode !== 'off');
   const { currentTheme } = useThemeStore();
   const chrome = getThemeChrome(currentTheme);
@@ -1081,8 +1088,10 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
         </React.Suspense>
       )}
 
-      <Modal visible={showMenu} transparent animationType="fade" onRequestClose={() => setShowMenu(false)}>
-        <Pressable style={[styles.menuBackdrop, { backgroundColor: chrome.scrim }]} onPress={() => setShowMenu(false)}>
+      <Modal visible={showMenu} transparent animationType="fade" onRequestClose={closeMenu}>
+        <Pressable style={[styles.menuBackdrop, showPitch && pitchKey ? styles.pitchBackdrop : undefined,
+          { backgroundColor: chrome.scrim }]} onPress={closeMenu} accessible={false}>
+          {showPitch && pitchKey ? <PlaybackPitchPanel key={pitchKey} songKey={pitchKey} onClose={() => setShowPitch(false)} /> :
           <ScrollView style={[styles.menuSheet, { backgroundColor: chrome.sheetSurface, maxHeight: '85%' }]} contentContainerStyle={{ paddingBottom: bottomPadding + 8 }}>
             <View style={styles.menuHandle} />
             <MenuRow
@@ -1110,6 +1119,8 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
                 onPress={() => { setShowMenu(false); setShowSoundEnhancement(true); }}
               />
             )}
+            {pitchKey && <MenuRow icon="musical-note-outline" iconColor={currentTheme.colors.text}
+              textColor={currentTheme.colors.text} label="Tono" onPress={() => setShowPitch(true)} />}
             <MenuRow
               icon={eqActive ? 'options' : 'options-outline'}
               iconColor={eqActive ? currentTheme.colors.primary : currentTheme.colors.text}
@@ -1145,7 +1156,7 @@ export const FullPlayer: React.FC<FullPlayerProps> = ({ onClose }) => {
               label="Avanzar 30 segundos"
               onPress={() => { setShowMenu(false); handleSeekBy(SEEK_FORWARD_MS); }}
             />
-          </ScrollView>
+          </ScrollView>}
         </Pressable>
       </Modal>
     </GestureHandlerRootView>
@@ -1349,6 +1360,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'flex-end',
   },
+  pitchBackdrop: { alignItems: 'center', justifyContent: 'center', padding: 20 },
   menuSheet: {
     flexGrow: 0,
     borderTopLeftRadius: 20,

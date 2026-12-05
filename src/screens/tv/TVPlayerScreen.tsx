@@ -6,6 +6,9 @@ import { AlbumArt } from '../../components/AlbumArt';
 import { useSyncedLyrics } from '../../hooks/useSyncedLyrics';
 import { useNetworkStore } from '../../store/networkStore';
 import { usePlayerStore } from '../../store/playerStore';
+import { useConfigStore } from '../../store/configStore';
+import { MAX_PITCH, MIN_PITCH, pitchLabel, playbackPitch, playbackPitchKey } from '../../features/player/playbackPitch';
+import { usePlaybackPitch } from '../../features/player/usePlaybackPitch';
 import { radioSongKey } from '../../features/radio/identity';
 import { useRadio } from '../../features/radio/runtime';
 import type { TVScreenProps } from '../../navigation/tvRoutes';
@@ -13,6 +16,26 @@ import type { Song } from '../../types';
 import { TVAction, TVBack, TVFeedback, TVPage, tv, tvStyles, tvTime } from './TVUI';
 
 const repeatLabel = { none: 'Repetir: no', all: 'Repetir cola', one: 'Repetir canción' } as const;
+
+function TVPitch({ songKey }: { songKey: string }) {
+    const { status, setPitch } = usePlaybackPitch(songKey);
+    const semitones = status?.semitones ?? 0;
+    return <View style={styles.pitch}>
+        <View style={tvStyles.row}>
+            <Text style={styles.pitchValue} accessibilityLiveRegion="polite">
+                {status ? `${pitchLabel(semitones)} semitonos` : 'Cargando tono…'}
+            </Text>
+            <TVAction label="Bajar un semitono" icon="remove" focusKey="player/pitch-down"
+                disabled={!status?.available || semitones <= MIN_PITCH} onPress={() => void setPitch(semitones - 1)} />
+            <TVAction label="Subir un semitono" icon="add" focusKey="player/pitch-up"
+                disabled={!status?.available || semitones >= MAX_PITCH} onPress={() => void setPitch(semitones + 1)} />
+            <TVAction label="Tono original" focusKey="player/pitch-reset"
+                disabled={!status?.available || semitones === 0} onPress={() => void setPitch(0)} />
+        </View>
+        {status?.error ? <Text accessibilityLiveRegion="polite" style={tvStyles.error}>{status.error}</Text>
+            : status?.available === false ? <Text style={tvStyles.body}>El control de tono no está disponible.</Text> : null}
+    </View>;
+}
 
 function TVLyrics({ song }: { song: Song }) {
     const focused = useIsFocused();
@@ -60,6 +83,10 @@ export function TVPlayerScreen({ navigation }: TVScreenProps<'TVPlayer'>) {
     const player = usePlayerStore(state => state.player);
     const saved = usePlayerStore(state => state.lastPlaybackSession);
     const [showLyrics, setShowLyrics] = useState(false);
+    const [showPitch, setShowPitch] = useState(false);
+    const pitchServer = useConfigStore(state => state.getCloudFingerprint());
+    const pitchKey = playbackPitch && player.currentSong && !player.radioPrivate
+        ? playbackPitchKey(player.currentSong, pitchServer) : null;
     const { width } = useWindowDimensions();
     const song = player.currentSong ?? saved?.currentSong;
     const liked = useRadio(state => Boolean(player.radioPrivate && song && state.likedSongIds.includes(radioSongKey(song))));
@@ -97,6 +124,8 @@ export function TVPlayerScreen({ navigation }: TVScreenProps<'TVPlayer'>) {
                 onPress={() => navigation.navigate('TVRadio')} />
             <TVAction label="Cola" icon="list-outline" focusKey="player/queue" onPress={() => navigation.push('TVQueue')} />
             <TVAction label="Sonido" icon="options-outline" focusKey="player/sound" onPress={() => navigation.push('TVSound')} />
+            {pitchKey && <TVAction label="Tono" icon="musical-note-outline" focusKey="player/pitch" selected={showPitch}
+                onPress={() => setShowPitch(value => !value)} />}
         </View>
         <LinearGradient colors={['#33232C', '#25232D', '#211C24']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.stage}>
             {showLyrics ? <TVLyrics key={song.id} song={song} /> : (
@@ -126,6 +155,7 @@ export function TVPlayerScreen({ navigation }: TVScreenProps<'TVPlayer'>) {
                 {!!player.lastError && <Text accessibilityLiveRegion="polite" style={tvStyles.error}>{player.lastError}</Text>}
             </View>
         </LinearGradient>
+        {pitchKey && showPitch && <TVPitch key={pitchKey} songKey={pitchKey} />}
         <View style={[tvStyles.row, styles.bottom]}>
             {player.radioPrivate ? <TVAction label={liked ? 'Quitar me gusta de Radio' : 'Me gusta en Radio'}
                 icon={liked ? 'heart' : 'heart-outline'} selected={liked} focusKey="player/radio-like"
@@ -161,4 +191,6 @@ const styles = StyleSheet.create({
     lyricLine: { color: tv.muted, fontSize: 17, lineHeight: 23 },
     activeLyric: { color: tv.text, fontSize: 23, lineHeight: 28, fontWeight: '700' },
     bottom: { marginTop: 12 },
+    pitch: { marginTop: 12, gap: 6 },
+    pitchValue: { minWidth: 103, color: tv.accent, fontSize: 17, fontWeight: '800', fontVariant: ['tabular-nums'] },
 });
