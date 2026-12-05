@@ -3,7 +3,7 @@
     "name": "Disaylix",
     "slug": "subsonic-player",
     "scheme": "subsonic-player",
-    "version": "2.0.0",
+    "version": "2.0.0.1",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -16,7 +16,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.subsonic.player",
-      "version": "2.0.0",
+      "version": "2.0.0.1",
       "buildNumber": "2",
       "newArchEnabled": false,
       "infoPlist": {
