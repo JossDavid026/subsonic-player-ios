@@ -15,7 +15,7 @@ export interface LibrarySelections {
 }
 
 export type SelectionKind = keyof LibrarySelections;
-export type LibraryPlaylist = Playlist & { ownedByAccount?: boolean };
+export type LibraryPlaylist = Playlist & { ownedByAccount?: boolean; catalogOnly?: true };
 export interface LibraryPlaylists {
   playlists: LibraryPlaylist[];
   shared: LibraryPlaylist[];

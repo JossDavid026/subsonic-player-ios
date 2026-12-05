@@ -6,7 +6,7 @@
 import { subsonicClient } from './subsonicClient';
 import type { ServerConfig, Artist, Album, Song, Playlist, SearchResult } from '../types';
 
-import type { LibraryPlaylist, LibraryPlaylists } from './personalLibrary';
+import { LibraryRequestError, type LibraryPlaylist, type LibraryPlaylists } from './personalLibrary';
 
 async function accountPlaylistRequest<T>(path: string, method = 'GET', body?: object) {
   const { getLibraryConnection } = await import('../store/personalLibraryStore');
@@ -21,6 +21,25 @@ async function accountPlaylistRequest<T>(path: string, method = 'GET', body?: ob
     if (getLibraryConnection()?.key === connection.key && error instanceof LibraryUnavailable) return null;
     throw error;
   }
+}
+
+async function getNavidromePlaylistAccess() {
+  const [{ getLibraryConnection }, { useAuthStore }] = await Promise.all([
+    import('../store/personalLibraryStore'),
+    import('../store/authStore'),
+  ]);
+  const connection = getLibraryConnection();
+  const config = subsonicClient.getConfig();
+  // This catalog is also managed directly by David. Other linked accounts can share credentials.
+  if (!connection || !config || !useAuthStore.getState().isAdmin() ||
+    connection.server !== 'https://musica.dvguzman.com' || connection.username !== 'david' ||
+    config.url.trim().replace(/\/+$/, '') !== connection.server || config.username !== connection.username) {
+    return null;
+  }
+  return {
+    isCurrent: () => subsonicClient.getConfig() === config &&
+      getLibraryConnection()?.key === connection.key && useAuthStore.getState().isAdmin(),
+  };
 }
 
 type AppMode = 'cloud' | 'local' | null;
@@ -104,9 +123,31 @@ class ApiFacade {
 
   // ── Playlists ──
 
-  async getPlaylists(): Promise<Playlist[]> {
-    const personal = await accountPlaylistRequest<LibraryPlaylists>('');
-    return personal ? personal.result.playlists : subsonicClient.getPlaylists();
+  async getPlaylists(previous: LibraryPlaylist[] = []): Promise<LibraryPlaylist[]> {
+    const catalogAccess = await getNavidromePlaylistAccess();
+    const personalRequest = accountPlaylistRequest<LibraryPlaylists>('');
+    if (!catalogAccess) {
+      const personal = await personalRequest;
+      return personal ? personal.result.playlists : subsonicClient.getPlaylists();
+    }
+
+    const [personal, navidrome] = await Promise.allSettled([personalRequest, subsonicClient.getPlaylists()]);
+    if (!catalogAccess.isCurrent()) throw new Error('library_connection_changed');
+    if (personal.status === 'rejected') throw personal.reason;
+    if (!personal.value) {
+      if (navidrome.status === 'rejected') throw navidrome.reason;
+      return navidrome.value;
+    }
+
+    const { playlists, shared } = personal.value.result;
+    const catalogPlaylists: LibraryPlaylist[] = navidrome.status === 'fulfilled'
+      ? navidrome.value.map(playlist => ({ ...playlist, ownedByAccount: false, catalogOnly: true }))
+      : previous.filter(playlist => playlist.catalogOnly);
+    const byId = new Map(playlists.map(playlist => [playlist.id, playlist]));
+    for (const playlist of [...shared, ...catalogPlaylists]) {
+      if (!byId.has(playlist.id)) byId.set(playlist.id, playlist);
+    }
+    return [...byId.values()];
   }
 
   async getSharedPlaylists(): Promise<Playlist[]> {
@@ -115,8 +156,18 @@ class ApiFacade {
   }
 
   async getPlaylist(playlistId: string): Promise<{ playlist: LibraryPlaylist; songs: Song[] }> {
-    const personal = await accountPlaylistRequest<{ playlist: LibraryPlaylist; songs: Song[] }>(`/${encodeURIComponent(playlistId)}`);
-    return personal ? personal.result : subsonicClient.getPlaylist(playlistId);
+    const catalogAccess = await getNavidromePlaylistAccess();
+    try {
+      const personal = await accountPlaylistRequest<{ playlist: LibraryPlaylist; songs: Song[] }>(`/${encodeURIComponent(playlistId)}`);
+      return personal ? personal.result : subsonicClient.getPlaylist(playlistId);
+    } catch (error) {
+      if (!(error instanceof LibraryRequestError) || error.code !== 'not_found' || !catalogAccess?.isCurrent()) {
+        throw error;
+      }
+      const { playlist, songs } = await subsonicClient.getPlaylist(playlistId);
+      if (!catalogAccess.isCurrent()) throw new Error('library_connection_changed');
+      return { playlist: { ...playlist, ownedByAccount: false, catalogOnly: true }, songs };
+    }
   }
 
   async createPlaylist(name: string): Promise<void> {

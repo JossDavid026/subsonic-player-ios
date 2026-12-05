@@ -7,6 +7,7 @@ import { readAsStringAsync, StorageAccessFramework } from 'expo-file-system/lega
 import type { Artist, Album, Playlist, Song, SearchResult, GlobalSearchSnapshot, GlobalSearchResults, GlobalSearchPlaylist } from '../types';
 import { getPlaylistDuplicateIndices } from '../utils/playlistDedupe';
 import { subsonicApi } from '../api/subsonic';
+import type { LibraryPlaylist } from '../api/personalLibrary';
 import { CacheManager } from '../services/CacheManager';
 import { useConfigStore } from './configStore';
 import { useAuthStore } from './authStore';
@@ -80,7 +81,7 @@ interface LibraryStore {
     // Data
     artists: Artist[];
     albums: Album[];
-    playlists: Playlist[];
+    playlists: LibraryPlaylist[];
     customPlaylistImages: Record<string, string>;
     localSongs: Song[]; // Added to store scanned local songs
     frequentAlbums: Album[];
@@ -250,7 +251,7 @@ export const useLibraryStore = create<LibraryStore>()(
         const isCurrent = () => requestId === playlistRequestId;
         set({ isLoadingPlaylists: true, playlistLoadFailed: false });
         try {
-            const playlists = await subsonicApi.getPlaylists();
+            const playlists = await subsonicApi.getPlaylists(get().playlists);
             if (!isCurrent()) return;
             if (!Array.isArray(playlists)) throw new Error('invalid_playlists_response');
             set({ playlists });

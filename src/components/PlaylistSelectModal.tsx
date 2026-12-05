@@ -78,7 +78,7 @@ export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visibl
             const created = useLibraryStore
                 .getState()
                 .playlists
-                .find((p) => p.name === playlistName);
+                .find((p) => p.ownedByAccount !== false && p.name === playlistName);
             if (created) {
                 const songIds = songs.map((s) => s.id);
                 if (songIds.length === 1) {
@@ -95,7 +95,8 @@ export const PlaylistSelectModal: React.FC<PlaylistSelectModalProps> = ({ visibl
 
     const displayPlaylists = isLocalMode
         ? localPlaylists.map(lp => ({ id: lp.id, name: lp.name, songCount: lp.songs.length }))
-        : serverPlaylists.map(p => ({ id: p.id, name: p.name, songCount: p.songCount }));
+        : serverPlaylists.filter(p => p.ownedByAccount !== false)
+            .map(p => ({ id: p.id, name: p.name, songCount: p.songCount }));
 
     return (
         <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
