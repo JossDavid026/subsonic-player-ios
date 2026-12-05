@@ -27,6 +27,7 @@ import com.subsonic.player.audiofx.AudioEffectsPackage
 import com.subsonic.player.download.DownloadNotificationPackage
 import com.subsonic.player.remote.RemotePlaybackPackage
 import com.subsonic.player.stems.StemPackage
+import com.subsonic.player.update.AppUpdatePackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -44,6 +45,7 @@ class MainApplication : Application(), ReactApplication {
               add(EqualizerPackage())
               add(AudioEffectsPackage())
               add(RemotePlaybackPackage())
+              add(AppUpdatePackage())
               if (isTelevision()) {
                 add(TvPackage())
               } else {

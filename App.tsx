@@ -12,6 +12,7 @@ import { syncRemotePlaybackAvailability } from './src/services/RemotePlaybackAva
 import { startListeningSync } from './src/services/ListeningRecorder';
 import { TVAccountGate } from './src/screens/tv/TVAccountsScreen';
 import { isTelevision } from './src/services/television';
+import { AppUpdater } from './src/updates/AppUpdater';
 
 
 function canRunAutoDownloadSync(): boolean {
@@ -33,8 +34,12 @@ function shouldRunAutoSyncNow(): boolean {
 }
 
 export default function App() {
-  if (isTelevision) return <TVAccountGate><PlayerApp /></TVAccountGate>;
-  return <PlayerApp />;
+  return (
+    <>
+      {isTelevision ? <TVAccountGate><PlayerApp /></TVAccountGate> : <PlayerApp />}
+      <AppUpdater />
+    </>
+  );
 }
 
 function PlayerApp() {
